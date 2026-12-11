@@ -1,0 +1,48 @@
+pipeline:
+  name: default
+  layers:
+    - name: L1_structure
+      service: parser-service
+      parallel: false
+    - name: L2_dependencies
+      service: parser-service
+      parallel: false
+      depends_on: [L1_structure]
+    - name: L3_metrics
+      service: analysis-worker
+      parallel: true
+      depends_on: [L1_structure, L2_dependencies]
+    - name: L4_architecture
+      service: analysis-worker
+      parallel: true
+      depends_on: [L3_metrics]
+    - name: L5_design_patterns
+      service: analysis-worker
+      parallel: true
+      depends_on: [L3_metrics]
+    - name: L6_conventions
+      service: analysis-worker
+      parallel: true
+      depends_on: [L1_structure]
+    - name: L7_ddd
+      service: analysis-worker
+      parallel: true
+      depends_on: [L4_architecture]
+    - name: L8_smells
+      service: analysis-worker
+      parallel: true
+      depends_on: [L3_metrics, L4_architecture]
+    - name: L9_quality
+      service: analysis-worker
+      parallel: false
+      depends_on: [L3_metrics, L8_smells]
+    - name: L10_diagrams
+      service: analysis-worker
+      parallel: false
+      depends_on: [L4_architecture, L7_ddd]
+  timeouts:
+    per_layer: 300s
+    total: 1800s
+  retry:
+    max_attempts: 3
+    backoff_multiplier: 2

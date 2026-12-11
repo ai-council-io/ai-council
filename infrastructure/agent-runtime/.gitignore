@@ -1,0 +1,5 @@
+# The host-runtime archive a developer VM installs (RN-D25) — built, never committed:
+# the release build writes it to dist/<name>/agent-runtime/; point AI_COUNCIL_AGENT_RUNTIME_DIR there, or
+# copy it here. Without it the ui image serves the agent's sources and the VM builds its runtime itself.
+*
+!.gitignore

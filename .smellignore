@@ -1,0 +1,2 @@
+# Test fixtures — suppress findings from intentional test code
+tests/

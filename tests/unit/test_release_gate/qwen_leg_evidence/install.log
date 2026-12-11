@@ -1,0 +1,16 @@
+[ok] Qwen Code: /home/person/.qwen/settings.json: Council's hooks (update-notice, doc-reminder, project-conventions, agent-telemetry, knowledge-tree, knowledge-provenance, session-link, reanalyze, completion-check, finish-analysis, knowledge-render-report, self-update, cleanup-dedup, kb-gate, kb-marker, context, knowledge-read) registered
+[ok] Qwen Code: /home/person/.qwen/settings.json: the ai-council server written
+[ok] Qwen Code: /home/person/.qwen/skills/ai-council: the skill linked
+[ok] Qwen Code: /home/person/.qwen/QWEN.md: written
+  - Qwen Code (binary /home/person/.local/bin/qwen): Council installed hooks, mcp, skill, rules
+      hooks     /home/person/.qwen/settings.json (update-notice, doc-reminder, project-conventions, agent-telemetry, knowledge-tree, knowledge-provenance, session-link, reanalyze, completion-check, finish-analysis, knowledge-render-report, self-update, cleanup-dedup, kb-gate, kb-marker, context, knowledge-read)
+      MCP       /home/person/.qwen/settings.json (mcpServers.ai-council)
+      skill     /home/person/.qwen/skills/ai-council
+      rules     /home/person/.qwen/QWEN.md (the AI Council block)
+      not installed: workspace-env-urls hook — a task stand runs Claude Code only, so no session of this agent is ever in a task container whose app URLs it could surface (HK-3.3)
+      not installed: install-status hook — Qwen Code -p shows a hook's systemMessage to nobody (measured on 0.25.0), so the line would reach no one; the same problems reach the person in Council, Profile → My computers (HK-3.5)
+      not installed: task-note hook — a task stand runs Claude Code only, so no session of this agent is ever in a task whose working note it could read (HK-3.3)
+      not installed: session-marker hook — this agent reaches Council's MCP server over HTTP, not through the stdio bridge (council-hooks mcp-bridge) that reads a session marker, so there is no reader to publish the session for (HK-3.3)
+      not installed: recall-trigger hook — Qwen Code keeps its session as a chat record of its own shape, and the counter of the agent's own words reads a Claude Code transcript only, so no recollection is offered (HK-3.2)
+      kb-gate hook runs without waiver — the person cannot waive the KB-first gate for one conversation: /council-without-kb is a Claude Code command, and this agent has none Council installs, so the gate is switched off only in the hooks' configuration (kb_gate_enabled), for every conversation (HK-6.1)
+      not installed: deliver-to-agent hook — Qwen Code hands a refused call's reason to the model whole to 190 000 characters, but that room is shared with every other answer of the same batch of calls (200 000 on 0.25.0), so neither Council's rulebook nor a queue is handed over through a refusal; a file's context is rendered to fit beside the call instead and never waits in a queue

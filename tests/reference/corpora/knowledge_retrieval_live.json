@@ -1,0 +1,173 @@
+{
+  "name": "knowledge-retrieval-live-v1",
+  "project": "<a live stand, named by AI_COUNCIL_SWEEP_PROJECT_ID>",
+  "_what_this_is_for": [
+    "Deciding the parameters of semantic retrieval — the query-side instruction prefix (AF-196),",
+    "the per-collection character cap (AF-197) and the score floors (AF-201) — by measurement",
+    "instead of by judgement. Every one of those three was a number somebody chose.",
+    "It is the QUESTION SET that lives in git, not the corpus: the corpus is a real stand with",
+    "thousands of entries, and shrinking it to something committable would change the thing being",
+    "measured. The previous measurement of these same parameters was run by a script in a session",
+    "scratchpad and is gone, so its numbers can be quoted but never re-derived. That is the gap",
+    "this file closes: anyone with a stand runs the same twelve questions and gets a comparable",
+    "table."
+  ],
+  "_why_gold_is_a_title": [
+    "A knowledge FQN is a random UUID, so it cannot be written down in a fixture, while store_knowledge",
+    "upserts by (title, type) — the title is the other identity key in this system. Same reasoning as",
+    "knowledge_listing_precision.json.",
+    "A gold title that no longer exists on the stand FAILS the run rather than scoring zero: a corpus",
+    "that silently measures against nothing reads exactly like a retrieval regression."
+  ],
+  "_how_the_questions_were_written": [
+    "From the SUBJECTS, before looking at any title, and phrased the way a developer on this",
+    "project would actually ask a colleague. Then gold was found LEXICALLY (list_knowledge by",
+    "keyword), never by semantic search.",
+    "Both halves are scars. Questions written by reading titles make 'title first' win by",
+    "construction (AM-13.2.b). Gold chosen by the semantic path would make the semantic path",
+    "grade its own homework.",
+    "THE LINE, drawn explicitly because the first draft of this file got it wrong: domain",
+    "vocabulary is allowed, the title's own phrasing is not. A first version avoided every word",
+    "the subject uses at all ('how does a project get anything useful written down before a",
+    "person has written anything') and measured paraphrase robustness rather than retrieval —",
+    "its gold sat at rank 881 of 1018 and no parameter could move a table made of zeros. A",
+    "developer asking about seeding says 'seed'; pretending otherwise is not rigour."
+  ],
+  "_limits": [
+    "Twelve questions is few. Differences of one or two answers are not significant on their own and",
+    "the scorecard says so beside every number.",
+    "Gold is 'the entries that answer this', judged by a reader. Another reader would draw one or two",
+    "differently; the set is written down here so that disagreement is visible instead of implicit.",
+    "Scoring is over ALL FOUR collections at once, which is what ask_question actually searches — a",
+    "knowledge entry has to beat code rows, not just other knowledge."
+  ],
+  "ks": [
+    5,
+    10,
+    25,
+    50
+  ],
+  "questions": [
+    {
+      "id": "q-two-retrievers",
+      "question": "how do the graph results and the vector results get fused into a single ranking",
+      "kind": "mechanism",
+      "gold": [
+        "The context assembler ranked a constant against a cosine — every graph chunk beat every vector chunk",
+        "Query expansion merges by max score, never by sum — and the reformulations must stay rule-based"
+      ]
+    },
+    {
+      "id": "q-hook-blocking",
+      "question": "how do we keep a hook from blocking the agent's turn while it runs",
+      "kind": "mechanism",
+      "gold": [
+        "Hook discipline: gated (AM-1.5.b), then convention-backed (v4→v5) — the vacuous gate, the fixes, the blind spots closed (AF-11/AF-12/AF-13), and the third delivery channel"
+      ]
+    },
+    {
+      "id": "q-incomplete-answer",
+      "question": "why does the answer declare degradation instead of just returning fewer rows",
+      "kind": "rationale",
+      "gold": [
+        "Сигнал о неполноте: где его нельзя было выдать и где нельзя было прочитать (AF-74…AF-78)",
+        "Declared degradation on the read path: a failed fetch is no longer served as an empty rulebook — from the first 3 readers to a class-derived gate covering all 15 (AM-1.6.b full arc)"
+      ]
+    },
+    {
+      "id": "q-stale-vector",
+      "question": "how do we know a stored embedding is stale and needs reindexing",
+      "kind": "mechanism",
+      "gold": [
+        "Выборка ask_question не видела собственную базу знаний: реестр коллекций, текст эмбеддинга и планка, которой не существует (AF-143/AF-144)"
+      ]
+    },
+    {
+      "id": "q-weak-match-cutoff",
+      "question": "what relevance floor does a search result have to clear to be shown",
+      "kind": "mechanism",
+      "_gold_lost_one_on_2026_08_27": [
+        "This question had a second gold — \"Путь выборки ask_question после AF-143/AF-144: где",
+        "стоят обе планки, где живёт косинус и где объявляется сбой\" — and curation soft-deleted",
+        "that entry on 2026-08-21. It is dropped here rather than kept, because a gold absent from",
+        "the stand FAILS the whole run (the fixture's contract), and the sweep could not start at",
+        "all until it went. Removing it changes no measurement made against today's index: a",
+        "deleted entry has no point in Qdrant, so it could never have been retrieved anyway.",
+        "It DOES mean the numbers this corpus produced before 2026-08-21 — the relevance floors in",
+        "ai_council_shared.retrieval_floors among them — were measured on a corpus that has since",
+        "lost material. That is a fact about the base being mutable, not about this edit: the gold",
+        "is a TITLE, curation may retire the entry it names, and nothing notices until somebody",
+        "runs the sweep. The surviving gold covers the same subject (it is the AF-143/AF-144 entry",
+        "the deleted one was the follow-up to) and names the floor in its own title."
+      ],
+      "gold": [
+        "Выборка ask_question не видела собственную базу знаний: реестр коллекций, текст эмбеддинга и планка, которой не существует (AF-143/AF-144)"
+      ]
+    },
+    {
+      "id": "q-contradiction",
+      "question": "how are contradictions between two knowledge entries detected and judged",
+      "kind": "mechanism",
+      "gold": [
+        "Bodies belong to the judge, not the feature check: a title states one thing, a body mentions many"
+      ]
+    },
+    {
+      "id": "q-empty-base",
+      "question": "how is a project's knowledge seeded from history before anyone writes anything",
+      "kind": "mechanism",
+      "gold": [
+        "The history seed gets a caller: a sweep beats a hook, and the drafts finally have a reader (AF-3/AF-4)"
+      ]
+    },
+    {
+      "id": "q-rule-binding",
+      "question": "how does a convention get bound to the entities it applies to",
+      "kind": "mechanism",
+      "_gold_note": "A second entry answers this one too, but its stored title carries HTML entities from a read-render round-trip (AF-229). Gold must not encode a defect, so it is left out until that is fixed.",
+      "gold": [
+        "ADR-018: Convention System — binding, delivery channels, and flow"
+      ]
+    },
+    {
+      "id": "q-tenant-isolation",
+      "question": "what enforces tenant isolation so one company cannot read another's data",
+      "kind": "mechanism",
+      "gold": [
+        "Fail-closed tenant scope now has a gate — and why the obvious version of that gate was wrong"
+      ]
+    },
+    {
+      "id": "q-two-timestamps",
+      "question": "why does a telemetry event carry both an event time and a receipt time",
+      "kind": "rationale",
+      "gold": [
+        "Прибор перестаёт врать: две оси времени, пробелы приёма, самолечащийся агрегат и ретеншн (AF-89/90/93/94/95/113/114/115/116)"
+      ]
+    },
+    {
+      "id": "q-diagram-checked",
+      "question": "how is a mermaid diagram validated before the knowledge entry is stored",
+      "kind": "mechanism",
+      "gold": [
+        "ADR-054: Knowledge bodies are validated on write by the same mermaid the UI renders with",
+        "Write-time mermaid validation (ADR-054) — sidecar, seam, and 6 latent bugs it exposed"
+      ]
+    },
+    {
+      "id": "q-edge-history",
+      "question": "how does an edge get versioned so its history survives after it disappears",
+      "kind": "mechanism",
+      "gold": [
+        "Edge history has a horizon, a declared resolution, and no supersession pointer"
+      ]
+    }
+  ],
+  "_ks_are_deep": [
+    "k goes to 50 because these are natural-language questions over a base of thousands, where",
+    "the honest ranks are in the tens. A table of R@1/R@5 on this corpus is all zeros, and a",
+    "measurement that cannot separate two variants is not a conservative measurement, it is a",
+    "broken instrument. The sweep also reports the median rank of the best gold, which stays",
+    "sensitive when every k saturates."
+  ]
+}

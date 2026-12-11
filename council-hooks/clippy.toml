@@ -1,0 +1,6 @@
+# L8's limits, as the size ratchet applies them to Python and TypeScript (tests/size_ratchet.py):
+# a function over 30 lines, over complexity 15 or over 5 parameters. Clippy counts COGNITIVE
+# complexity where L8 counts cyclomatic, so the third number is the same and the measure is not.
+too-many-lines-threshold = 30
+cognitive-complexity-threshold = 15
+too-many-arguments-threshold = 5

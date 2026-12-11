@@ -1,0 +1,22 @@
+{
+  "hook_event_name": "tool.result",
+  "session_id": "T-0f3a2b1c-4d5e-6f70-8192-a3b4c5d6e7f8",
+  "cwd": "/work",
+  "event": {
+    "thread": {
+      "id": "T-0f3a2b1c-4d5e-6f70-8192-a3b4c5d6e7f8"
+    },
+    "toolUseID": "toolu_00",
+    "tool": "shell_command",
+    "input": {
+      "command": "echo probe > probe.txt",
+      "workdir": "/work"
+    },
+    "status": "done",
+    "output": "probe\n",
+    "shell": {
+      "command": "echo probe > probe.txt",
+      "dir": "/work"
+    }
+  }
+}

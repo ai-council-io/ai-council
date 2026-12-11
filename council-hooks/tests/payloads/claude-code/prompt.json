@@ -1,0 +1,9 @@
+{
+  "session_id": "18b998f7-26d5-4a29-bc3c-bddbfa348594",
+  "transcript_path": "/work/home/.claude/projects/-work-cwd/18b998f7-26d5-4a29-bc3c-bddbfa348594.jsonl",
+  "cwd": "/work/cwd",
+  "prompt_id": "85e0279e-bc21-4cd5-be91-2bff6ad52dd7",
+  "permission_mode": "default",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "probe the hooks"
+}

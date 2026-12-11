@@ -1,0 +1,93 @@
+{
+ "messages": [
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "<user_info>\nOS Version: linux\nShell: /bin/sh\nWorkspace Path: /work/grok/trusted/cwd\nToday's date: 2026-12-01\n</user_info>\n\n<rules>\nThe rules section has a number of possible rules/memories/context that you should consider. In each subsection, we provide instructions about what information the subsection contains and how you should consider/follow the contents of the subsection.\n\n\n<user_rules description=\"These are rules set by the user that you should follow if appropriate.\">\n<user_rule>\nState points directly in affirmative language. Avoid unnecessary contrastive negation such as “X, not Y,” e"
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "<system-reminder>\nThe following skills are available for use:\n\n- ai-council: Use the AI Council MCP tools to explore, understand, and analyze code projects. This skill teaches you how to effectively use AI Council's 59 MCP tools for project exploration, code navigation, architecture analysis, dependency tracking, quality assessment, and answering architectural questions. Trigger this skill whenever the user asks about a project's structure, architecture, code entities, …\n  Absolute path: /work/grok/home/.grok/skills/ai-council/SKILL.md\n\nThe following workflows are available:\n\n- deep-research: "
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "<system-reminder>\nMCP server connected:\n- ai-council (55 tools)\n\nCall `search_tool` to get a tool's input schema before you call `use_tool`.\n</system-reminder>"
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "<user_query>\nlist the projects, then write a file\n</user_query>"
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool_use",
+     "id": "toolu_0",
+     "name": "search_tool",
+     "input": {
+      "query": "ai-council list_projects"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_0",
+     "content": "{\n  \"results\": [\n    {\n      \"server\": \"ai-council\",\n      \"tools\": [\n        {\n          \"tool_name\": \"ai-council__list_projects\",\n          \"description\": \"Call FIRST in a session when the project id or name is unknown or ambiguous. Returns every analyzed project\\nyou can reach — across all your companies — with IDs, names, and languages.\",\n          \"score\": 6.8284525871276855,\n          \"input_schema\": {\n            \"type\": \"object\",\n            \"additionalProperties\": false,\n            \"properties\": {},\n            \"title\": \"list_projectsArguments\"\n          }\n        },\n        {\n      ",
+     "cache_control": {
+      "type": "ephemeral"
+     }
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool_use",
+     "id": "toolu_1",
+     "name": "use_tool",
+     "input": {
+      "tool_name": "ai-council__list_projects",
+      "tool_input": {}
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_1",
+     "content": "<projects count=\"1\">\n  <project id=\"00000000-0000-4000-8000-000000000001\" name=\"smoke-project\" provider=\"local\"/>\n</projects>",
+     "cache_control": {
+      "type": "ephemeral"
+     }
+    }
+   ]
+  }
+ ]
+}

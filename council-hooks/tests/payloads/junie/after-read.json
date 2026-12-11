@@ -1,0 +1,15 @@
+{
+ "hook_event_name": "PostToolUse",
+ "session_id": "session-261202-185502-qkhi",
+ "cwd": "/work/junie-home",
+ "project_path": "/work/project",
+ "tool_name": "Read",
+ "tool_input": {
+  "file_path": "/work/project/made.txt"
+ },
+ "tool_response": {
+  "output": "[File: /work/project/made.txt (2 lines total)]\n1:x\n2:\n"
+ },
+ "tool_use_id": "call_6",
+ "duration_ms": 16
+}

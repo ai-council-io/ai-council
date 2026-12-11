@@ -1,0 +1,32 @@
+{
+  "session_id": "01a23682-190d-786c-a801-d0bd16a9179f",
+  "transcript_path": "/work/home/.codebuddy/projects/work-cwd/01a23682-190d-786c-a801-d0bd16a9179f.jsonl",
+  "cwd": "/work/cwd",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "echo hi > out.txt",
+    "description": "Write a small file"
+  },
+  "tool_response": {
+    "exitCode": 0,
+    "signal": null,
+    "interrupted": false,
+    "sandboxDenied": false,
+    "stderrBytesTruncated": 0,
+    "stdoutBytesTruncated": 0,
+    "stdout_bytes": 0,
+    "stderr_bytes": 0,
+    "tool_error_code": "0",
+    "stdout": "",
+    "stderr": ""
+  },
+  "call_id": "call_1",
+  "tool_use_id": "call_1",
+  "agent_type": "cli",
+  "permission_mode": "bypassPermissions",
+  "client": "CLI",
+  "version": "2.188.1",
+  "generation_id": "01a2368219d77ed59315fbc10341d574",
+  "model": "custom-local:smoke"
+}

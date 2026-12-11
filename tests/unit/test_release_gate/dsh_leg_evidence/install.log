@@ -1,0 +1,7 @@
+[ok] DeepSeek Harness: /work/home/.dsh/ai-council-hooks/ai-council: Council's plugin put in (hooks on agent/created, agent/pre-step, tools/post-execute, agent/turn-stopping, agent/disposed); /work/home/.dsh/cordis.patch.yml: the ai-council-hooks row written
+[ok] DeepSeek Harness: /work/home/.dsh/cordis.patch.yml: the ai-council server written
+[ok] DeepSeek Harness: /work/home/.dsh/skills/ai-council: the skill linked
+[ok] DeepSeek Harness: /work/home/.dsh/AGENTS.md: written
+  - DeepSeek Harness (directory /work/home/.dsh): Council installed hooks, mcp, skill, rules
+      DeepSeek Harness reads it when it starts: quit the app and open it again.
+      not yet in DeepSeek Harness — Council has not established them there: Project rules, Knowledge about files, Knowledge base first, End-of-turn checklist

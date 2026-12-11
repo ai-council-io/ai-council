@@ -1,0 +1,14 @@
+{
+  "session_id": "c8ef5a1c-329e-4c4e-9587-767bf9337289",
+  "transcript_path": "/work/home/.factory/sessions/-work-cwd/c8ef5a1c-329e-4c4e-9587-767bf9337289.jsonl",
+  "cwd": "/work/cwd",
+  "permission_mode": "auto-high",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Execute",
+  "tool_input": {
+    "command": "echo hi > out.txt",
+    "riskLevel": "low",
+    "summary": "Write a small file"
+  },
+  "tool_response": "Command completed successfully\n\n[Process exited with code 0]"
+}

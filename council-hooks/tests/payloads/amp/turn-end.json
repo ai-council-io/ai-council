@@ -1,0 +1,14 @@
+{
+  "hook_event_name": "agent.end",
+  "session_id": "T-0f3a2b1c-4d5e-6f70-8192-a3b4c5d6e7f8",
+  "cwd": "/work",
+  "event": {
+    "thread": {
+      "id": "T-0f3a2b1c-4d5e-6f70-8192-a3b4c5d6e7f8"
+    },
+    "message": "write, edit, read",
+    "id": 1,
+    "status": "done",
+    "messages": []
+  }
+}

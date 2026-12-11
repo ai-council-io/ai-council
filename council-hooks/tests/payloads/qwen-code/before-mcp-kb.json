@@ -1,0 +1,15 @@
+{
+  "session_id": "664c03d5-1450-4f4c-989d-2cd8f5b39a83",
+  "transcript_path": "/work/home/.qwen/projects/-work-cwd/chats/664c03d5-1450-4f4c-989d-2cd8f5b39a83.jsonl",
+  "cwd": "/work/cwd",
+  "hook_event_name": "PreToolUse",
+  "timestamp": "2026-11-27T11:15:26.490Z",
+  "permission_mode": "yolo",
+  "prompt_id": "664c03d5-1450-4f4c-989d-2cd8f5b39a83########0",
+  "tool_name": "mcp__ai-council__list_knowledge",
+  "tool_input": {
+    "name_match": "services/graph-service"
+  },
+  "tool_use_id": "toolu_1795778126490_yemtjuswp",
+  "tool_call_id": "call_1"
+}

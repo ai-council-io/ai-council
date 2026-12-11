@@ -1,0 +1,23 @@
+{
+  "session_id": "08f25773-578d-4798-9791-edbfabba26bf",
+  "transcript_path": "/work/.claude/projects/-work/session.jsonl",
+  "cwd": "/work",
+  "scratchpad_dir": "/work/scratchpad",
+  "prompt_id": "c4d67fa4-666b-4877-a87d-f34a7c282337",
+  "permission_mode": "bypassPermissions",
+  "effort": {
+    "level": "xhigh"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "mcp__ai-council__get_knowledge",
+  "tool_input": {
+    "fqn": "p::knowledge/note/x"
+  },
+  "tool_response": "{\"result\": \"<knowledge_entry fqn=\\\"p::knowledge/note/x\\\">a body</knowledge_entry>\"}",
+  "tool_use_id": "toolu_019QVbtmpwiSzbNATJSeJc4S",
+  "duration_ms": 527,
+  "mcp_server": {
+    "name": "ai-council",
+    "source": "user"
+  }
+}

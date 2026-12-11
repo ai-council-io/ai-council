@@ -1,0 +1,10 @@
+{
+  "name": "ai-council-agent-tools",
+  "private": true,
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@playwright/mcp": "0.0.76",
+    "@openai/codex": "0.165.0",
+    "@google/gemini-cli": "0.66.0"
+  }
+}

@@ -1,0 +1,5 @@
+# Build outputs from scripts/stage-agent-files.sh — regenerated, never checked
+# in. The directory itself is kept tracked via this .gitignore so docker-compose
+# volume mount works on a fresh clone.
+*
+!.gitignore

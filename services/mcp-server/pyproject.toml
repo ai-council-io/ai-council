@@ -1,0 +1,29 @@
+[project]
+name = "mcp-server"
+version = "0.1.0"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = [
+    # 2.2.0 is the first release that keeps no session for nobody: a refused opening
+    # request and a DELETEd session are freed, idle sessions expire. On 2.0.0 every
+    # GET without a session id left one behind (production 2026-10-01, ~15 000 a day).
+    "mcp>=2.2.0",
+    "httpx>=0.27.0",
+    # Imported directly (strict_arguments, the files tool's argument models), not only through mcp.
+    "pydantic>=2.7",
+    "Jinja2>=3.1.0",
+    "PyJWT>=2.8.0",
+    "PyYAML>=6.0",
+    "uvicorn>=0.30.0",
+    "prometheus-client>=0.21",
+    "opentelemetry-api>=1.28",
+    "ai-council-shared[proto]",
+    "ai-council-proto",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mcp_server"]

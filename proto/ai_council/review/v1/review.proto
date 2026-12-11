@@ -1,0 +1,1493 @@
+syntax = "proto3";
+
+package ai_council.review.v1;
+
+// Automatic code review: what a run covered and what it found.
+//
+// Two rules govern this file, and both were decided before it was written
+// because neither can be repaired downstream.
+//
+// 1. EVERY SHARE IS `optional`. A share over an empty denominator is not a
+//    small number — it is not a number. Proto3 gives a bare `double` the value
+//    0.0 when it is absent, so a plain field would make "no data" and
+//    "genuinely zero" identical on the wire, and no renderer could tell them
+//    apart afterwards. Explicit presence keeps the tri-state alive to the last
+//    hop. The DENOMINATOR travels beside each share as well, so a reader can
+//    reach the same verdict from the counts alone.
+//
+// 2. EVERY CAUSE IS AN ENUM, NEVER A COUNT. The causes below say opposite
+//    things about a finding: "not in the diff" reads as *probably wrong*, while
+//    "only on the removed side" reads as *probably right, with no line on the
+//    new side to attach to*. One shared bucket would tell the reader the
+//    opposite of the truth for half the population.
+//
+// The proto3 zero value of each enum is UNSPECIFIED and means "not set". It is
+// never a real cause: an unnamed zero would silently become whichever cause was
+// declared first, which is precisely the collapse rule 2 exists to prevent.
+
+// Where to look. Never where something WILL be.
+//
+// A finding that says "extract these into repo.py" names a file that does not
+// exist; putting it in the address sends the reader to a 404 and loses the files
+// they should actually read. The proposed path belongs in the judgement's text.
+message Place {
+  string file_path = 1;
+
+  // Absent for an architectural finding, which is about a package or a module
+  // rather than a line. A missing line is not a missing place — it only decides
+  // which comment shape the forge can take. `optional` rather than 0, because
+  // line 0 does not exist and would render as one.
+  optional int32 line = 2;
+}
+
+// Which of the forge's two comment shapes a finding is published as.
+enum CommentForm {
+  COMMENT_FORM_UNSPECIFIED = 0;
+  // Exactly one located place. Anchors in the diff.
+  COMMENT_FORM_INLINE = 1;
+  // Everything else, including a finding with no place at all. Publishing a
+  // multi-place finding once per place would show the reader the same sentence
+  // in two files and hide that it is ONE problem spanning both.
+  COMMENT_FORM_GENERAL = 2;
+}
+
+// Why a quoted fragment could not be placed on lines.
+//
+// A finding that could not be placed is a THIRD STATE: not dropped (that loses
+// a real finding) and not pinned to the first line (that is a lie).
+enum Unplaceable {
+  UNPLACEABLE_UNSPECIFIED = 0;
+  // Nowhere in the change. The finding is probably wrong.
+  UNPLACEABLE_NOT_IN_DIFF = 1;
+  // Template code in several files. Choosing one swaps a wrong position for a
+  // different wrong position, and the reader cannot see that it happened.
+  UNPLACEABLE_AMBIGUOUS = 2;
+  // A quote of a DELETED line. The finding is probably RIGHT — there is simply
+  // no line on the new side to attach it to.
+  UNPLACEABLE_ONLY_REMOVED = 3;
+  // The file never reached the reviewer. The finding was not checked at all.
+  UNPLACEABLE_FILE_NOT_SUPPLIED = 4;
+}
+
+// Who produced the finding. Part of its fingerprint: a model finding and an
+// analyzer finding that share a rule name are not the same finding, and their
+// verdicts are not interchangeable.
+enum SourceKind {
+  SOURCE_KIND_UNSPECIFIED = 0;
+  SOURCE_KIND_NATIVE = 1;
+  SOURCE_KIND_EXTERNAL = 2;
+  SOURCE_KIND_MODEL = 3;
+}
+
+// Mirrors `ai_council_shared.severity.Severity`, which is the one scale every
+// kind of finding shares because they land in one feed and must sort against
+// each other.
+//
+// Declared here rather than in `common/v1` only because review is the first
+// proto to need it; the moment a second one does, this moves and both import it.
+// Until then ONE conversion function is the only place the two meet, so the two
+// declarations cannot drift unnoticed.
+enum Severity {
+  SEVERITY_UNSPECIFIED = 0;
+  SEVERITY_CRITICAL = 1;
+  SEVERITY_HIGH = 2;
+  SEVERITY_MEDIUM = 3;
+  SEVERITY_LOW = 4;
+  SEVERITY_INFO = 5;
+}
+
+// One judgement about the change, and the places it points at.
+//
+// There is NO line field here, at any nesting level, and that is structural
+// rather than an omission: the place is computed by matching the quoted
+// fragment against the diff, so a model that never names a line cannot point a
+// finding at an arbitrary one.
+message ReviewFinding {
+  string rule = 1;
+  // The sentence a person reads. Carries no path — that is what Place is for.
+  string judgement = 2;
+  repeated Place places = 3;
+
+  // Field 4 was `was_placed`: "written with places, and maybe lost them". A finding
+  // cannot lose its places — the place is a property of the stored finding, and one
+  // whose file left the line's change is retired with its verdict (ADR-171) — so every
+  // true value it carried meant "the quote could not be placed", which `unplaceable`
+  // says with its cause. Reserved, so an older reader gets false rather than a reuse.
+  reserved 4;
+  reserved "was_placed";
+
+  SourceKind kind = 5;
+  Severity severity = 6;
+  // Free-form for now, deliberately: the category vocabulary for a review
+  // finding is a product decision that belongs with the unified feed, and
+  // inventing one here would create the second vocabulary the shared severity
+  // scale exists to avoid.
+  string category = 7;
+
+  string suggestion = 8;
+  string reasoning = 9;
+
+  // Decided by the number of located places; the publisher connects rather than
+  // decides.
+  CommentForm comment_form = 10;
+
+  // Set only when the finding has no place. `UNPLACEABLE_UNSPECIFIED` beside an
+  // empty `places` means no cause was recorded — a finding stored before the cause
+  // was kept. The sentence a person reads for it is `not_on_a_line_because`.
+  Unplaceable unplaceable = 11;
+
+  // Whether a stored judgement about this finding still applies. Empty when the
+  // finding could not be identified — see `fingerprint_unusable_reason`.
+  string fingerprint = 12;
+  // Non-empty ONLY when `fingerprint` is empty. Hashing an unknown input as a
+  // blank makes two DIFFERENT unknowns sign alike, and a matching signature
+  // reads as "already judged".
+  string fingerprint_unusable_reason = 13;
+
+  // The second pass that judged THIS finding. Per finding, never per line: a
+  // line shows findings of many runs side by side (a reused unit keeps what an
+  // earlier run said), so a line-level answer would vouch for findings that pass
+  // never saw. UNSPECIFIED when nothing recorded one — a finding stored before
+  // 2026-09-23 — and that is not SKIPPED: nobody recorded whether a pass ran.
+  // What a publisher acts on: only a PERFORMED finding goes into somebody else's
+  // merge request without a person confirming it.
+  SecondPassOutcome second_pass = 14;
+
+  // The problem's name in the reviewer's words (ADR-160) — what a person reads
+  // first. EMPTY for a finding stored before titles were asked for, or one whose
+  // reply carried none: a reader then names it by its category, never by a title
+  // it invents.
+  string title = 15;
+
+  // The code the finding was placed on: new-side lines of the hunk its quote was
+  // found in, with the quoted ones marked (ADR-160). ABSENT for an unplaced
+  // finding and for one stored before excerpts were kept — no code rather than
+  // other code.
+  optional CodeExcerpt excerpt = 16;
+
+  // A person marked this finding "not an issue" on this change (ADR-162). ABSENT
+  // when nobody did. The finding is still listed — the mark is a judgement ABOUT it,
+  // and a reader decides what to do with a marked finding (the merge check and the
+  // publication plan leave it out, the screen shows it in its own section). Carries
+  // who and when; its snapshot fields are left empty here — the finding beside it is
+  // its own description.
+  optional FindingDismissal dismissal = 17;
+
+  // Why this finding cannot hang on its line of the merge request; EMPTY when it can
+  // (ADR-162). Computed by the one rule the publisher also applies
+  // (`domain/line_placement.py`): one located place, its code kept, and a line the
+  // change ADDED. The page offers a line comment exactly where it is empty.
+  string not_on_a_line_because = 18;
+  // The PROJECT rule this finding breaks: its address and its name, when the reviewer
+  // named one of the rules that call was given; both empty otherwise (defect b23c7fb8).
+  // Apart from `rule`, the finding's kind, which is hashed into its identity.
+  string violates_fqn = 19;
+  string violates_name = 20;
+}
+
+// A person's "not an issue" on one finding of one change (ADR-162).
+//
+// Kept APART from the finding and joined by its fingerprint on its line. The finding
+// node does not live long: every run that judges its unit again replaces it, and a
+// file that stops differing from the base takes its findings with it. A mark stored
+// on the node would vanish with the next push; stored beside it, it applies again the
+// moment the reviewer raises the same finding again.
+//
+// What it does NOT do: follow a finding the reviewer RE-WORDED. The fingerprint is
+// the finding's kind, category and quoted code, so a re-worded finding is a new one
+// and arrives unmarked — and the old mark is then reported as unmatched rather than
+// dropped in silence (`GetReviewStateResponse.unmatched_dismissals`). Nor does it
+// touch what is already published in a merge request: the forge's note stays.
+message FindingDismissal {
+  // Which finding, across runs.
+  string fingerprint = 1;
+  // WHO marked it: the user id, and the email they were signed in with at the time —
+  // what a teammate reads as "marked by".
+  string dismissed_by = 2;
+  string dismissed_by_name = 3;
+  // When, ISO-8601 UTC. Empty when not recorded — rendered as absence, never "now".
+  string dismissed_at = 4;
+  // What the finding said when it was marked. Read for a mark whose finding is no
+  // longer raised: it is then the only description of what was marked.
+  string title = 5;
+  string category = 6;
+  Severity severity = 7;
+  string file_path = 8;
+  optional int32 line = 9;
+}
+
+// Consecutive lines of the NEW side of one hunk. Line `i` is `start_line + i`;
+// the new file's lines are consecutive, so numbers are not repeated per line.
+// Never a removed line, never a line from outside the hunk the quote was found in.
+message CodeExcerpt {
+  int32 start_line = 1;
+  repeated CodeExcerptLine lines = 2;
+  // The quoted lines, both ends inclusive.
+  int32 focus_first = 3;
+  int32 focus_last = 4;
+  // Quoted lines beyond what was kept, counted rather than dropped in silence.
+  int32 omitted = 5;
+}
+
+message CodeExcerptLine {
+  // The code without the diff marker.
+  string text = 1;
+  // Whether the change added this line, as against a context line.
+  bool added = 2;
+}
+
+// What one run covered. selected = reused + checked + failed + waived.
+//
+// The disjoint union is the mechanism, not bookkeeping: a unit nobody reached
+// has to land somewhere, and without the sweep a truncated run and a complete
+// one produce the same report.
+message Coverage {
+  int32 selected = 1;
+  int32 reused = 2;
+  int32 checked = 3;
+  int32 failed = 4;
+  int32 waived = 5;
+
+  // "covered" only when nothing failed. Waived units do not spoil it — they
+  // were a decision — but they do not count as reviewed either, which is why
+  // the verdict and `rate` answer different questions.
+  //
+  // THREE values, not two: "unmeasurable" is what a run over a caller-supplied
+  // file list reports, and it outranks "partial". Carried in the verdict rather
+  // than in a flag beside it because a flag is a field a renderer can drop —
+  // this repository has lost four across one hop — and a dropped flag leaves
+  // "covered" standing alone, which is the one claim such a run may never make.
+  string verdict = 6;
+
+  // Reason class -> how many units carry it. A failed bucket with no reasons
+  // sends the reader to the logs, which is the one place a report exists to
+  // save them from.
+  map<string, int32> reasons = 7;
+
+  // Share of selected units REVIEWED (reused or checked). Absent over an empty
+  // selection: an empty diff is a legitimate answer and must not render as 0%.
+  optional double rate = 8;
+
+  // What the run had RULES to judge against. ABSENT when the run did not record
+  // it — an older stored result, or a producer predating this field — which is a
+  // different fact from "no rules applied" and must not collapse into it.
+  //
+  // Coverage says how much was looked at; this says what it was looked at FOR.
+  // An empty rule set resolves into a perfectly good fingerprint, so a run over
+  // an empty rulebook stores its units as reviewed and prints coverage identical
+  // to a real review. Measured 2026-09-02 on the live install: 435 conventions
+  // with audience `authoring`, and NOT ONE with `review` — so every run today is
+  // a run against zero rules.
+  optional RuleReach rule_reach = 9;
+
+  // Why this run's coverage is NOT A NUMBER. Empty when it is one.
+  //
+  // The third state of `rate`, and it must be told apart from the second by
+  // something other than `rate`: an empty selection and a supplied file list
+  // both leave `rate` absent, and they say opposite things — "there was nothing
+  // to review" against "we cannot know what there was to review".
+  //
+  // Set today by exactly one thing: material whose file list the CALLER composed
+  // (source I4). A denominator exists because the list arrives from outside the
+  // thing being measured; when the caller writes the list, coverage measures
+  // itself. The quotient is still arithmetically computable, which is precisely
+  // the trap — it would publish "100%" for a diff the product cannot know the
+  // shape of, and no later run could ever refute it.
+  string unmeasurable_reason = 10;
+
+  // The commit whose tree the reviewer judged, and the model that judged it
+  // (ADR-160). EMPTY when not recorded: a run stored before these existed, or a
+  // run that judged no commit at all — the pre-commit road reviews an
+  // uncommitted diff over the caller's base. Never filled from the line's current
+  // watermark, which moves every time the branch is analysed again.
+  string reviewed_sha = 11;
+  string reviewer_model = 12;
+
+  // Who ANSWERED, per the host worker's endpoint (ADR-166): for each model it named,
+  // how many units in force (checked and reused) its answer covers. EMPTY when
+  // nobody named a model — verdicts stored before worker contract v9, or an
+  // endpoint that names none — which is NOT "the chosen model answered". A key
+  // other than `reviewer_model` is another model answering under its name: what a
+  // model gateway mapping one id to another model looks like from here.
+  map<string, int32> answered_by = 13;
+
+  // Where the reviewed change STARTS, and the commit that merged it when it was
+  // merged (ADR-169). A branch review judges the branch's OWN change — from the
+  // point it left its base line, never from that line's moving tip, which would
+  // count every commit the base gained since as this branch's work — so a reader
+  // shows `reviewed_from_sha..reviewed_sha`, and for a merged branch "as merged
+  // in `merged_in_sha`". EMPTY when not recorded: a run stored before these
+  // existed, and every road that measures no range of its own (a caller's diff).
+  string reviewed_from_sha = 14;
+  string merged_in_sha = 15;
+
+  // Why the units this run did NOT reuse were judged instead, counted per reason (ADR-170):
+  // "no stored result for this file", "a finding it raised was never confirmed by the second
+  // pass", and the rest `decide_reuse` names. It explains the gap between `reused` and
+  // `selected`, so it lives beside them — the page reads the line's STORED coverage, and when
+  // this crossed only on the run's own answer, no person ever saw it. Empty on the supplied-diff
+  // roads, which reuse nothing by construction; empty on a line when every unit was reused or
+  // the stored review predates the field, told apart by `reused == selected`.
+  map<string, int32> rechecked_because = 16;
+}
+
+// How many of a run's selected units had rules to be judged against.
+//
+// Three buckets, and two would fold a fault into a configuration: `without_rules`
+// is the project not having written review rules (legitimate, and the number this
+// message exists to surface), `unknown` is the rule set failing to read (a fault,
+// whose units carry refused fingerprints and are re-reviewed). One number for
+// both would make "0 of 10 had rules" mean either.
+//
+// The three sum to Coverage.selected.
+message RuleReach {
+  int32 with_rules = 1;
+  int32 without_rules = 2;
+  int32 unknown = 3;
+  // Units whose file has no node on the BASE, so no entity-scope rule could bind
+  // to them. ORTHOGONAL to the three above and deliberately NOT a fourth bucket:
+  // those three sum to `selected`, this one does not join that sum. A unit can be
+  // counted in `with_rules` (project-scope rules reach every file by
+  // construction) and here at the same time.
+  //
+  // A plain int32 rather than `optional`, and that is a decision this package
+  // owes an explanation for because it trades in three-valuedness on purpose:
+  // `rule_reach` ITSELF is the optional carrying "this run recorded no reach at
+  // all", and inside a reach that WAS recorded a zero here is a measurement —
+  // this change created no file. The absence lives one level up, where it
+  // belongs, rather than being duplicated at both.
+  int32 entity_rules_could_not_bind = 4;
+}
+
+// Which units went to the model together, and what the report owes about it.
+message GroupingCounts {
+  int32 grouped_units = 1;
+  // Units reviewed with no neighbours. NOT an error state, and not rare:
+  // measured over 170 real branch overlays, 45.8% of changed files land alone
+  // on a 6-20 file change — the commonest size. A run whose stated value is
+  // "judged beside its neighbours" and which reviewed half its units alone has
+  // done something other than what it says.
+  int32 lone_units = 2;
+  optional double lone_share = 3;
+}
+
+// One cause and how many findings carry it. A repeated pair rather than a map
+// because proto3 map keys cannot be enums, and degrading the key to a string
+// would put the cause vocabulary back into free text.
+message UnplaceableCount {
+  Unplaceable cause = 1;
+  int32 count = 2;
+}
+
+// Placed against unplaced, with the causes kept APART. A single "2 unplaced"
+// hides that one finding is probably wrong and the other probably right.
+message PlacementCounts {
+  int32 placed = 1;
+  int32 unplaced = 2;
+  repeated UnplaceableCount by_cause = 3;
+  optional double placed_share = 4;
+}
+
+// One line of development that review knows something about — a QUEUE row.
+//
+// The population is defined by the state EXISTING, so a line nobody ever
+// reviewed is not a row with blanks: it is absent from the listing entirely.
+// Stating that rather than leaving it to be discovered — a reader who assumes
+// this message agrees with `GetReviewStateResponse` will read a short list as
+// "everything is clean" instead of "almost nothing was looked at".
+//
+// `coverage` is `optional` even though the producer always sets it. Unset, a
+// singular message field arrives as a DEFAULT INSTANCE — `selected 0`, empty
+// verdict — which is byte-identical to a run that had nothing to review. So a
+// producer that ever forgets it would not fail: it would quietly report every
+// line as an empty change. The reader refuses such a row instead, and refuses
+// the WHOLE queue rather than dropping it, because a row that vanishes is
+// indistinguishable from a line nobody reviewed.
+message ReviewedLine {
+  string repo_id = 1;
+  string branch = 2;
+  optional Coverage coverage = 3;
+
+  // How many findings this line's review raised, and how they grade.
+  //
+  // The queue ranks; the detail reads. Carrying counts rather than the findings
+  // keeps a project with thousands of findings from paying for all of them to
+  // render one list.
+  //
+  // An EMPTY-STRING key in `by_severity` is an UNGRADED finding — never `info`,
+  // which is the lowest grade a model can assign. Folding the two would bury a
+  // finding nobody graded among the trivial ones on a list that sorts by grade.
+  int32 finding_count = 4;
+  map<string, int32> by_severity = 5;
+
+  // When this line's state was last written (ISO-8601 UTC). Empty when the
+  // producer did not record it — rendered as absence, never as "just now".
+  string updated_at = 6;
+
+  // Findings a person marked "not an issue" on this change (ADR-162). They are NOT
+  // in `finding_count` or `by_severity`, which count OPEN findings only — the queue
+  // card and the change's own page must grade a line the same way, and the page
+  // leaves a marked finding out of what blocks merging.
+  int32 dismissed_count = 7;
+}
+
+message ListReviewedLinesRequest {
+  string project_id = 1;
+}
+
+message ListReviewedLinesResponse {
+  repeated ReviewedLine lines = 1;
+
+  // How many lines of development EXIST in this project — the denominator the
+  // listing is a subset of.
+  //
+  // Load-bearing, not decoration. Without it "one line reviewed" is
+  // indistinguishable from "one line exists", and a queue of one row over a
+  // project of forty-seven branches reads as a clean project instead of an
+  // unreviewed one. Measured 2026-09-02 on the live install: 2 lines carry
+  // review state against 4943 branches, so this is the ordinary case.
+  //
+  // ABSENT when it could not be counted. The listing and the count are TWO
+  // reads, so one can fail while the other answers — and a zero here would say
+  // "this project has no lines", which is the one thing that cannot be true
+  // while `lines` is non-empty. The screen renders absence as an em dash.
+  optional int32 lines_total = 2;
+
+  // Empty when the listing was read — INCLUDING when it is legitimately empty.
+  // Non-empty only when it could not be read, so that "no line has been
+  // reviewed" can never be manufactured out of a failed read.
+  string unavailable_reason = 3;
+}
+
+message GetReviewStateRequest {
+  string project_id = 1;
+  string repo_id = 2;
+  string branch = 3;
+}
+
+message GetReviewStateResponse {
+  // ABSENT when this line has no review state at all — nobody has ever run a
+  // review on it.
+  //
+  // This is the THIRD state, and it exists because the first two collapse
+  // without it. A run over an empty diff finishes with `selected = 0` and
+  // `verdict = "covered"`, which is correct AND byte-identical to what a line
+  // nobody ever reviewed would report. One says "there was nothing to review",
+  // the other says "nobody looked" — opposite claims about whether the line is
+  // clean, and no reader could separate them from the counts.
+  //
+  // `optional` rather than a `bool ever_reviewed` beside it: two fields that
+  // must agree are two fields that can disagree, and that disagreement would be
+  // unreportable. Presence IS the answer.
+  optional Coverage coverage = 1;
+
+  repeated ReviewFinding findings = 2;
+  GroupingCounts grouping = 3;
+  PlacementCounts placement = 4;
+
+  // Empty when the state was read — INCLUDING when the answer is "no state
+  // exists". Non-empty only when it could not be read.
+  //
+  // An empty findings list means "this line has been reviewed and nothing was
+  // raised". That is the strongest claim this service makes, so it must be
+  // reachable from neither a failed read nor an unreviewed line — the two ways
+  // it could otherwise be manufactured out of silence.
+  string unavailable_reason = 5;
+
+  // Marks on this line whose finding this review does not raise (ADR-162). The
+  // reviewer either stopped raising it or raised it again in other words — which is
+  // a new finding, unmarked — and the second must not pass in silence.
+  repeated FindingDismissal unmatched_dismissals = 6;
+
+  // What is going on with this line's review RIGHT NOW (ADR-184): a run going in
+  // this review-service, and a person's request waiting for the analysis. The page
+  // reads it on every open, so a reload or a visit to another change does not lose
+  // the fact that a review is on its way. ABSENT: this review-service does not say
+  // (one built before ADR-184) — not "nothing is going on", which is a present,
+  // empty activity.
+  optional ReviewActivity activity = 7;
+}
+
+// Where a person's review request stands (ADR-184). A mirror of state-service's
+// `ReviewRequestClosure`, plus OPEN, which there is the absence of a closure.
+enum ReviewRequestState {
+  REVIEW_REQUEST_STATE_UNSPECIFIED = 0;
+  // Waiting: the line is not analysed yet, or review-service could not be asked.
+  REVIEW_REQUEST_STATE_OPEN = 1;
+  // A run started for it.
+  REVIEW_REQUEST_STATE_DISPATCHED = 2;
+  // Refused for a reason no waiting repairs; `last_reason` says which.
+  REVIEW_REQUEST_STATE_REFUSED = 3;
+  // Waited its whole lifetime and never started.
+  REVIEW_REQUEST_STATE_EXPIRED = 4;
+}
+
+// A person's request to review one line, as the page shows it. Times are unix
+// seconds, 0 = never.
+message ReviewRequestView {
+  ReviewRequestState state = 1;
+  string requested_by = 2;
+  int64 requested_at = 3;
+  // How many times the MR sweep asked for it since.
+  int32 attempts = 4;
+  // review-service's own sentence for the last refusal, or the reason it closed.
+  string last_reason = 5;
+  int64 closed_at = 6;
+  string run_id = 7;
+}
+
+message ReviewActivity {
+  // A run of this line going now in this review-service; empty when none is.
+  string run_id = 1;
+  // Its progress in model calls (ADR-169); both 0 until anything is planned.
+  int32 calls_done = 2;
+  int32 calls_total = 3;
+  // ABSENT: nobody asked for this line in the last day. Present: the open request,
+  // or the one that closed most recently.
+  optional ReviewRequestView request = 4;
+  // Non-empty when the request could not be READ — a different fact from "nobody
+  // asked", which the page must not show as the absence of one.
+  string request_unreadable_reason = 5;
+}
+
+message ListReviewActivityRequest {
+  string project_id = 1;
+}
+
+// One line with something going on.
+message LineActivity {
+  string repo_id = 1;
+  string branch = 2;
+  // Always present: a line is listed only because something is going on.
+  optional ReviewActivity activity = 3;
+}
+
+message ListReviewActivityResponse {
+  // Lines with a run going or a request open. Empty: nothing is going on.
+  repeated LineActivity lines = 1;
+  // Non-empty when the requests could not be read; the running runs are still
+  // listed, and the page says that requests are unknown rather than absent.
+  string unavailable_reason = 2;
+}
+
+// One FILE of the change under review, and the other side of a rename when
+// there is one.
+//
+// `previous_path` is empty for everything except a rename or a copy, and it is
+// kept beside the path rather than folded into it because a review unit IS a
+// file: a renamed file is one file that moved. Splitting it into a delete and an
+// add would give it a different unit key, so a refactor that renamed a thousand
+// untouched files would re-review all thousand.
+message ReviewDiffFile {
+  string operation = 1;
+  string path = 2;
+  string previous_path = 3;
+}
+
+// One hunk of one file's diff — the MATERIAL a reviewer judges.
+//
+// `lines` are RAW diff lines with their leading `+`, `-` or space, and
+// `new_start` is the line number the first NEW-side line has in the new file.
+// Both halves are needed and neither is derivable from the other: a quote is
+// matched against the NEW side to place a finding, and against the REMOVED side
+// to tell "the finding is probably right, there is just no line to attach it to"
+// from "the finding is probably wrong".
+message ReviewDiffHunk {
+  string file_path = 1;
+  int32 new_start = 2;
+  repeated string lines = 3;
+}
+
+// A review run over material the CALLER measured.
+//
+// The diff travels in the request rather than being fetched here, and that is
+// what makes this road reachable at all: review has no clone of its own yet, so
+// a server-side fetch would have nowhere to read from. It is also the honest
+// shape for source I5 — a local review before a commit judges work that exists
+// only on the developer's machine, and no Council-side clone could see it.
+message RunReviewRequest {
+  string project_id = 1;
+  string repo_id = 2;
+  string branch = 3;
+
+  // 4, 7 and 8 held `incarnation`, `overlay_tip_sha` and `overlay_base_sha`
+  // until 2026-09-02. All three are GRAPH facts, and asking a caller for them
+  // had exactly two outcomes: a refusal on every call, or a confident wrong
+  // value. The second is the dangerous one — the watermark enters a unit's
+  // fingerprint, so a wrong one does not fail, it silently reuses verdicts taken
+  // under a graph state nobody can name.
+  //
+  // review-service now READS them from the `:Branch` node at the moment it
+  // groups the units, which is the moment they are true. Reserved rather than
+  // reused: a field number that changes meaning is a wire-compatible lie.
+  reserved 4, 7, 8;
+  reserved "incarnation", "overlay_tip_sha", "overlay_base_sha";
+
+  repeated ReviewDiffFile files = 5;
+  repeated ReviewDiffHunk hunks = 6;
+
+  // No `model`: the reviewer is the PROJECT's choice (ADR-165), read by
+  // review-service from the project's settings at the start of every run. A
+  // caller that named one was a second answer to "who reviewed this".
+  reserved 9;
+  reserved "model";
+
+  // Set by a caller that knows this run is partial — a budget ran out, an
+  // operator stopped it. Every unit the run never reached stores WHY instead of
+  // looking merely absent.
+  string truncated = 10;
+
+  // The commit the caller's diff applies to — where the reviewer stands. Required.
+  //
+  // Not the line's watermark: that names where the BRANCH was analysed, and a working
+  // tree is often behind or ahead of it, so the reviewer would read code the hunks
+  // were not written against. On a line with no overlay (a default branch, a line
+  // never analysed) the watermark is empty and the run had nowhere to stand at all —
+  // measured 2026-09-22, every group refused by the orchestrator's prologue. The
+  // caller asks Council's review clone whether it can see this commit
+  // (`ResolveReviewBases`) before it dispatches.
+  string base_sha = 11;
+}
+
+// A review run over material COUNCIL measures — an address and nothing else.
+//
+// A separate RPC rather than a flag on `RunReview`, and the reason is what an
+// unset field means. The name of an RPC is never unset; a discriminating field
+// would carry proto3's default whenever a caller did not set it, and that
+// default has to resolve to one of the two answers — "the caller measured" or
+// "Council measured". Either resolution turns a forgetful caller into a
+// confident wrong one, and this particular wrong one reviews the wrong tree.
+//
+// `RunReview` stays untouched. Its material rides in the request legitimately
+// and permanently: source I5 reviews a working tree before a commit, and a
+// checkout has no working tree by construction, so there is nothing Council
+// could measure on that road.
+//
+// No `truncated` field, deliberately. On this road Council measures, so no
+// caller is in a position to know that a run is partial — a truncation here is
+// something the run discovers about itself, not something it is told.
+message ReviewBranchRequest {
+  string project_id = 1;
+  string repo_id = 2;
+  string branch = 3;
+
+  // No `model`: the project's choice, as on `RunReviewRequest` (ADR-165).
+  reserved 4;
+  reserved "model";
+
+  // The commit the caller means to have reviewed. This road reviews a line at the
+  // commit Council analysed last, and the branch pass that moves that commit runs
+  // on its own schedule, so the two can differ. A caller that records what it
+  // asked for (the MR sweep writes this head into its watermark) names it here:
+  // when the analysed commit is a different one, nothing starts, the line's
+  // analysis is ordered and `not_started` is LINE_NOT_ANALYSED. Empty: review
+  // whatever Council analysed last — the page's request, which records nothing.
+  string head_sha = 5;
+
+  // The person who pressed Review (ADR-184), set by the gateway from the session;
+  // empty for the MR sweep, which asks for itself. When the press cannot start a
+  // run yet, review-service records it as that person's REQUEST, and the MR sweep
+  // starts the run once the line is analysed — the page that pressed may be long
+  // gone. Left out of the run's id like `head_sha`: the page's press and the
+  // sweep's ask for one line must re-attach to one run, not start two.
+  string requested_by = 6;
+}
+
+// Whether the findings were checked a SECOND time, and what that removed.
+//
+// The block's load-bearing half is not the removals — it is that a model which
+// refused and a filter that found nothing to remove must not look alike. Only a
+// run whose `outcome` is PERFORMED may be published into somebody else's merge
+// request without a person confirming each comment; on the other two the findings
+// stand unchecked, and an unchecked comment there costs trust rather than
+// attention.
+message SecondPass {
+  SecondPassOutcome outcome = 1;
+
+  // Why the model's half is not PERFORMED. Empty exactly when it is.
+  string reason = 2;
+
+  // Removed because the quoted code appears nowhere in this change (ground A).
+  // Always a number: anchoring already searched every file's diff, so this is a
+  // fact the run measured rather than a judgement anyone made.
+  int32 dropped_mechanically = 3;
+
+  // Removed because a line of the change refutes the claim (ground B) — ABSENT
+  // when the model produced no verdict.
+  //
+  // The one field a publisher reads as "was this checked". A `0` here would
+  // answer yes for a run nothing checked, which is exactly the substitution the
+  // block exists to prevent.
+  optional int32 dropped_by_model = 4;
+
+  // Ground -> how many it removed. Absent grounds are absent, never zeroed.
+  map<string, int32> by_ground = 5;
+
+  // How many findings a protected subject saved from a ground that would have
+  // removed them. Memory, concurrency, declaration consistency, a behaviour or
+  // compatibility change, an unused parameter: there the filter is forbidden to
+  // be sure it is right. Counted, because a veto that never fires and one that
+  // fires constantly are the same silence.
+  int32 protected_findings = 6;
+}
+
+// Whether the second pass happened, and — when it did not — which way.
+//
+// Three values, not two. SKIPPED is a configuration an operator fixes; NOT_
+// PERFORMED is a fault somebody investigates. One value for both would send half
+// the readers to the wrong system.
+enum SecondPassOutcome {
+  SECOND_PASS_OUTCOME_UNSPECIFIED = 0;
+  SECOND_PASS_OUTCOME_PERFORMED = 1;
+  // Asked, and the answer was not an answer.
+  SECOND_PASS_OUTCOME_NOT_PERFORMED = 2;
+  // Never asked — no judge is configured on this deployment.
+  SECOND_PASS_OUTCOME_SKIPPED = 3;
+}
+
+// A review over a diff the CALLER composed — source I4, the road with no
+// repository behind it.
+//
+// **Separate from `RunReview` rather than a flag on it, because the provenance is
+// the RPC.** A discriminator field inside one message would let the two contracts
+// disagree with each other: `RunReview` requires a line and stores what it
+// judged, this one has no line to store on and must never claim one. It would
+// also have a proto3 default, and "nobody said who measured this" resolving to
+// "Council did" is the one mistake this road exists to make impossible.
+//
+// No `repo_id`, no `branch`, and that is by construction. Two calls carrying the
+// same diff text may be about different code, and two carrying different text may
+// be about the same — so the subject has no name that could survive the run, and
+// nothing here may be reused or stored. A name accepted "as a hint" would silently
+// re-enable overlay-scoped rules for a tree nobody measured.
+//
+// Known limit, stated where it is read: rules are resolved against the project's
+// BASE graph, so a file that exists only on some branch gets none of the rules
+// that bind to it there (ADR-061 §9).
+message ReviewSuppliedDiffRequest {
+  // Whose rules to judge against. Required — without it the run has no rulebook
+  // at all, and a review against nothing is not a cheaper review.
+  string project_id = 1;
+
+  repeated ReviewDiffFile files = 2;
+  repeated ReviewDiffHunk hunks = 3;
+
+  // No `model`: the project's choice, as on `RunReviewRequest` (ADR-165).
+  reserved 4;
+  reserved "model";
+
+  // Deliberately NO `truncated` field. On the measured road it says the run
+  // stopped before reaching every unit; here coverage is already unmeasurable by
+  // construction, so a second way to say "this is incomplete" would be two fields
+  // that must agree — and the one that can disagree is the one nobody checks.
+}
+
+// What a supplied-diff review produced.
+//
+// No `stored` and no `rechecked_because`, and their absence is the contract
+// rather than an omission: nothing is stored because there is no line to store
+// on, and nothing is reused because no unit here can be identified. A `stored:
+// false` on this road would read as "the write failed" — a fault where there is
+// none.
+// `ReviewSuppliedDiffResponse` was here, and it was DELETED rather than left
+// unused when this road became a dispatch (2026-09-10). Its two facts moved to
+// where the other roads already keep them: what a finished run produced is a
+// `RunReviewResponse` read through `GetReviewRun`, and "no run could be started"
+// is `ReviewRunHandle.unavailable_reason`.
+//
+// Kept as a comment rather than silence because the same migration one message
+// down (`RunReviewResponse` field 8) shows what the alternative costs: a field
+// nobody writes still answers every reader, and it answers "everything is fine".
+
+message RunReviewResponse {
+  // ABSENT only when the run could not produce coverage at all. Present even for
+  // a run that judged nothing, because "selected 0" and "no run happened" are
+  // different facts — the same tri-state `GetReviewStateResponse` carries.
+  optional Coverage coverage = 1;
+
+  repeated ReviewFinding findings = 2;
+  GroupingCounts grouping = 3;
+  PlacementCounts placement = 4;
+
+  // Whether the run's result reached the branch overlay. Separate from coverage
+  // on purpose: a run can judge every unit and fail to write, and a reader acts
+  // differently on each — one says review this line again, the other says the
+  // graph is unreachable.
+  bool stored = 5;
+
+  // Non-empty when the run was COMPLETE but cost more than it should have — the
+  // stored results could not be read, so nothing was reused. A fact about the
+  // run's COST, never about its coverage, and deliberately not folded into
+  // `truncated`: a degraded run finished.
+  string degraded = 6;
+
+  // Field 7 was `map<string, int32> rechecked_because`. It moved into `Coverage` (field 16,
+  // ADR-170): the reason a unit was judged rather than reused belongs beside the counts it
+  // explains, and only the coverage is STORED — so on this message alone the page never saw
+  // it. Reserved rather than kept as a copy: two homes for one fact drift, and the copy a
+  // reader happens to pick decides what it believes.
+  reserved 7;
+  reserved "rechecked_because";
+
+  // Field 8 was `string unavailable_reason`, and it lost its writer when the run
+  // became a DISPATCH rather than a wait. It said "no run happened" on a message
+  // whose whole subject is what a run produced, and the two facts now live where
+  // they can be told apart: `ReviewRunHandle.unavailable_reason` for a run that
+  // could not be STARTED, `GetReviewRunResponse.failure_reason` for one that
+  // started and broke. Reserved rather than reused — a reader still branching on
+  // it would find a field that can only ever be empty, which reads as "we looked
+  // and the run was fine" for every state including the ones that were not.
+  reserved 8;
+  reserved "unavailable_reason";
+
+  // ABSENT only on a response that produced no run at all. A run always carries
+  // one — even with no judge, where it says SKIPPED — because "the pass did not
+  // happen" is the fact a publisher acts on, and its absence would read as "no
+  // need to ask".
+  optional SecondPass second_pass = 9;
+
+  // Non-empty when the model raised findings and the hunks needed to PLACE them
+  // could not be read back. Only the `ReviewBranch` road can set it: there the
+  // hunks are fetched after the answers, so the read can fail on its own. On
+  // `RunReview` the caller supplied them and there is nothing to read back.
+  //
+  // Not a placement cause and not `degraded`. `FILE_NOT_SUPPLIED` would be a lie
+  // here — the file DID reach the reviewer and the model judged it, only the read
+  // back failed — and `degraded` is about a run paying full price, which says
+  // nothing about whether its findings landed anywhere a person can act on.
+  string hunks_unreadable = 10;
+}
+
+// Where a dispatched run is, read back by `GetReviewRun`.
+//
+// UNKNOWN is 4 and deliberately not 0. proto3's zero is what an unset field
+// carries, so a response nobody filled would otherwise read as "we looked and
+// this project has no such run" — a confident answer produced by forgetting, and
+// the one that sends a caller to pay for a whole review a second time.
+enum ReviewRunState {
+  REVIEW_RUN_STATE_UNSPECIFIED = 0;
+  // Dispatched and still working. Ask again.
+  REVIEW_RUN_STATE_RUNNING = 1;
+  // Finished. `result` carries what it found.
+  REVIEW_RUN_STATE_COMPLETED = 2;
+  // Reached no answer, and `failure_reason` says what stopped it. PROVEN: the
+  // work was attempted and something that was doing it said no. Use this only
+  // when a doer produced the cause — never for a ceiling of our own expiring.
+  REVIEW_RUN_STATE_FAILED = 3;
+  // This project has no run under that id: never dispatched, or dispatched by a
+  // process that has since restarted, or finished long enough ago to have been
+  // forgotten. Deliberately one answer for all three — none of them is "your
+  // review is still coming", and only that one would justify waiting.
+  REVIEW_RUN_STATE_UNKNOWN = 4;
+  // The run stopped waiting and NOBODY proved the work failed. `failure_reason`
+  // says what was established; it is a report about this attempt, never a
+  // verdict on the work.
+  //
+  // Distinct from FAILED because the difference is what a person does next, and
+  // it was measured rather than reasoned: on 2026-09-09 a branch review reported
+  // FAILED — "reading the change outlived its 1383s ceiling ... the measurement
+  // was not cancelled and may still be working" — and the very workflow it was
+  // about completed successfully minutes later, once the worker carrying it was
+  // redeployed. The text was honest and the state contradicted it. That is
+  // `a-delivery-verdict-is-produced-by-the-doer-and-must-reach-the-caller`
+  // rule 4 in reverse: our own patience running out is not the doer's negative.
+  //
+  // Distinct from UNKNOWN because UNKNOWN answers "is there a record of this
+  // run", not "how did the work end". A caller reading UNKNOWN learns the run is
+  // not tracked; one reading UNDETERMINED learns it WAS tracked, the tracking
+  // gave up, and the work may still be going.
+  //
+  // Re-running after this is safe HERE, and that is a property of this road
+  // rather than a general licence: `run_id` is derived from the request's own
+  // bytes, so a second dispatch lands on the run already in flight and Temporal
+  // refuses it as a duplicate instead of putting a second worker on one job.
+  REVIEW_RUN_STATE_UNDETERMINED = 5;
+}
+
+// What starting a run answers NOW.
+//
+// A run may call a model once per group, so its cost has no ceiling
+// (`review_run_budget_seconds` grows with the change, without a bound). Carrying the answer back
+// on the request's own connection put a cap in every layer of the path — nginx's
+// generic `/api/` 60 s, its scoped replacement's 3600 s, and the 60 s default on
+// the HTTP client every MCP tool shares — and the shortest cap wins silently.
+// Raising one only buys the next. So the run is DISPATCHED and its answer is
+// fetched by a separate cheap read, which no timeout can be shorter than.
+//
+// `run_id` is minted BEFORE the work starts and travels back in this message. An
+// id minted at the end would ride in the very response a timeout eats, leaving
+// the caller with a run it cannot name — the same loss one layer along.
+//
+// It is derived from the request's own bytes, so a caller that retries a request
+// whose answer it lost lands on the RUN IT ALREADY STARTED instead of paying for
+// a second pass over the same diff. Loss leaves a hole somebody notices; a
+// duplicate leaves numbers that are merely larger.
+message ReviewRunHandle {
+  // Empty EXACTLY when no run was started, which is the field a caller branches
+  // on. A handle carrying a reason and an id would send it to poll a run that
+  // does not exist, where it would read UNKNOWN and conclude it had lost one.
+  string run_id = 1;
+
+  // RUNNING when a run was started (including one already in flight under this
+  // id), FAILED when nothing could be started.
+  ReviewRunState state = 2;
+
+  // Why no run could be started — this deployment has no runner, the graph has
+  // never seen this branch, the address is unusable. Non-empty exactly when
+  // `run_id` is empty.
+  string unavailable_reason = 3;
+
+  // The same refusal as a value a caller can branch on. `unavailable_reason` is
+  // for the person; this is for the code that has to decide what happens next —
+  // the MR sweep files a branch nobody has analysed yet apart from a real refusal,
+  // and the Review page offers to analyse it — which prose cannot tell either of
+  // them without a substring match. Set exactly when `run_id` is empty.
+  ReviewNotStarted not_started = 4;
+}
+
+// Why a review could not be started. One value per party that repairs it: the
+// sentence beside it says what happened, this says who acts.
+enum ReviewNotStarted {
+  // A run WAS started (`run_id` is set) — or the producer predates this field,
+  // in which case `unavailable_reason` alone says why.
+  REVIEW_NOT_STARTED_UNSPECIFIED = 0;
+  // This deployment cannot review: review-service was started without a runner
+  // or without a change measurer. An administrator's to fix.
+  REVIEW_NOT_STARTED_NOT_WIRED = 1;
+  // Council has not read this branch from the repository: the graph has no such
+  // branch, or holds it only by name (knowledge written on it) and no branch
+  // pass has found it in the clone. Pushed after the last pass — a branch pass
+  // repairs it, and where the graph holds the name its analysis is ordered with
+  // the refusal (`unavailable_reason` says whether the order was recorded) — or
+  // never pushed, or a wrong name: the caller's to fix.
+  REVIEW_NOT_STARTED_LINE_UNKNOWN = 2;
+  // We could not ask the graph about the line. Ours; asking again later may work.
+  REVIEW_NOT_STARTED_GRAPH_UNREADABLE = 3;
+  // The branch is known and has not been analysed at the commit that would be
+  // reviewed: no overlay base or tip is on record, so there are no two commits to
+  // compare — or the caller named a head (`ReviewBranchRequest.head_sha`) and the
+  // analysis stops at another commit. Its analysis has been ordered
+  // (`unavailable_reason` says whether the order was recorded), and the same
+  // request succeeds once the analysis lands — nothing for the caller to repair,
+  // only to wait for or to start sooner.
+  REVIEW_NOT_STARTED_LINE_NOT_ANALYSED = 4;
+  // The line is its repository's base: the analysed graph describes it and every
+  // other line is reviewed as its difference from it, so it has no change of its
+  // own. Nothing to repair — review a branch cut from it.
+  REVIEW_NOT_STARTED_LINE_IS_BASE = 5;
+  // Merged, deleted, or without commits: no pass analyses it, so there are no
+  // two commits to compare, and no order was placed. `unavailable_reason` says
+  // which, and what — if anything — makes it reviewable.
+  REVIEW_NOT_STARTED_LINE_NOT_LIVE = 6;
+  // The project's review settings could not be read (ADR-165), so nobody can say
+  // which model and language this run would review with. Ours; asking again later
+  // may work.
+  REVIEW_NOT_STARTED_SETTINGS_UNREADABLE = 7;
+  // The project's review settings name a model or a language this service no
+  // longer offers (ADR-165). The project owner's to fix, in Settings -> Code
+  // review. Never replaced by the default: that would sign the project's findings
+  // with a reviewer it did not choose.
+  REVIEW_NOT_STARTED_SETTINGS_UNUSABLE = 8;
+}
+
+// Where is my run, and what did it find.
+//
+// Project-scoped on purpose: `run_id` is a digest, not a capability, and a run
+// dispatched under another project answers UNKNOWN rather than a refusal —
+// saying "forbidden" would confirm to a stranger that the run exists.
+message GetReviewRunRequest {
+  string project_id = 1;
+  string run_id = 2;
+}
+
+message GetReviewRunResponse {
+  ReviewRunState state = 1;
+  string run_id = 2;
+
+  // Present EXACTLY when `state` is COMPLETED. A run that broke has no answer to
+  // report, and an empty result under a finished-looking state would be read as
+  // a clean review of a line nobody judged.
+  optional RunReviewResponse result = 3;
+
+  // Non-empty exactly when `state` is FAILED. The caller cannot read our logs,
+  // so whatever stopped the run has to arrive here or be lost.
+  string failure_reason = 4;
+
+  // How far the run has got, in model calls (ADR-169): answered so far, and
+  // planned so far — the reviewer's calls, then the second pass's asks once it
+  // starts. A long run is otherwise indistinguishable from a stuck one. Both 0
+  // until the run has planned anything, which is "preparing", never "done".
+  int32 calls_done = 5;
+  int32 calls_total = 6;
+}
+
+// Review state of one line of development. A run is a reconciliation of that
+// state against the current diff, which is what makes the cost proportional to
+// what changed rather than to the size of the change.
+service ReviewService {
+  rpc GetReviewState(GetReviewStateRequest) returns (GetReviewStateResponse);
+
+  // Every line of development in a project that carries review state, plus how
+  // many lines exist. One call: on the live install 2 lines carry state against
+  // 4943 branches, so asking per branch would be 4943 requests to find 2 rows.
+  rpc ListReviewedLines(ListReviewedLinesRequest) returns (ListReviewedLinesResponse);
+
+  // Start reconciling this line's review state against the material the caller
+  // supplies, and answer with the run's id.
+  //
+  // DISPATCHES rather than waits. The run may call a model once per group, so
+  // its cost has no ceiling and every layer that carried the answer back on the
+  // request's own connection became a cap on it. This call is short by
+  // construction; `GetReviewRun` collects the answer.
+  //
+  // The checks that can answer NOW still answer now — a deployment with no
+  // runner, an address the graph has never seen — because making a caller poll
+  // to learn them would trade a straight answer for a round trip.
+  rpc RunReview(RunReviewRequest) returns (ReviewRunHandle);
+
+  // Start reconciling this line's review state against material Council measures.
+  //
+  // Same run as `RunReview`, same dispatch, same registry; what differs is who
+  // reads the tree. The caller sends an address, the orchestrator measures in the
+  // checkout it alone can open, and the diff never crosses this wire. The
+  // measurement itself stands up a clone, so it happens INSIDE the run rather
+  // than before the answer — it is part of what the run costs.
+  rpc ReviewBranch(ReviewBranchRequest) returns (ReviewRunHandle);
+
+  // Every line of a project with a review going on now or a request waiting
+  // (ADR-184), in one read: the review page marks those changes in its list.
+  rpc ListReviewActivity(ListReviewActivityRequest) returns (ListReviewActivityResponse);
+
+  // Where is the run this id names, and what did it find.
+  //
+  // Cheap and bounded — a map lookup — so no proxy timeout anywhere on the path
+  // can be shorter than it. Four states, never a boolean: "still going",
+  // "finished", "broke" and "no such run here" send a reader to four different
+  // places, and reading the last as the first is what makes somebody pay twice.
+  rpc GetReviewRun(GetReviewRunRequest) returns (GetReviewRunResponse);
+
+  // Review a diff the caller composed, against no line of development.
+  //
+  // DISPATCHES, like `RunReview` and `ReviewBranch`, and for the reason field 8
+  // of `RunReviewResponse` records: a run costs a model pass per group, so every
+  // layer that carried the answer back on the request's own connection became a
+  // cap on it, and the shortest cap won in silence. Measured 2026-09-10: a run
+  // produced four findings, the gateway answered at 61 672 ms, and the caller
+  // had given up at 60 000 ms — the findings were paid for and unreachable.
+  //
+  // The answer is collected with `GetReviewRun`, the same reader the other two
+  // roads use. Nothing about the RESULT differs by road, so a second reader
+  // would be a second answer to one question.
+  rpc ReviewSuppliedDiff(ReviewSuppliedDiffRequest) returns (ReviewRunHandle);
+
+  // Which findings a merge request already holds from Council, read from the
+  // merge request ITSELF: every note this service publishes ends in a marker
+  // naming the fingerprints it carries, and this reads the markers back.
+  //
+  // The merge request is the journal, not a table beside it. A table cannot see
+  // a note a person deleted (so it would refuse to publish a finding the merge
+  // request no longer shows), and cannot see a note whose acknowledgement was
+  // lost after the forge created it (so it would publish that finding twice).
+  // The notes see both, because they are what the reader of the merge request
+  // sees.
+  rpc ListPublishedFindings(ListPublishedFindingsRequest) returns (ListPublishedFindingsResponse);
+
+  // Publish findings into a merge request as ONE general note — unless the merge
+  // request already holds any of them, which is refused with ALREADY_EXISTS
+  // naming the notes. The check reads the notes immediately before writing, so a
+  // page opened before somebody else published cannot post the same findings
+  // again. NOT retried: the forge offers no idempotency key on a note, so a
+  // second attempt after a lost reply is the duplicate this call exists to
+  // prevent; the caller reads the journal and decides.
+  rpc PublishFindings(PublishFindingsRequest) returns (PublishFindingsResponse);
+
+  // Mark one finding of one change "not an issue" (ADR-162). Refused with NOT_FOUND
+  // when the line's current review does not raise that finding — a page opened
+  // before a newer run cannot mark a finding the run replaced. A second mark of the
+  // same finding changes nothing and answers with the first: who marked it, when.
+  rpc DismissFinding(DismissFindingRequest) returns (DismissFindingResponse);
+
+  // Take a mark back. Works whether or not the review still raises the finding, so a
+  // mark reported as unmatched can be let go. Answers how many marks it removed:
+  // zero when there was none, which is not an error — a second click lands there.
+  rpc RestoreFinding(RestoreFindingRequest) returns (RestoreFindingResponse);
+
+  // Which model reviews this project's changes and in which language (ADR-165),
+  // with the choices this service offers. A project that chose nothing gets the
+  // defaults. A stored choice nobody offers any more comes back AS STORED with
+  // `unusable_reason` set — never replaced by a default.
+  rpc GetReviewSettings(GetReviewSettingsRequest) returns (ReviewSettingsResponse);
+
+  // Choose them. INVALID_ARGUMENT names a model or a language that is not offered,
+  // and nothing is written then.
+  rpc SetReviewSettings(SetReviewSettingsRequest) returns (ReviewSettingsResponse);
+
+  // Which model reviews this project's knowledge entries (R-KR-38), with every model the
+  // installation offers and how each measured on the project's own known-answer set
+  // (R-KR-39). A project that chose nothing is reviewed by the best measured model, or by
+  // the installation's first when none is measured. A stored choice nobody offers any more
+  // comes back AS STORED with `unusable_reason` set — never replaced by a default. Read by
+  // every knowledge review run before it starts: no caller names the model.
+  rpc GetKnowledgeReviewSettings(GetKnowledgeReviewSettingsRequest)
+      returns (KnowledgeReviewSettingsResponse);
+
+  // Change it — only what the request names (KC-2.18): the reviewer, whether the review runs,
+  // the second opinion, the daily budget. INVALID_ARGUMENT names a value that cannot be stored,
+  // and nothing is written then.
+  rpc SetKnowledgeReviewSettings(SetKnowledgeReviewSettingsRequest)
+      returns (KnowledgeReviewSettingsResponse);
+
+  // How this project's tickets are distilled into knowledge (KC-2.18, R-KR-52, R-KR-53):
+  // whether at all, by which model, how many tickets a UTC day, and the queue. A project that
+  // chose no model is distilled by the installation's first. Read by the ticket sweep before it
+  // hands a project's tickets to the agent: no caller names the model.
+  rpc GetTicketDistillSettings(GetTicketDistillSettingsRequest)
+      returns (TicketDistillSettingsResponse);
+
+  // Change it — only what the request names. INVALID_ARGUMENT names a value that cannot be
+  // stored, and nothing is written then.
+  rpc SetTicketDistillSettings(SetTicketDistillSettingsRequest)
+      returns (TicketDistillSettingsResponse);
+}
+
+message GetTicketDistillSettingsRequest {
+  string project_id = 1;
+}
+
+message SetTicketDistillSettingsRequest {
+  string project_id = 1;
+  // The model; "" keeps what is stored (or the default, when nothing is).
+  string model = 2;
+  // Whether the project's tickets are distilled; unset keeps what is stored.
+  optional bool enabled = 3;
+  // Tickets the agent is given per UTC day; 0 removes the limit; unset keeps what is stored.
+  optional int32 daily_budget = 4;
+}
+
+message TicketDistillSettingsResponse {
+  // The model that distills: what the project chose, or the installation's first.
+  string model = 1;
+  // False when the project never chose: `model` is then the default, not a decision.
+  bool chosen = 2;
+  repeated ReviewModelOption models = 3;
+  // Whether the project's tickets are distilled; true unless switched off.
+  bool enabled = 4;
+  // Tickets the agent is given per UTC day; unset — no limit.
+  optional int32 daily_budget = 5;
+  // Non-empty when a stored value is one nobody can use: the values then come back AS
+  // STORED, and no ticket of the project is distilled until it is changed.
+  string unusable_reason = 6;
+  // What waits and what was spent today — `probes_waiting` is never set here.
+  AgentWorkQueue queue = 7;
+}
+
+message GetKnowledgeReviewSettingsRequest {
+  string project_id = 1;
+}
+
+message SetKnowledgeReviewSettingsRequest {
+  string project_id = 1;
+  // The reviewer; "" keeps what is stored (or the default, when nothing is).
+  string model = 2;
+  // Whether the project's knowledge is reviewed at all; unset keeps what is stored (KC-2.18).
+  optional bool enabled = 3;
+  // The model asked, blind to the first answer, about every verdict that sets a mark; "" switches
+  // the second opinion off (the default, R-KR-51) and marks apply on their own; unset keeps what
+  // is stored.
+  optional string second_opinion = 4;
+  // Entries the reviewer is given per UTC day (R-KR-53); 0 goes back to the installation's default
+  // (KR-6 — it no longer removes the limit); unset keeps what is stored.
+  optional int32 daily_budget = 5;
+  // true stores "no limit" as the project's own choice (KR-6). Sent together with a
+  // `daily_budget` of 1 or more it is INVALID_ARGUMENT, and nothing is written: the two name
+  // different budgets, and guessing which one a person meant is the one thing a setting may not do.
+  optional bool no_limit = 6;
+}
+
+// One model a project's knowledge may be reviewed by, and how it measured on the project's
+// own known-answer set for the prompt the reviewer answers with now (R-KR-39).
+message KnowledgeReviewModelOption {
+  // The full id the CLI runs — never an alias.
+  string id = 1;
+  string label = 2;
+  bool is_default = 3;
+  // True when a finished measurement of this model for the current prompt exists.
+  bool measured = 4;
+  // Retired (KR-33): `precision_lower`, `tpr_lower`, `fpr_upper` — bounds the settings page printed
+  // with no decision for its reader. The ranking that reads the precision stays inside review-service
+  // (`default_reviewer`); a measurement's shares and bounds are panel 07's.
+  reserved 5, 6, 7;
+  reserved "precision_lower", "tpr_lower", "fpr_upper";
+  // The measurement's size and when it finished; 0 and "" when there is none.
+  int32 probes = 8;
+  string measured_at = 9;
+  // R-KR-51 on this model's measurement, as graph-service decided it — the same fields, by the same
+  // names, as `ai_council.graph.v1.KnowledgeReviewCalibration` (KR-33), never decided again here.
+  // More than five wrong marks per hundred statements the code proves: a second opinion is needed.
+  // Unset while not measured, while the control does not hold, for a set drawn a refuted way, and for
+  // a model with no measurement.
+  optional bool second_opinion_needed = 10;
+  // Why R-KR-51 is not judged on this measurement; "" when it is, or when nothing was measured.
+  string code_task_not_judged = 11;
+  // The statements the code proves true answered, and how many the reviewer marked (the wrong marks);
+  // those it proves false answered, and how many it marked (the control).
+  int32 fixture_holds = 12;
+  int32 fixture_wrong = 13;
+  int32 fixture_outdated = 14;
+  int32 fixture_outdated_marked = 15;
+  // The control held; unset below the answers it is judged from.
+  optional bool fixture_control = 16;
+}
+
+message KnowledgeReviewSettingsResponse {
+  // The project's knowledge reviewer: what it chose, or the default when it chose nothing.
+  string model = 1;
+  // False when nothing is stored and the default applies.
+  bool chosen = 2;
+  repeated KnowledgeReviewModelOption models = 3;
+  // Why the default is the default: "measured" (the best measured precision) or "offered"
+  // (no model is measured, so the installation's first).
+  string default_because = 4;
+  // Non-empty when the stored choice names a model this installation does not offer:
+  // `model` then carries what is STORED, and every knowledge review run of this project
+  // waits until it is changed.
+  string unusable_reason = 5;
+  // Retired: `precision_floor` — marks apply on their own since KC-2.19; no number gates them.
+  reserved 6;
+  reserved "precision_floor";
+  // The prompt measurements count for — the one the reviewer answers with now; "" when no
+  // reviewer has answered lately or the worker does not name its prompt, and then no
+  // measurement counts.
+  string current_prompt_identity = 7;
+  // Whether the project's knowledge is reviewed (KC-2.18, R-KR-52); true unless switched off.
+  bool enabled = 8;
+  // The second opinion's model; "" — off (R-KR-51).
+  string second_opinion = 9;
+  // The budget IN FORCE — entries the reviewer is given per UTC day (R-KR-53); unset only when
+  // there is no limit. Since KR-6 that is a choice somebody made, not what a project gets by
+  // default: `budget_source` says which.
+  optional int32 daily_budget = 10;
+  // What waits and what was spent today.
+  AgentWorkQueue queue = 11;
+  // Where `daily_budget` comes from (KR-6): "default" — the project chose nothing and the
+  // installation's number applies; "chosen" — the project's own number; "unlimited" — the project
+  // chose no limit. A bare number cannot say this, and the page must tell them apart.
+  string budget_source = 12;
+  // The installation's default, so the page can name it whatever the project chose.
+  int32 budget_default = 13;
+  // How many offered models the default was chosen among (KR-33): those measured on the current
+  // prompt with a precision to rank by (`ranked_models`). 1 — the only one measured; 0 with
+  // `default_because` "offered".
+  int32 default_among = 14;
+}
+
+// A project's queue of agent work — entries to review, tickets to distill — as its settings
+// page shows it (KC-2.18, R-KR-53).
+message AgentWorkQueue {
+  // Waiting for the agent; unset when it could not be read.
+  optional int32 waiting = 1;
+  // Handed to the agent since the UTC day began; unset when it could not be read.
+  optional int32 spent_today = 2;
+  // What is left of today's budget; unset — no limit, or the spending could not be read.
+  optional int32 budget_left = 3;
+  // When the day's budget starts again, in words: "00:00 UTC".
+  string resets_at = 4;
+  // Why the counts are unset, when they are; "" when they were read.
+  string unknown_reason = 5;
+  // For knowledge review: a calibration's probes waiting beside the requests (R-KR-20).
+  optional int32 probes_waiting = 6;
+  // For knowledge review: of the waiting requests, those a person asked for — taken first and
+  // outside the budget (R-KR-53).
+  optional int32 requested = 7;
+  // For knowledge review: of the waiting requests, those whose entry the hook showed agents whole or
+  // quoted in the last `read_window_days` days — taken next, after what a person asked for (KR-9).
+  // Unset for a queue that weighs nothing (ticket distillation) or that could not be read.
+  optional int32 read_waiting = 8;
+  // The days `read_waiting` covers, as graph-service was last told; 0 — not yet said.
+  int32 read_window_days = 9;
+  // For knowledge review: of `spent_today`, the calibration probes — what the measurement took of
+  // the day's budget (KR-18). Unset when the queue could not be read.
+  optional int32 probes_today = 10;
+  // For knowledge review (KR-27): of `waiting`, the code tasks and the pairs, and of `spent_today`, the
+  // code tasks and the pairs beside `probes_today`. Unset for a queue with no such kinds (ticket
+  // distillation), that could not be read, or whose server is older than the fields — never 0.
+  optional int32 waiting_code = 11;
+  optional int32 waiting_pairs = 12;
+  optional int32 taken_today_code = 13;
+  optional int32 taken_today_pairs = 14;
+}
+
+message GetReviewSettingsRequest {
+  string project_id = 1;
+}
+
+message SetReviewSettingsRequest {
+  string project_id = 1;
+  string model = 2;
+  string language = 3;
+}
+
+// One model a project may be reviewed by.
+message ReviewModelOption {
+  // The full id the CLI runs and every verdict is signed with — never an alias.
+  string id = 1;
+  string label = 2;
+  bool is_default = 3;
+}
+
+// One language a review may be written in.
+message ReviewLanguageOption {
+  string code = 1;
+  // The language's English name — the word the reviewer's instruction uses.
+  string name = 2;
+  bool is_default = 3;
+}
+
+message ReviewSettingsResponse {
+  // The project's reviewer: what it chose, or the default when it chose nothing.
+  string model = 1;
+  string language = 2;
+  // False when nothing is stored and the defaults apply.
+  bool chosen = 3;
+  repeated ReviewModelOption models = 4;
+  repeated ReviewLanguageOption languages = 5;
+  // Non-empty when the stored choice names something this service does not offer:
+  // `model` and `language` then carry what is STORED, and every run of this
+  // project is refused (REVIEW_NOT_STARTED_SETTINGS_UNUSABLE) until it is changed.
+  string unusable_reason = 6;
+}
+
+message DismissFindingRequest {
+  // The change: one line of development, addressed like `GetReviewStateRequest`.
+  string project_id = 1;
+  string repo_id = 2;
+  string branch = 3;
+  // Which finding.
+  string fingerprint = 4;
+  // Who marks it — set by the gateway from the signed-in caller, never by a page.
+  string user_id = 5;
+  string user_name = 6;
+}
+
+message DismissFindingResponse {
+  // The mark as stored: the first one, when the finding was already marked. Always
+  // set on success — `optional` so an unset one could never read as a mark by nobody.
+  optional FindingDismissal dismissal = 1;
+}
+
+message RestoreFindingRequest {
+  string project_id = 1;
+  string repo_id = 2;
+  string branch = 3;
+  string fingerprint = 4;
+}
+
+message RestoreFindingResponse {
+  int32 removed = 1;
+}
+
+// A merge request, addressed as its forge knows it, and WHOSE credential reads
+// and writes it: publishing is an act with an author, and the forge's audit
+// log should name the person who chose to show the findings.
+message MergeRequestAddress {
+  string user_id = 1;
+  string provider = 2;
+  string provider_repo_id = 3;
+  string provider_mr_id = 4;
+}
+
+message ListPublishedFindingsRequest {
+  // `optional`: unset must read as "no merge request named", refused by name —
+  // never as a default address that compares equal to one explicitly empty.
+  optional MergeRequestAddress merge_request = 1;
+}
+
+// One finding the merge request holds, and the note that holds it.
+message PublishedFinding {
+  string fingerprint = 1;
+  string provider_note_id = 2;
+  string author_username = 3;
+  // Epoch seconds, ABSENT when the forge did not date the note — never 0, which
+  // would read as 1970.
+  optional int64 published_at_seconds = 4;
+}
+
+message ListPublishedFindingsResponse {
+  repeated PublishedFinding published = 1;
+}
+
+message PublishFindingsRequest {
+  // `optional` for the reason `ListPublishedFindingsRequest` gives.
+  optional MergeRequestAddress merge_request = 1;
+  // The general note: EXACTLY the text the person previewed. This service appends
+  // one line after it — the marker naming `fingerprints`, an HTML comment the forge
+  // does not render — and nothing else: a second rendering of the findings here
+  // would be a preview and a payload that can disagree. EMPTY when every finding
+  // goes on a line.
+  string body = 2;
+  // The findings the note carries — empty exactly when `body` is. A note that names
+  // none could never be recognised again, so publishing it would be publishing blind.
+  repeated string fingerprints = 3;
+  // Findings to hang on their lines (ADR-162). Each is PLACED by the stored review of
+  // the change named below — never by the caller — so a page opened before a newer
+  // run cannot aim a comment at a line nobody chose.
+  repeated LineComment line_comments = 4;
+  // The change whose stored review places the line comments. Required with them.
+  string project_id = 5;
+  string repo_id = 6;
+  string branch = 7;
+}
+
+message LineComment {
+  // Which finding. Its file and line come from the stored review.
+  string fingerprint = 1;
+  // EXACTLY the text the person previewed for this comment; the marker naming this
+  // one fingerprint is appended after it.
+  string body = 2;
+}
+
+// What happened to one line comment, or to the note, when a publication carries line
+// comments. Four answers, because "not posted" is a claim only the forge can make: a
+// call that failed in transit may have landed, and reading the merge request again is
+// then the only way to know.
+enum PostState {
+  POST_STATE_UNSPECIFIED = 0;
+  // The forge created it; `provider_note_id` names it.
+  POST_STATE_POSTED = 1;
+  // The forge refused it — nothing was created. `reason` carries the forge's words.
+  POST_STATE_REFUSED = 2;
+  // The call failed in a way that cannot say whether it landed; the merge request's
+  // own notes will say. `reason` says what failed.
+  POST_STATE_UNCONFIRMED = 3;
+  // Not attempted, because an earlier call could not be confirmed. `reason` says so.
+  POST_STATE_NOT_ATTEMPTED = 4;
+}
+
+message LineCommentOutcome {
+  string fingerprint = 1;
+  PostState state = 2;
+  // Set exactly when `state` is POST_STATE_POSTED.
+  string provider_note_id = 3;
+  optional int64 published_at_seconds = 4;
+  // Set when `state` is anything but POST_STATE_POSTED.
+  string reason = 5;
+}
+
+message PublishFindingsResponse {
+  // The general note, when one was posted.
+  string provider_note_id = 1;
+  string author_username = 2;
+  optional int64 published_at_seconds = 3;
+  // The fingerprints the note's marker names — what a later read will report as
+  // published by this note.
+  repeated string recorded = 4;
+  // One outcome per requested line comment, in the order they were sent (ADR-162).
+  repeated LineCommentOutcome line_comments = 5;
+  // The note's own outcome whenever a note was asked for; UNSPECIFIED when none was.
+  // A failure is reported here rather than failing the call whenever the call cannot
+  // say that nothing was created — beside posted line comments, or after a reply lost
+  // in transit. Only a lone note the forge REFUSED fails the call, with the forge's
+  // status: nothing was created and nothing else was sent.
+  PostState note_state = 6;
+  string note_reason = 7;
+}

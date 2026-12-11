@@ -1,0 +1,44 @@
+[
+ {
+  "id": "aider",
+  "name": "Aider",
+  "installed": [
+   "rules"
+  ],
+  "missing": [
+   "hooks: not established for this agent",
+   "mcp: not established for this agent",
+   "skill: not established for this agent"
+  ],
+  "not_checked_live": [],
+  "functions": []
+ },
+ {
+  "id": "roo-code",
+  "name": "Roo Code",
+  "installed": [
+   "skill",
+   "rules"
+  ],
+  "missing": [
+   "hooks: not established for this agent",
+   "mcp: not established for this agent"
+  ],
+  "not_checked_live": [],
+  "functions": []
+ },
+ {
+  "id": "kimi",
+  "name": "Kimi Code CLI",
+  "installed": [
+   "mcp",
+   "skill"
+  ],
+  "missing": [
+   "hooks: not established for this agent",
+   "rules: not established for this agent"
+  ],
+  "not_checked_live": [],
+  "functions": []
+ }
+]

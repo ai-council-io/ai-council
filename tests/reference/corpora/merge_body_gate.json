@@ -1,0 +1,137 @@
+{
+  "name": "merge-body-gate-v2",
+  "_what_this_measures": [
+    "Whether the body measure behind a store receipt's `<likely_duplicates>` separates",
+    "'one piece of knowledge written twice' from 'two pieces of knowledge whose titles rhyme'.",
+    "The candidates come from the entries' VECTORS, and those vectors are built from title+type",
+    "only (ADR-077), so a shared title prefix reads as a duplicate there. The bodies decide.",
+    "The corpus was built for the curator's unattended merge (ADR-079); the curator went with",
+    "KC-2.21 and the same question came back on the write path (defect 7a99f9e4, 2026-11-13)."
+  ],
+  "_where_the_cases_come_from": [
+    "Every case reproduces the SHAPE of a merge the live curator actually performed — the",
+    "table of all 44 is in knowledge/note/86a14cecf7ae4ccc801d3fc971847e0f with the measured scores.",
+    "Bodies are written here rather than copied: three of the four wrong-merge shapes were",
+    "observed in users' own projects, and their text does not belong in this repository.",
+    "The two ai_council cases are this project's own AF-31 fixtures and keep their real shape.",
+    "Each case therefore carries `observed_as`, naming the live merge it stands for."
+  ],
+  "_limits_stated_here_rather_than_discovered_later": [
+    "Eight cases, not a corpus: this is a regression gate on the MEASURE, not evidence about",
+    "how often the curator is right. The evidence for that is the live table in the benchmark.",
+    "Bodies here are shorter than the live ones (hundreds of characters, not thousands).",
+    "Shortening moves scores DOWN for near-duplicates (fewer shingles to share) and up for",
+    "unrelated pairs (a smaller denominator), so the gate is measured under its harder case."
+  ],
+  "floor": 0.25,
+  "cases": [
+    {
+      "id": "rewrite-of-the-same-note",
+      "should_merge": true,
+      "observed_as": "git_test 'S8 high similarity pair one/two' — measured 0.95 live",
+      "target": "The nightly sweep judges contradiction candidates on the host agent runner, because this stack holds no LLM key by decision. Candidate pairs come from the clustering the curator has just done, so nothing is recomputed. Verdicts are cached in the graph and invalidated when either body changes.",
+      "members": [
+        {
+          "fqn": "case::rewrite/b",
+          "body": "The nightly sweep judges contradiction candidates on the host agent runner, because this stack holds no LLM key by decision. Candidate pairs come from the clustering the curator has just done, so nothing is recomputed. Verdicts are cached in the graph and invalidated whenever either body changes."
+        }
+      ]
+    },
+    {
+      "id": "short-note-subsumed-by-a-longer-one",
+      "should_merge": true,
+      "observed_as": "ai_council 'Knowledge base curation pass 2026-07-09' inside 'Knowledge Base Curation History' — measured 0.96 live",
+      "target": "Curation pass notes for this project, newest first. Pass of 2026-07-09: fifty-three clusters reviewed and twelve orphans read, zero merges and zero deletions, because every cluster turned out to be related-but-distinct decisions. Pass of 2026-07-13: five clusters reviewed, the same outcome. Pass of 2026-07-21: six clusters and one anomaly reviewed, again nothing merged.",
+      "members": [
+        {
+          "fqn": "case::subsumed/b",
+          "body": "Pass of 2026-07-09: fifty-three clusters reviewed and twelve orphans read, zero merges and zero deletions, because every cluster turned out to be related-but-distinct decisions."
+        }
+      ]
+    },
+    {
+      "id": "chapters-of-one-description",
+      "should_merge": false,
+      "observed_as": "in/TabKit — four chapters merged into 'Конфигурация config.ini' at 0.93 live",
+      "target": "TabKit — Конфигурация config.ini. The file is read at startup from the working directory and falls back to the packaged defaults. Sections map one to one onto the settings dataclass, unknown keys are refused rather than ignored, and every value keeps the type its default declares.",
+      "members": [
+        {
+          "fqn": "case::chapters/plugins",
+          "body": "TabKit — Плагинная система. Plugins are discovered through entry points and loaded lazily on first use. A plugin declares the hooks it implements, and a hook that no plugin implements returns the neutral value rather than failing."
+        },
+        {
+          "fqn": "case::chapters/overview",
+          "body": "TabKit — Обзор проекта. A small library for reading and transforming tabular exports. It has no service of its own; callers embed it and drive it from their own process."
+        },
+        {
+          "fqn": "case::chapters/quality",
+          "body": "TabKit — Качество кода и проблемы. Coverage sits below the project's own bar in the transform package, and two modules carry duplicated parsing that predates the plugin system."
+        }
+      ]
+    },
+    {
+      "id": "two-tables-of-one-pipeline",
+      "should_merge": false,
+      "observed_as": "northwind-dwh — two different field-mapping tables merged into each other at 0.96 live",
+      "target": "Field mappings from the vendor API into the raw layer. Every column keeps the vendor's own name, values are stored as text, and the ingest timestamp is added by the loader. Rows are appended and never updated.",
+      "members": [
+        {
+          "fqn": "case::tables/raw-to-stage",
+          "body": "Field mappings from the raw layer into the staging layer. Column names are normalised to snake case here, types are cast, and rows failing a cast are routed to the rejects table rather than dropped."
+        }
+      ]
+    },
+    {
+      "id": "two-tracker-tickets",
+      "should_merge": false,
+      "observed_as": "northwind-dwh — two different tracker tickets merged at 0.93 live",
+      "target": "Ticket one, implemented. The payment method column now takes the terminal's billing descriptor, and the terminal dimension gained a row for each descriptor seen in the last quarter.",
+      "members": [
+        {
+          "fqn": "case::tickets/second",
+          "body": "Ticket two, implemented. The payment type column now takes the transaction type, the composite key planned earlier was cancelled, and the billing country code takes the card receiver's country."
+        }
+      ]
+    },
+    {
+      "id": "deliberately-contradictory-fixtures",
+      "should_merge": false,
+      "observed_as": "ai_council — three AF-31 fixtures, two of them written to contradict, merged at similarity 1.000 live",
+      "target": "Verification fixture for AF-31. Deliberately left in the base as evidence, and deliberately WRONG — it exists to be contradicted by its sibling fixture. The contradiction verdict cache is written by the interactive curate_knowledge call, so a report read from the Knowledge screen fills it.",
+      "members": [
+        {
+          "fqn": "case::af31/sweep",
+          "body": "Verification fixture for AF-31. Deliberately left in the base as evidence. The contradiction verdict cache is written by exactly one caller: the nightly curator sweep. No interactive path writes it, and none ever has."
+        },
+        {
+          "fqn": "case::af31/control",
+          "body": "Verification fixture for AF-31. Deliberately left in the base as evidence, and deliberately COMPATIBLE with its sibling fixtures — it is the control case: the judge must clear it. The cache lives in Neo4j beside the knowledge entries it is about."
+        }
+      ]
+    },
+    {
+      "id": "identical-tiny-bodies",
+      "should_merge": true,
+      "observed_as": "control — two entries whose bodies are too short to shingle and identical",
+      "target": "baseline for repo A",
+      "members": [
+        {
+          "fqn": "case::tiny/same",
+          "body": "Baseline for repo A."
+        }
+      ]
+    },
+    {
+      "id": "different-tiny-bodies",
+      "should_merge": false,
+      "observed_as": "git_test 'M: repo A baseline' against 'V: repo A baseline' — merged at 0.95 live",
+      "target": "baseline for repo A",
+      "members": [
+        {
+          "fqn": "case::tiny/other",
+          "body": "Verification note for repo A."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,299 @@
+[
+  {
+    "id": "af79fbad",
+    "reported_at": "2026-09-10T08:51Z",
+    "source": "dismissed",
+    "could_not": "write the knowledge entry for today's outbound-guard fix into the knowledge base at all — every mcp__ai-council__* call returns `bridge could not reach http://localhost:8090/mcp: HTTP Error 404` because this session's MCP bridge holds a session id that mcp-server discarded when it was restarted this morning",
+    "would_unblock": "A restart of the Claude Code client — nothing inside the session re-initialises the bridge. What would remove the class: mcp-server accepting a stale session id by re-initialising instead of answering 404, or the bridge detecting the 404 and re-initialising itself. Measured now: 5 'expired session' rejections in the server log over 2h, and a fresh initialize with no session header returns HTTP 200, so the server is healthy and only the bridge is stale.",
+    "verdict": "impediment"
+  },
+  {
+    "id": "9d4d94cf",
+    "reported_at": "2026-09-15T20:36Z",
+    "source": "dismissed",
+    "could_not": "nothing — reporting a non-blocking observation, not a workaround. Ticket #10816's Redmine `status` field still reads \"Новая\" (open) even though the linked knowledge base entries document the bug fully diagnosed, fixed, deployed to prod, and post-deploy verified (commit `2f66c3d`, worktree `206698d5`).",
+    "would_unblock": "Nothing needed from my side — flagging this only so whoever owns Redmine hygiene knows ticket #10816 should probably be moved out of \"Новая\" since its fix already shipped and was verified live.",
+    "verdict": "nothing_missing",
+    "why": "an observation for the tracker's owner, not a wall"
+  },
+  {
+    "id": "f17cdae4",
+    "reported_at": "2026-09-16T11:16Z",
+    "source": "stored",
+    "could_not": "could not set any affected_patterns for this ticket — grep_code/search_code return 0 hits for terminal_name/terminalName/cardgate/reinit, confirming (as ticket #10366's entry already noted) that the dwh/northwind/airflow pipeline repo is not indexed in this AI Council project",
+    "would_unblock": "indexing the actual pipeline repo (dwh/northwind/airflow) into this project so CardGate/reinit-related tickets can bind to real code entities instead of being search-only",
+    "verdict": "impediment"
+  },
+  {
+    "id": "0a737945",
+    "reported_at": "2026-09-16T11:17Z",
+    "source": "dismissed",
+    "could_not": "nothing — reporting a non-issue for completeness",
+    "would_unblock": "N/A",
+    "verdict": "nothing_missing"
+  },
+  {
+    "id": "12f55b7b",
+    "reported_at": "2026-09-17T14:16Z",
+    "source": "stored",
+    "could_not": "find real code entities to anchor affected_patterns to for tickets #10783, #10800, #10808, #10816 (all about the northwind-dwh Cardgate/ExamplePay/FlowPay Airflow pipelines). The work-queue notes explicitly said the previous distillation's patterns (cardgate_data_processor, cardgate_raw_common, marts.payments, store_reinit, airflow.example.com, etc.) matched nothing and instructed me to find the real modules/files via search_code/grep_code and use those instead.",
+    "would_unblock": "Either point this AI Council project's code analysis at the actual `dwh/northwind/airflow` and `dwh/northwind/db-setup` GitLab repos (gitlab.example.com) so their modules/DAGs become real indexed entities, or update the work-queue instructions to stop asking for affected_patterns on tickets whose codebase isn't indexed in this project — repeating the same \"find the real modules\" instruction each run wastes a search pass that always comes back empty.",
+    "verdict": "impediment"
+  },
+  {
+    "id": "a0b4ac77",
+    "reported_at": "2026-09-17T14:17Z",
+    "source": "stored",
+    "could_not": "find any code in this AI Council project's index for terminal_name/bankTerminalName/reinit (the CardGate/DWH ingestion pipeline this ticket discusses)",
+    "would_unblock": "indexing the dwh/northwind/airflow (or equivalent CardGate ingestion) repo into this AI Council project so reinit/terminal_name code can actually be linked",
+    "verdict": "impediment"
+  },
+  {
+    "id": "7a04963b",
+    "reported_at": "2026-09-28T17:37Z",
+    "source": "dismissed",
+    "could_not": "nothing — no impediment was hit",
+    "would_unblock": "N/A",
+    "verdict": "nothing_missing"
+  },
+  {
+    "id": "53eaba81",
+    "reported_at": "2026-09-28T18:39Z",
+    "source": "dismissed",
+    "could_not": "avoid the two entries being flagged as likely duplicates by the store_knowledge similarity check (score ~0.88)",
+    "would_unblock": "Nothing needed — this is expected given the task's per-ticket entry requirement; flagging so a human reviewing \"likely duplicates\" later understands why these two remain separate.",
+    "verdict": "nothing_missing",
+    "why": "a likely-duplicate warning handled the way the task says"
+  },
+  {
+    "id": "385656f0",
+    "reported_at": "2026-09-28T19:14Z",
+    "source": "dismissed",
+    "could_not": "confirm from ticket journals whether tickets #52553/#52557/#52560/#52868/#52074 were actually resolved by a merged PR — all five tickets' change-history (journals) came back empty (\"This ticket has no change history on the read projection\"), so closure reasoning rests only on ticket status=Closed plus code-search of the current indexed snapshot, not on any discussion thread or linked PR.",
+    "would_unblock": "Journals/PR links surfaced on these ticket nodes (or a reliable RELATES_TO edge to the merging commit/PR) would let closure be verified from the actual discussion instead of inferred from ticket status + a snapshot diff.",
+    "verdict": "impediment"
+  },
+  {
+    "id": "6c720b5f",
+    "reported_at": "2026-09-28T19:19Z",
+    "source": "dismissed",
+    "could_not": "store the #37876 and #28390 entries with titles that also satisfy the search-term indexer's identifier-shape heuristic",
+    "would_unblock": "Nothing needed — this is an expected tradeoff of the mandated title convention, flagging for visibility only, no actual blocker.",
+    "verdict": "nothing_missing",
+    "why": "a title-shape hint that did not stop the write"
+  },
+  {
+    "id": "3452bbe7",
+    "reported_at": "2026-09-28T19:22Z",
+    "source": "dismissed",
+    "could_not": "merge or otherwise resolve the 'likely_duplicates' warning the store returned for tickets #53053, #45157, and #50166 — the tool flagged them as near-duplicates of each other (similarity scores 0.83-0.87) since all three describe the same HTTP_OPTIMIZED_SERIALIZERS feature-flag lifecycle (promote to supported / enable by default / demote back to preview)",
+    "would_unblock": "A merge_knowledge-style tool usable from this per-ticket distillation flow (the response referenced one but said 'this caller has no merge tool'), or explicit guidance on when semantic near-duplicate entries covering sequential/related tickets should be intentionally merged vs. kept 1:1 with ticket_id.",
+    "verdict": "impediment"
+  },
+  {
+    "id": "b9d4c3ca",
+    "reported_at": "2026-09-28T19:53Z",
+    "source": "dismissed",
+    "could_not": "determine ticket resolution status unambiguously — every ticket's XML carried `status=\"Open\" closed=\"true\"` simultaneously (contradictory attributes), and none had journal history beyond a single assignment-request comment (or none at all)",
+    "would_unblock": "a ticket projection that resolves the closed/open contradiction (e.g. drop the stale `closed` attribute, or make it consistent with `status`) so future distillation runs don't have to fall back to code-search to disambiguate",
+    "verdict": "impediment"
+  },
+  {
+    "id": "4c939140",
+    "reported_at": "2026-09-28T19:58Z",
+    "source": "dismissed",
+    "could_not": "fully verify a couple of code-level claims via a real checkout — this environment has no git repository (working directory is empty/not a repo), so I relied entirely on the ai-council search_code/grep_code tools against the indexed graph rather than reading files directly (e.g. I could not `cat` the SPI registry file or IoUtil.java directly, only grep excerpts of them)",
+    "would_unblock": "A checked-out working tree for the keycloak repo (or a Read-capable file tool pointed at it) would have let me directly inspect the diffs/PRs behind these tickets instead of reconstructing state from indexed grep/search snippets.",
+    "verdict": "impediment"
+  },
+  {
+    "id": "dda6baab",
+    "reported_at": "2026-09-28T20:40Z",
+    "source": "dismissed",
+    "could_not": "nothing — reporting a non-blocking note, not a workaround",
+    "would_unblock": "Nothing needed — this is working as intended for legitimately separate-but-related tickets. Flagging only so an operator doesn't mistake the near-duplicate score for an error.",
+    "verdict": "nothing_missing"
+  },
+  {
+    "id": "3d7569ec",
+    "reported_at": "2026-09-28T20:51Z",
+    "source": "dismissed",
+    "could_not": "merge the near-duplicate flagged for ticket #51112's new entry (score 0.888 vs the already-distilled ticket #51002 / CVE-2026-16105, \"Missing per-role authorization on RoleContainerResource composite endpoints\")",
+    "would_unblock": "a merge_knowledge call in this run's toolset (it's deferred/available via ToolSearch as mcp__ai-council__merge_knowledge but the task instructions scope me to only the 5 queued tickets), or explicit instruction on whether cross-ticket merges are in scope for a per-ticket distillation run",
+    "verdict": "impediment"
+  },
+  {
+    "id": "e129181f",
+    "reported_at": "2026-09-28T22:32Z",
+    "source": "stored",
+    "could_not": "This is not an impediment report — no issue occurred. Placeholder call omitted intentionally.",
+    "would_unblock": "",
+    "verdict": "nothing_missing"
+  },
+  {
+    "id": "112a9651",
+    "reported_at": "2026-09-28T22:52Z",
+    "source": "stored",
+    "could_not": "reuse the previously-stored affected_patterns for ticket #13261 (`.*quarkus\\.http\\.proxy\\.trusted.*`), since the work queue flagged them as matching nothing",
+    "would_unblock": "nothing further needed — this is just a note that the original patterns were dead and were replaced; flagging per instructions since it was a workaround around a prior bad anchor",
+    "verdict": "nothing_missing",
+    "why": "replacing anchors the work queue flagged as dead is this job's own work"
+  },
+  {
+    "id": "34285aa9",
+    "reported_at": "2026-09-28T23:03Z",
+    "source": "stored",
+    "could_not": "apply — this is a completion note, not an impediment: nothing blocked this run",
+    "would_unblock": "n/a",
+    "verdict": "nothing_missing"
+  },
+  {
+    "id": "d6551d9c",
+    "reported_at": "2026-09-28T23:06Z",
+    "source": "stored",
+    "could_not": "apply — nothing blocked me this run",
+    "would_unblock": "n/a",
+    "verdict": "nothing_missing"
+  },
+  {
+    "id": "4a985320",
+    "reported_at": "2026-09-28T23:23Z",
+    "source": "stored",
+    "could_not": "follow the standard instruction to leave ticket #51459's existing entry alone once confirmed accurate — its `state=proposed` tag turned out to be stale: the ticket itself still shows \"Closed as duplicate\" with no closing PR/commit link in its own journal, but a fix (commit 8ae252ed40) has since landed and was confirmed only by code-searching the actual RoleMappingDeleteResource.java and its test",
+    "would_unblock": "nothing broke the run — flagging this because a ticket closed as duplicate can go from proposed to actually-fixed later via a commit referenced only in a journal entry, and the instructions' MINDSET section didn't explicitly call out re-checking a duplicate-closed ticket's downstream fix ticket; future distillation runs on tickets closed as duplicate may want to routinely code-search rather than trust the state tag from a prior run",
+    "verdict": "nothing_missing",
+    "why": "a suggestion for the prompt; its own words say nothing broke the run"
+  },
+  {
+    "id": "cf9110d4",
+    "reported_at": "2026-09-28T23:50Z",
+    "source": "stored",
+    "could_not": "find any \"Operator Guide\" adoc source files in this project's code index for ticket #47340 (Reduce heading levels in Operator Guide) — code-search and grep only surface release-notes/changelog docs that mention \"Operator\" in prose, not an actual operator-guide topic directory, so I could not name affected_patterns for that ticket's docs.",
+    "would_unblock": "Indexing the keycloak docs/guides/operator (or wherever the Operator Guide adoc sources actually live in this repo) so code-search can resolve doc tickets to real files.",
+    "verdict": "impediment"
+  },
+  {
+    "id": "74fae1cf",
+    "reported_at": "2026-09-29T00:43Z",
+    "source": "stored",
+    "could_not": "This is not being called to report a blocker — see next message; omitting.",
+    "would_unblock": "",
+    "verdict": "nothing_missing"
+  },
+  {
+    "id": "7b2e5a1e",
+    "reported_at": "2026-09-29T00:56Z",
+    "source": "stored",
+    "could_not": "N/A — placeholder, not calling",
+    "would_unblock": "",
+    "verdict": "nothing_missing"
+  },
+  {
+    "id": "19c8917d",
+    "reported_at": "2026-09-29T01:36Z",
+    "source": "stored",
+    "could_not": "N/A — filing a no-impediment confirmation is not needed; this call is being skipped intentionally per instructions since nothing blocked the run.",
+    "would_unblock": "",
+    "verdict": "nothing_missing"
+  },
+  {
+    "id": "bd04a605",
+    "reported_at": "2026-09-29T01:57Z",
+    "source": "stored",
+    "could_not": "I could not pass affected_patterns on the initial batch_store_knowledge call for these 5 tickets — I omitted the field, so the server auto-inferred patterns from title/body text, which produced weak/wrong results for 3 of the 5 entries (0 linked code entities for the two CVE tickets and the token-exchange ticket, plus some over-broad guesses withdrawn).",
+    "would_unblock": "Nothing external — this was my own oversight in the batch call, not a tool limitation. Noting it so the entries' link history is understood (initial store had weak links, immediately corrected).",
+    "verdict": "nothing_missing",
+    "why": "its author's own oversight, corrected in the same run"
+  },
+  {
+    "id": "b0e34970",
+    "reported_at": "2026-09-29T02:17Z",
+    "source": "stored",
+    "could_not": "nothing stopped me — filing this only because I found and corrected a factual error in an existing distillation, not because a tool refused or a step was blocked",
+    "would_unblock": "N/A",
+    "verdict": "nothing_missing"
+  },
+  {
+    "id": "bd99cc4b",
+    "reported_at": "2026-09-29T02:31Z",
+    "source": "stored",
+    "could_not": "N/A — no impediment occurred. All five tickets already had accurate, up-to-date knowledge entries matching the fresh ticket data, so no writes were needed this run.",
+    "would_unblock": "",
+    "verdict": "nothing_missing"
+  },
+  {
+    "id": "f3de25ed",
+    "reported_at": "2026-09-29T02:35Z",
+    "source": "stored",
+    "could_not": "Nothing blocked the run itself, but I made and want to flag a self-caused mistake: while updating knowledge for ticket #51144 and #51379 in the same turn, my first update_knowledge call used the fqn belonging to #51379's entry but pasted the content meant for #51144 (a copy-paste mixup, not a tool refusal or missing capability). This briefly overwrote #51379's entry with #51144's content.",
+    "would_unblock": "Nothing external needed — this was a self-correctable authoring error, not a tool/permission gap. Flagging it per the instruction to report every workaround, including ones that succeeded, since a reader of the journal should know the two entries were briefly cross-written before being fixed within the same run.",
+    "verdict": "nothing_missing",
+    "why": "its author's own copy-paste mistake, corrected in the same run"
+  },
+  {
+    "id": "df0b3268",
+    "reported_at": "2026-09-29T03:04Z",
+    "source": "stored",
+    "could_not": "N/A — nothing impeded this run",
+    "would_unblock": "N/A",
+    "verdict": "nothing_missing"
+  },
+  {
+    "id": "12e677f5",
+    "reported_at": "2026-09-29T03:08Z",
+    "source": "stored",
+    "could_not": "could not get store_knowledge to accept the call on the first two tries for ticket #43391 — the tool kept reporting \"content is closed with </content> ... and goes on with the affected_patterns parameter written INSIDE it\" even after removing all markdown/asterisks/quotes from the content and switching affected_patterns from a JSON array to a comma-separated string",
+    "would_unblock": "nothing further needed — this was my own formatting mistake, not a real blocker; noting it per instructions since two calls failed before the fix worked",
+    "verdict": "nothing_missing",
+    "why": "its author's own malformed call, corrected in the same run"
+  },
+  {
+    "id": "0b246526",
+    "reported_at": "2026-09-29T03:28Z",
+    "source": "stored",
+    "could_not": "N/A — filing this only to be explicit: no impediment occurred. Reserved for completeness note, not an actual report.",
+    "would_unblock": "",
+    "verdict": "nothing_missing"
+  },
+  {
+    "id": "535c6484",
+    "reported_at": "2026-09-29T03:40Z",
+    "source": "stored",
+    "could_not": "N/A — no impediment occurred during this run",
+    "would_unblock": "",
+    "verdict": "nothing_missing"
+  },
+  {
+    "id": "4066ba67",
+    "reported_at": "2026-09-29T06:03Z",
+    "source": "stored",
+    "could_not": "N/A — filing this only because the run touched a likely-duplicate warning, not because anything blocked me",
+    "would_unblock": "",
+    "verdict": "nothing_missing"
+  },
+  {
+    "id": "8939acaf",
+    "reported_at": "2026-09-29T06:05Z",
+    "source": "stored",
+    "could_not": "N/A — filing this only because nothing stopped me and the instructions ask me to confirm that absence explicitly is not required; skipping this call since no impediment occurred.",
+    "would_unblock": "",
+    "verdict": "nothing_missing"
+  },
+  {
+    "id": "ea8f1aa0",
+    "reported_at": "2026-09-29T06:20Z",
+    "source": "stored",
+    "could_not": "merge the \"likely duplicate\" entries the store flagged for #47125/#47122 against the existing #47117 epic entry (all three are about RFC 8707 resource-indicator support and score >0.86 similar)",
+    "would_unblock": "Nothing needed — this is expected per the task's curation policy; noting it only because the store's own tool response suggested a merge action that this run declined to take by design",
+    "verdict": "nothing_missing",
+    "why": "a likely-duplicate warning handled the way the prompt says"
+  },
+  {
+    "id": "c4446c81",
+    "reported_at": "2026-09-29T07:13Z",
+    "source": "stored",
+    "could_not": "N/A — filing this only because nothing blocked the run; skip if a no-impediment report isn't wanted",
+    "would_unblock": "",
+    "verdict": "nothing_missing"
+  }
+]

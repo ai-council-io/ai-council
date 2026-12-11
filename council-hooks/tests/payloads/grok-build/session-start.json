@@ -1,0 +1,12 @@
+{
+ "hookEventName": "session_start",
+ "sessionId": "01a2049c-86a3-7b61-97cd-df933e11d798",
+ "cwd": "/work",
+ "workspaceRoot": "/work",
+ "timestamp": "2026-11-22T18:54:56.811941379+00:00",
+ "permissionMode": "bypassPermissions",
+ "source": "new",
+ "hook_event_name": "SessionStart",
+ "session_id": "01a2049c-86a3-7b61-97cd-df933e11d798",
+ "permission_mode": "bypassPermissions"
+}

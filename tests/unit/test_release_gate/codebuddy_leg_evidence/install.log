@@ -1,0 +1,30 @@
+[ok] CodeBuddy Code: <work>/home/.codebuddy/settings.json: Council's hooks (session-marker, self-update, agent-telemetry, cleanup-dedup, update-notice, doc-reminder, project-conventions, context, kb-gate, recall-trigger, deliver-to-agent, knowledge-tree, knowledge-provenance, session-link, kb-marker, knowledge-read, reanalyze, completion-check, finish-analysis, knowledge-render-report) registered
+[ok] CodeBuddy Code: <work>/home/.codebuddy/.mcp.json: the ai-council server written
+[ok] CodeBuddy Code: <work>/home/.codebuddy/skills/ai-council: the skill linked
+[ok] CodeBuddy Code: <work>/home/.codebuddy/CODEBUDDY.md: written
+
+Agents on this machine (found by the hook program from its registry of agents):
+  - CodeBuddy Code (directory <work>/home/.codebuddy): Council installed hooks, mcp, skill, rules
+      hooks     <work>/home/.codebuddy/settings.json (session-marker, self-update, agent-telemetry, cleanup-dedup, update-notice, doc-reminder, project-conventions, context, kb-gate, recall-trigger, deliver-to-agent, knowledge-tree, knowledge-provenance, session-link, kb-marker, knowledge-read, reanalyze, completion-check, finish-analysis, knowledge-render-report)
+      MCP       <work>/home/.codebuddy/.mcp.json (mcpServers.ai-council, through the hook program's MCP bridge)
+      The server is the hook program's bridge, which CodeBuddy starts in its working folder, so each call names the tree it works in (measured on 2.188.1, HK-7.43).
+      skill     <work>/home/.codebuddy/skills/ai-council
+      rules     <work>/home/.codebuddy/CODEBUDDY.md (the AI Council block)
+      CodeBuddy asks before each call of Council's tools; in codebuddy -p, where no one can answer, add --allowedTools='DeferExecuteTool(mcp__ai-council__*)'.
+      Council's functions here: 6 of 8 work
+      work partly: Knowledge base first, Session activity in Council
+
+[ok] Council knows this computer (Linux x86_64, working)
+
+Remote install complete. Hooks and MCP point at: http://localhost
+
+IMPORTANT — project name resolution:
+  Hooks resolve the Council project from the basename of your project
+  folder. Open Claude Code from a directory whose name matches the
+  project name in AI Council (or the basename of its repository URL).
+  If they differ, add a per-project override in <project>/.claude/settings.json:
+      { "env": { "AI_COUNCIL_PROJECT_NAME": "<exact-council-project-name>" } }
+  Do NOT put AI_COUNCIL_PROJECT_NAME in ~/.claude/settings.json — it would
+  pin every project to one name.
+
+Restart Claude Code to apply the new settings.

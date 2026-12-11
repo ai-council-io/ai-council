@@ -1,0 +1,13 @@
+{
+ "hook_event_name": "UserPromptSubmit",
+ "session_id": "session_eed2eaf1-2b4b-4840-a6be-2a1834def193",
+ "cwd": "/work/cwd",
+ "client_type": "kimi_code_cli",
+ "prompt": [
+  {
+   "type": "text",
+   "text": "list the projects and edit a file"
+  }
+ ],
+ "is_steer": false
+}

@@ -1,0 +1,7 @@
+{"method": "server/discover", "session": "", "source": "none", "tree": "83151147b06751b0"}
+{"method": "initialize", "session": "", "source": "none", "tree": "83151147b06751b0"}
+{"method": "notifications/initialized", "session": "", "source": "none", "tree": "83151147b06751b0"}
+{"method": "tools/list", "session": "", "source": "none", "tree": "83151147b06751b0"}
+{"method": "prompts/list", "session": "", "source": "none", "tree": "83151147b06751b0"}
+{"method": "ping", "session": "00000000-0000-4000-8000-000000000001", "source": "hook", "tree": "83151147b06751b0"}
+{"method": "tools/call", "session": "00000000-0000-4000-8000-000000000001", "source": "hook", "tree": "83151147b06751b0"}

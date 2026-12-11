@@ -1,0 +1,17 @@
+{
+ "session_id": "0d4c5f8e-trae-session-from-the-docs",
+ "cwd": "/work/cwd",
+ "workspace_roots": [
+  "/work/cwd"
+ ],
+ "hook_event_name": "PostToolUse",
+ "tool_use_id": "toolcall-4",
+ "tool_name": "Read",
+ "llm_tool_name": "Read",
+ "tool_input": {
+  "file_path": "/work/cwd/new.txt"
+ },
+ "tool_response": {
+  "content": "1\ttwo"
+ }
+}

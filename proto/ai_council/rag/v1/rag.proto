@@ -1,0 +1,1366 @@
+syntax = "proto3";
+
+package ai_council.rag.v1;
+
+import "ai_council/common/v1/types.proto";
+// The feed forwards telemetry's own rows. Importing them keeps ONE definition of a
+// timeline row: a copy here would drift from the producer the first time a field is
+// added, and the field would be lost on this hop with nothing failing.
+import "ai_council/telemetry/v1/telemetry.proto";
+
+// RAG (Retrieval-Augmented Generation) service for architecture questions.
+service RAGService {
+  // Answer a question using the knowledge base.
+  rpc Query(QueryRequest) returns (QueryResponse);
+
+  // Get expert guidance for the project's technology stack.
+  rpc GetStackGuidance(GetStackGuidanceRequest) returns (GetStackGuidanceResponse);
+
+  // Aggregate everything needed before working with a target (file, FQN, package).
+  // Returns knowledge entries, conventions, dependencies, smells, similar implementations.
+  rpc BriefMeOn(BriefMeOnRequest) returns (BriefMeOnResponse);
+
+  // Check applicable conventions before editing files.
+  // Returns conventions, recent violations, and positive examples from the project.
+  rpc CheckConventionsBeforeEditing(CheckConventionsRequest) returns (CheckConventionsResponse);
+
+  // Find similar implementations in the project by semantic search.
+  // Returns ranked results with code fragments, knowledge entries, and detected patterns.
+  rpc FindSimilarImplementations(FindSimilarRequest) returns (FindSimilarResponse);
+
+  // Advice for one ticket, derived from the graph — no LLM (AF-70). The tool that
+  // fronts this used to assemble a context block and close with
+  // `<advice status="deferred">`, pointing at an LLM step nobody wired. Nothing needs
+  // deferring: which code the ticket touched, which rules bind it, what is already
+  // broken there, what moves with it and who did it before are all questions the graph
+  // answers. See `rag_service.ticket_advice`.
+  rpc RecommendForTicket(TicketAdviceRequest) returns (TicketAdviceResponse);
+
+  // Council-side orchestration for the workspace «Generate Message» click
+  // (T8.2.b.4.a, ADR-024/025). Fetches the working-tree diff from the
+  // task's VM, fetches the project commit-message convention from
+  // graph-service, builds the one-shot prompt, ships it to the agent's
+  // configured vendor runner via agent-gateway, returns the resulting
+  // commit message draft. Stays in rag-service per the no-smart-api-gateway
+  // convention — api-gateway just thin-proxies to here.
+  //
+  // Status mapping:
+  //   * INVALID_ARGUMENT — empty diff (no working-tree changes to commit)
+  //     or local validation failure (empty vm_id / prompt / provider).
+  //   * UNAVAILABLE — agent-gateway unreachable, council-agent offline,
+  //     vendor CLI subprocess failed (translated from
+  //     GetDiffDispatchError / CommitMessageDispatchError).
+  //   * INTERNAL — anything unexpected.
+  rpc SuggestCommitMessageForTask(
+    SuggestCommitMessageForTaskRequest
+  ) returns (SuggestCommitMessageForTaskResponse);
+
+  // Council-side dispatch for the workspace «Commit» click
+  // (T8.2.d.1.b.2, ADR-024/025). Forwards an operator-edited commit
+  // message to the agent on the task's VM, which runs `git add -A`
+  // + `git commit -m … [-S]` and returns the new commit metadata.
+  // Stays in rag-service per the no-smart-api-gateway convention —
+  // api-gateway just thin-proxies to here.
+  //
+  // Status mapping (mirrors agent-side canonical phrases from
+  // `council_agent.handlers.commit`):
+  //   * INVALID_ARGUMENT — agent reported "nothing to commit
+  //     (working tree clean)" (empty diff at commit time) or local
+  //     validation failure (empty vm_id / task_id / message).
+  //   * UNAVAILABLE — agent-gateway unreachable, agent offline,
+  //     `git commit` failed (exit N), GPG signing failure (key
+  //     missing from keyring, gpg-agent refused).
+  //   * INTERNAL — anything unexpected.
+  rpc CommitForTask(
+    CommitForTaskRequest
+  ) returns (CommitForTaskResponse);
+
+  // Run the operator-resolved pre-commit check command on the task VM
+  // (T8.2.d.2.d, ADR-035). Thin envelope around ``dispatch_run_precommit_check``
+  // → council-agent ``RunPreCommitCheck`` op (``sh -c <command>`` in the task
+  // dir). A non-zero exit is a normal RESULT (lint/test findings), returned in
+  // the response — NOT an error. gRPC statuses:
+  //   * INVALID_ARGUMENT — empty vm_id / task_id / command (local validation).
+  //   * UNAVAILABLE — agent-gateway unreachable / agent offline / dispatch raised.
+  //   * INTERNAL — anything unexpected.
+  rpc RunPreCommitCheckForTask(
+    RunPreCommitCheckForTaskRequest
+  ) returns (RunPreCommitCheckForTaskResponse);
+
+  // Council-side policy-aware push for the workspace «Push» click
+  // (T8.3.4.b.2.b.2, ADR-024 §4 / ADR-025).  Sequential 3-step
+  // orchestration: fetch fresh branch protection from forge-service
+  // (no cache on this security-critical path) → resolve actor's
+  // forge_login (today returns "" — conservative-on-uncertainty per
+  // T8.3.4.a) → run the PushPolicyEvaluator → if BLOCK reasons or
+  // missing operator confirmations: refuse with FAILED_PRECONDITION
+  // and the reason codes; otherwise dispatch the agent's typed Push
+  // op (T8.3.2) via agent-gateway.  Stays in rag-service per the
+  // no-smart-api-gateway convention — api-gateway just thin-proxies
+  // to here.
+  //
+  // Status mapping:
+  //   * INVALID_ARGUMENT — empty caller field (vm_id / task_id /
+  //     remote / branch / provider / provider_repo_id).
+  //   * FAILED_PRECONDITION — policy refused the push.  The error
+  //     message format is "<gloss>: reasons=<code1>,<code2>,..." so
+  //     the api-gateway endpoint (T8.3.5) can reliably parse the
+  //     reason codes back out for the per-reason confirmation modal.
+  //     Two distinct gloss prefixes to disambiguate without a second
+  //     proto field: "push blocked by policy" (BLOCK reasons — cannot
+  //     be confirmed away) vs. "push requires confirmations" (delta
+  //     between requires_confirmation and confirmed_reasons).
+  //   * UNAVAILABLE — forge-service unreachable, agent-gateway down,
+  //     git push subprocess failed (translated from
+  //     BranchProtectionFetchError / PushDispatchError).
+  //   * INTERNAL — anything unexpected.
+  rpc PushForTask(
+    PushForTaskRequest
+  ) returns (PushForTaskResponse);
+
+  // Council-side orchestration for the workspace «Create MR» click
+  // (T8.4, ADR-024 §4 / ADR-025).  Sequential 3-step glue:
+  //   1. forge-service ``CreateMR`` → ``ForgeMergeRequest`` for the
+  //      authenticated user's OAuth token.
+  //   2. state-service ``SetTaskMR`` stamps mr_provider_id +
+  //      mr_state="open" + mr_web_url + mr_target_branch onto the
+  //      task row.
+  //   3. state-service ``UpdateTask`` flips status="submitted" so
+  //      the ``task_mr_poll`` Temporal sweep (T1.7) picks the task
+  //      up on the next cycle.
+  // Audit row (entity_type="workspace.mr", action="created") is
+  // emitted best-effort alongside.  Stays in rag-service per the
+  // no-smart-api-gateway convention — api-gateway just thin-proxies
+  // to here.
+  //
+  // Status mapping:
+  //   * INVALID_ARGUMENT — empty caller field (user_id / project_id /
+  //     task_id / provider / provider_repo_id / source_branch /
+  //     target_branch / title), surfaced as ``ValueError`` from the
+  //     glue.
+  //   * UNAVAILABLE — forge-service unreachable, OAuth token
+  //     resolution failed, forge rejected the create (translated from
+  //     CreateMRDispatchError).  state-service failures on the
+  //     post-create stamp degrade gracefully — the MR exists on the
+  //     forge, the row will catch up via task_mr_poll on the next
+  //     cycle.  See note on the glue for the full degradation path.
+  //   * INTERNAL — anything unexpected.
+  rpc CreateMRForTask(
+    CreateMRForTaskRequest
+  ) returns (CreateMRForTaskResponse);
+
+  // Index a knowledge entry's vector representation in Qdrant.
+  // Owns the chunk-text format and chunk-type mapping so api-gateway
+  // stays a thin proxy and the indexing rule lives next to the rest
+  // of RAG logic.
+  rpc IndexKnowledgeEntry(
+    IndexKnowledgeEntryRequest
+  ) returns (IndexKnowledgeEntryResponse);
+
+  // Remove knowledge-entry vectors from Qdrant. Used both on
+  // single-entry delete and on bulk operations (e.g. clear_all_drafts).
+  rpc RemoveKnowledgeEntries(
+    RemoveKnowledgeEntriesRequest
+  ) returns (RemoveKnowledgeEntriesResponse);
+
+  // Rebuild one project's knowledge vectors whose stored text is not what the indexer writes
+  // today — an older embedding format, a write that failed, an entry indexed without its
+  // freshness key — at most `limit` of them per call. Asked by the hourly vector index
+  // reconcile (ADR-191) since the nightly curator that used to ask is gone (KC-2.21).
+  rpc RefreshKnowledgeVectors(
+    RefreshKnowledgeVectorsRequest
+  ) returns (RefreshKnowledgeVectorsResponse);
+
+  // Export the project's convention + knowledge subgraph as a canonical
+  // JSON bundle (format v1.0 per docs/export-format.md).  Synchronous
+  // counterpart to the orchestrator's APOC on-mutation export — same
+  // shared envelope builder, exporter.mode = "user_export".
+  // P12.1; consumed by api-gateway REST endpoint and mcp-server tool.
+  rpc ExportProjectKnowledge(
+    ExportProjectKnowledgeRequest
+  ) returns (ExportProjectKnowledgeResponse);
+
+  // Import a canonical-JSON bundle into the target project (T12.2.c.1, P12.2).
+  //
+  // DISPATCHES (ADR-215): answers at once with the run it started — or the run
+  // already importing this same bundle into this same project — and the import
+  // runs in this process; GetKnowledgeImportRun reads how far it has got and,
+  // once it is done, what it did. An import costs a fraction of a second per
+  // entry and grows with the bundle, so carrying its answer on this call put a
+  // transport deadline on it: 3 361 entries were cut at 569 s, 1 640 written
+  // with no edge, and the caller read "DEADLINE_EXCEEDED without saying why".
+  //
+  // Each entry is written, linked to the code it names and indexed in one step,
+  // in the target's repository names (format 1.3 bundles name theirs).
+  rpc ImportProjectKnowledge(
+    ImportProjectKnowledgeRequest
+  ) returns (KnowledgeImportRun);
+
+  // Classify a selected subset of another project's conventions/knowledge
+  // against this target (cross-project selective copy, ADR-044): clean /
+  // own_copy / identical / foreign conflict, WITHOUT mutating anything. The UI
+  // uses this to ask the user which foreign same-name entries to overwrite.
+  // Ownership is gated at api-gateway (view on source, view on target).
+  rpc PreviewProjectSelectionCopy(
+    CopyProjectSelectionRequest
+  ) returns (CopyProjectSelectionPreview);
+
+  // Copy the selected subset into the target: foreign conflicts whose
+  // source_fqn is in overwrite_source_fqns are overwritten in place, other
+  // foreign conflicts are skipped, clean/own entries are created/updated.
+  // DISPATCHES exactly like ImportProjectKnowledge, through the same import.
+  // Ownership is gated at api-gateway (view on source, edit on target).
+  rpc CopyProjectSelection(
+    CopyProjectSelectionRequest
+  ) returns (KnowledgeImportRun);
+
+  // How far a dispatched import or copy has got, and what it did once it is
+  // done. A map lookup in this process: cheap enough that polling is the shape
+  // of the road. Scoped by project, which is the authorization boundary.
+  rpc GetKnowledgeImportRun(
+    GetKnowledgeImportRunRequest
+  ) returns (KnowledgeImportRun);
+
+  // Which knowledge entries agents actually read (AM-2.3.b-2). Composition, not
+  // proxying: telemetry holds hashed identifiers and counts, the graph holds
+  // titles, and joining them is business logic — which "No smart API gateway"
+  // keeps out of the gateway. rag-service already owns knowledge semantics and
+  // already talks to graph-service, and telemetry-service calls neither, so no
+  // dependency cycle appears.
+  rpc GetKnowledgeAccessReport(GetKnowledgeAccessReportRequest)
+      returns (GetKnowledgeAccessReportResponse);
+  // One session's feed: the rows telemetry recorded AND the entries their hashed addresses
+  // name (ADR-205, amendment 2026-10-15). The same rejoin the most-read panel does, over a
+  // session instead of an aggregate — composed here because telemetry may not hold a title,
+  // telemetry calls neither of the two services this joins, and the gateway may not compose.
+  //
+  // It replaced `ResolveKnowledgeAddresses`, which answered about addresses alone and left
+  // the join to the BROWSER: the page fetched rows, collected addresses, asked again, and a
+  // reader watched the feed redraw itself seconds later.
+  rpc GetSessionFeed(GetSessionFeedRequest) returns (GetSessionFeedResponse);
+}
+
+message QueryRequest {
+  string question = 1;
+  string project_id = 2;
+  int32 max_context_tokens = 3;
+  bool include_sources = 4;
+  // Where the asker stands (ADR-233, BR-4.5b): the knowledge rows of the answer are the ones this line
+  // sees, each in the text it gets. All four empty = no line stated; graph-service decides what that reads.
+  string branch = 5;
+  string repo_id = 6;
+  string base = 7;
+  string task_id = 8;
+}
+
+// The evidence retrieved for a free-text question. Nothing here is synthesised — see
+// `rag_service.evidence_answer` and ADR-072.
+//
+// Field 3 was `tokens_used`, the LLM generator's token count. Nothing ever read it, and after
+// the generator's removal there is nothing to count. RESERVED, not reused.
+message QueryResponse {
+  string answer = 1;
+  repeated Source sources = 2;
+
+  reserved 3;
+  reserved "tokens_used";
+
+  // Non-empty = one of the retrievers could not be read, so this answer is INCOMPLETE.
+  //
+  // This field became load-bearing the moment the retrieval grew a relevance bar. Before it,
+  // "nothing matched" was unreachable — every query returned rows whether or not any of them
+  // answered it — so an unreachable vector-service looked like a thin answer rather than a
+  // false one. With the bar, `Query` can legitimately come back empty, and an empty answer
+  // that cannot say WHY is the exact inversion this project's default convention warns about:
+  // the agent is told to read an empty result as a fact about the index, and would then act on
+  // an outage as if the project knew nothing.
+  repeated ai_council.common.v1.DegradedSource degraded = 4;
+}
+
+// Source of information for an answer.
+message Source {
+  ai_council.common.v1.FQN fqn = 1;
+  string text = 2;
+  float score = 3;
+  SourceType source_type = 4;
+}
+
+// Type of data source.
+enum SourceType {
+  SOURCE_TYPE_UNSPECIFIED = 0;
+  SOURCE_TYPE_GRAPH = 1;
+  SOURCE_TYPE_VECTOR = 2;
+  SOURCE_TYPE_HYBRID = 3;
+}
+
+// `GetContext` and its messages were removed 2026-08-25 (audit AF-140): the RPC had
+// no caller anywhere, and `Query` already returns the same rows — including the
+// HYBRID verdict, which `_extract_sources` produces as `"graph+vector"` and the
+// servicer's type map falls through to. Two reasons it was deleted rather than
+// exposed: `GetContextResponse` had no `degraded` field, so an unreachable
+// retriever would have come back looking like a complete context — the exact
+// defect `QueryResponse.degraded` exists to prevent; and `max_tokens` was never
+// read, promising a cap that did nothing.
+
+// Stack guidance request.
+message GetStackGuidanceRequest {
+  string project_id = 1;
+  string focus = 2;  // Optional focus area or technology name.
+}
+
+// Stack guidance response.
+//
+// Fields 4 and 5 were `corrected` / `attempts` — the self-correction outcome of a model
+// fallback that no longer exists (ADR-072: Council holds no LLM key; model work runs on the
+// host agent substrate). They are RESERVED rather than reused: an old client decoding a new
+// number at those positions would read someone else's value as a self-correction fact.
+message GetStackGuidanceResponse {
+  string guidance = 1;          // Guide content (markdown), or why there is none.
+  string guide_tech_name = 2;   // Technology name the guide matched, or empty.
+  string source = 3;            // "static_guide" or "none".
+
+  reserved 4, 5;
+  reserved "corrected", "attempts";
+}
+
+// --- Ticket advice (ADR-056, AF-70) ---
+
+message TicketAdviceRequest {
+  string project_id = 1;
+  // The id in the source system ("10583"), as the user typed it.
+  string external_id = 2;
+  // The caller's intended test/verification plan, free text. Optional: with one, the
+  // answer reports which touched areas the plan does not name — a comparison, never a
+  // judgement about whether it should have.
+  string plan = 3;
+}
+
+message TicketAdviceResponse {
+  // Structured JSON advice report — the same shape the MCP tool and the ticket screen
+  // render, so the two cannot word the same signal differently. A report rather than a
+  // typed message because its sections are heterogeneous and grow, and this programme's
+  // recurring defect is a field declared at the producer and dropped at one of the hops
+  // between.
+  string json_payload = 1;
+}
+
+// --- Enforcement Tools (Stage 1) ---
+
+// BriefMeOn: aggregate context before working with a target.
+message BriefMeOnRequest {
+  string project_id = 1;
+  string target = 2;            // File path, FQN, or package name.
+  string scope = 3;             // "edit" (default), "review", "explore" — controls depth.
+  // When true, project-scope conventions are OMITTED from the brief because the
+  // caller already receives them in full via a separate always-on channel (the
+  // Claude Code UserPromptSubmit conventions hook, which re-delivers every
+  // project-wide convention on every prompt). Entity-bound conventions
+  // (APPLIES_TO the target) are always returned. Default false → include all,
+  // so callers without a separate convention channel (Cursor, standalone) still
+  // get project-wide rules. Set by mcp-server based on AI_COUNCIL_MCP_CONTEXT.
+  bool entity_conventions_only = 4;
+  // The reader's branch (ADR-061 §13). Knowledge written on someone else's
+  // branch is then left out, and knowledge about code that exists only on this
+  // one is included. Empty = a reader without a branch, who gets the base —
+  // exactly the pre-branch behaviour.
+  string branch = 5;
+  // Repository row, when the branch should be read in exactly one of them.
+  string repo_id = 6;
+  // The reader's base: `git merge-base HEAD <default branch>` measured in its tree beside `branch`
+  // (ADR-233). Passed to every graph read the brief makes; empty — the reader measured none.
+  string base = 7;
+}
+
+// A knowledge entry linked to the target.
+message KnowledgeItem {
+  string fqn = 1;
+  string type = 2;              // decision, diagram, note, changelog
+  string title = 3;
+  string content = 4;
+  string created_at = 5;
+  // Branches the entry is anchored on (ADR-061). Empty means anchored to none —
+  // the pre-branch shape, visible to everyone — not "unknown".
+  //
+  // A reader weighs a note written on somebody's feature branch differently
+  // from one on the default: proposal versus settled decision. Merging the two
+  // without knowing which is which is what published a private entry to a whole
+  // repository (D21).
+  //
+  // Missing from this message until 2026-08-05, which made the whole chain
+  // silently pointless: graph-service collected it, rag-service carried it, and
+  // this hop dropped it before anything downstream could show it.
+  repeated string branches = 6;
+  // Entries this one is delivered as contradicting (AF-134, ADR-073). Empty on a
+  // clean entry. Present here for the same reason `branches` is, and after the
+  // same near-miss: this message is a field-by-field projection, so a signal the
+  // whole stack computes dies at this hop unless it is named.
+  repeated ContradictionItem contradictions = 7;
+  // Why THIS entry is in front of THIS reader — the author anchor whose match put it there.
+  //
+  // Measured 2026-08-23, across three sessions working one question for a night: delivery
+  // never failed. The answer reached two of our contexts, twice each, verbatim and with the
+  // exact figure, and neither recognised it. What both arrivals lacked was not accuracy and
+  // not timing — it was a phrase saying what the content had to do with the work in hand.
+  //
+  // Empty when the edge predates the property (7 842 of 28 515 live edges) or when the
+  // anchor addresses everything: a reason of ".*" spends the reader's one line of attention
+  // and returns no address, which is worse than saying nothing.
+  //
+  // Third field on this message to be added after being computed and silently dropped here,
+  // and the one whose entire purpose is to survive the hop. Found the same way the other two
+  // were: by running the real tool against the real stack and reading what came back.
+  repeated string matched_by = 8;
+  // The version of the body handed over (KC-0.1, KC-0.4). The reader's hook records an entry the
+  // brief gave it whole by `delivery_key(fqn, content_hash)`, and the Read hook's next request
+  // names that key in `held`, so graph-service does not send the same body on the next file —
+  // and does send it once the entry is edited. Empty is "version unknown", and an entry with no
+  // version is never held on either end. The fourth field on this message, and the first one
+  // declared in the same change that makes its producer emit it.
+  string content_hash = 9;
+  // What knowledge review found for the reader's line (KC-2.8): the entry's position, its label,
+  // what it replaces or is replaced by — or "unchecked" while review applies on its own. JSON as
+  // graph-service shapes it (`claim_delivery.claim_payload`); empty when review said nothing. A
+  // JSON string rather than a message of its own: the structure is graph-service's, and every
+  // message field added here is one more field-by-field projection to forget at the next hop.
+  string claim_json = 10;
+  // The ticket an entry distilled from a ticket records (R-KR-47, KC-2.22): its number and date, so
+  // the reader takes the entry for what was done then, not how the code works now. JSON as
+  // graph-service shapes it (`claim_delivery.ticket_history`); empty for every other entry.
+  string history_json = 11;
+  // Work the entry was written over that its writer had not committed (R-KR-55, KC-2.22): the commit
+  // the writer stood on and the files not on its line yet, or that the writer's tree could not be
+  // read. JSON as graph-service shapes it (`claim_delivery.uncommitted_payload`); empty otherwise.
+  string uncommitted_json = 12;
+  // Why an entry is here at all when the target names nothing of it (R-KR-25): it replaces, on the
+  // reader's line, the entries listed — [{fqn, title}] as graph-service shapes it
+  // (`claim_delivery.deliver`); empty for an entry found by its own anchors.
+  string inherited_json = 13;
+  // Why the entry's writer's branch was not measured (HK-D25 rule 8), as graph-service puts it beside the entry
+  // (`claim_delivery.beside_entries`); empty for an entry its writer measured.
+  string line_unmeasured = 14;
+  // The address of another branch's text of the entry that the text delivered conflicts with on the reader's line
+  // (ADR-233 BR-D5, BR-4.6c) — a revision's `<entry>@<n>` or the head's `<entry>@head`; empty for none.
+  string revision_conflict = 15;
+  // What knowledge review found about those two texts — relation, the reviewer's words, when, the request. JSON as
+  // graph-service shapes it (`claim_revision_conflicts.conflict_review`); empty while review has not answered.
+  string revision_conflict_review_json = 16;
+}
+
+// One delivered supersession, as a reader meets it beside the body (AF-134). Only a declared
+// one is delivered since the contradiction judge was removed (KC-2.21), and a declaration
+// always names its stale end.
+message ContradictionItem {
+  // 6 was `deliveries`, the judge's handover count of an undirected pair (AF-136).
+  reserved 6;
+  reserved "deliveries";
+  string fqn = 1;               // the sibling — a warning that cannot name it is noise
+  string title = 2;
+  string reason = 3;            // the author's words for why one replaces the other
+  string source = 4;            // "declared"
+  string since = 5;             // ISO-8601: when the declaration was made
+  // "this_is_stale" | "sibling_is_stale" (AF-135): which side the declaration retired.
+  string direction = 7;
+  string stale_reason = 8;
+}
+
+// A convention applicable to the target.
+message ConventionItem {
+  string fqn = 1;
+  string name = 2;
+  string description = 3;
+  string severity = 4;         // must, should, note
+  string category = 5;
+}
+
+// A dependency or dependent entity.
+message DependencyItem {
+  string fqn = 1;
+  string name = 2;
+  string node_type = 3;
+  string relationship = 4;     // "depends_on" or "depended_by"
+}
+
+// A smell detected in the target area.
+message SmellItem {
+  string type = 1;
+  string severity = 2;
+  string description = 3;
+  string entity_fqn = 4;
+}
+
+// An external finding (source-first, ADR-040): SonarQube etc. Unified with
+// native smells by the consumer — source is metadata, not a separate category.
+message FindingItem {
+  string source = 1;   // e.g. "sonarqube"
+  string kind = 2;     // rule id, e.g. "python:S3776"
+  string severity = 3;
+  string message = 4;
+  int32 line = 5;
+}
+
+// Architectural context for the target.
+message ArchContext {
+  string arch_group = 1;
+  string layer = 2;
+  string bounded_context = 3;
+}
+
+// A similar implementation found via semantic search.
+message SimilarItem {
+  string fqn = 1;
+  string name = 2;
+  string node_type = 3;
+  string file_path = 4;
+  int32 start_line = 5;
+  string snippet = 6;          // Code fragment or docstring.
+  float score = 7;
+  repeated string patterns = 8; // L7 detected patterns.
+  repeated KnowledgeItem knowledge = 9;
+}
+
+message BriefMeOnResponse {
+  string target_fqn = 1;       // Resolved FQN of the target.
+  string target_type = 2;      // Node type (Module, Class, Package, etc.)
+  ArchContext arch_context = 3;
+  repeated KnowledgeItem knowledge = 4;
+  repeated ConventionItem conventions = 5;
+  repeated DependencyItem dependencies = 6;
+  repeated SmellItem smells = 7;
+  repeated SimilarItem similar = 8;
+  string summary = 9;          // Empty if no knowledge exists — prompts to store_knowledge.
+  repeated FindingItem findings = 10;  // External findings (source-first, ADR-040).
+  // Non-empty = this briefing is incomplete; see common.v1.DegradedSource.
+  repeated ai_council.common.v1.DegradedSource degraded = 11;
+  // KC-2.8, R-KR-32: every knowledge entry about the target was replaced, so its code implements the
+  // replaced approach — a JSON list of what replaced it ({fqn, title, type, since}), as graph-service's
+  // `claim_delivery.replaced_approach` judged it over every entry about the target. Empty when any
+  // entry still stands.
+  string replaced_approach_json = 12;
+  // The file the target lives in — or is — by the path the project stores (`<repo>/<path>`). Empty
+  // for a target that lives in no file (a package, a directory). The reader learns where the code it
+  // asked about by name is, and the KB-first gate's marker opens that place (council-hooks kb-marker).
+  string target_file = 13;
+}
+
+// CheckConventionsBeforeEditing: verify conventions before editing.
+message CheckConventionsRequest {
+  string project_id = 1;
+  repeated string paths = 2;    // File paths to check.
+  string intent = 3;            // Free-text description of planned changes.
+  // The reader's branch (ADR-061 §9, B5.3.c). Conventions are global, but which
+  // ENTITIES a rule reaches is decided on the branch being read: a file created
+  // on this branch lives in its overlay, so a base-only lookup finds nothing and
+  // the rule silently fails to arrive. Empty = a reader without a branch, who
+  // gets the base graph — exactly the pre-branch behaviour.
+  string branch = 4;
+  // Repository row, when the branch should be read in exactly one of them.
+  string repo_id = 5;
+  // The reader's base, beside `branch` (ADR-233): the knowledge each path is bound to is read at it.
+  string base = 6;
+}
+
+// A convention check result for a specific path.
+message ConventionCheckResult {
+  string path = 1;
+  string resolved_fqn = 2;
+  repeated ConventionItem conventions = 3;
+  repeated SmellItem recent_violations = 4;
+  repeated SimilarItem positive_examples = 5;
+  repeated FindingItem findings = 6;  // External findings (source-first, ADR-040).
+  // The knowledge bound to this path, by address only: the entries graph-service's path context
+  // read as documenting the file, its modules or what they define, delivered or withheld as
+  // already sent. Not delivered here (the Read/Edit hook and brief_me_on carry the bodies); carried
+  // so a reader can tell a bound entry from an unbound one, which `not_bound_here` in mcp-server
+  // could not do without it (ADR-186, amendment of 2026-09-30).
+  repeated string bound_knowledge_fqns = 7;
+  // How many entries are bound in all — more than bound_knowledge_fqns when the path context's
+  // delivery cap cut the list, and then the addresses above are not the whole bound set.
+  int32 bound_knowledge_count = 8;
+}
+
+// A warning if intent conflicts with a must-convention.
+message IntentWarning {
+  string convention_name = 1;
+  string severity = 2;
+  string reason = 3;
+}
+
+message CheckConventionsResponse {
+  repeated ConventionCheckResult results = 1;
+  repeated IntentWarning warnings = 2;
+
+  // Project-wide conventions returned once (not multiplied across paths).
+  // Filtered to: every `must` severity, plus `should`/`note` whose name or
+  // description matches a path basename or an `intent` keyword.  Use
+  // `list_conventions` to see the full unfiltered set.
+  repeated ConventionItem project_conventions = 3;
+
+  // Non-empty = this check is incomplete, so an empty rule list for a path
+  // named here means "could not read", NOT "no rules apply".
+  repeated ai_council.common.v1.DegradedSource degraded = 4;
+
+  // AM-11.4: procedures whose applicability condition matches the caller's stated
+  // `intent`. Separate from conventions on purpose — a convention is a RULE the
+  // caller must obey, a procedure is an INSTRUCTION for how to do the thing, and
+  // presenting them in one list would make an instruction read as a constraint.
+  // Empty when no intent was given: delivering every procedure to a caller who said
+  // nothing about their intent turns the channel into noise.
+  repeated ProcedureItem procedures = 5;
+}
+
+// One procedure delivered by intent match (AM-11.4).
+message ProcedureItem {
+  string fqn = 1;
+  string title = 2;
+  string content = 3;
+  // The prose condition that matched, so the reader can judge the match itself
+  // rather than trusting that it was right.
+  string applies_when = 4;
+}
+
+// FindSimilarImplementations: semantic search for similar code.
+message FindSimilarRequest {
+  string project_id = 1;
+  string description = 2;       // Natural language description of what to find.
+  string entity_type = 3;       // Optional filter: Class, Function, Module, etc.
+  int32 limit = 4;              // Max results (default 10).
+  // Where the asker stands (ADR-233, BR-4.5b): `matched_knowledge` and the knowledge attached to each
+  // code row are what this line sees. All four empty = no line stated.
+  string branch = 5;
+  string repo_id = 6;
+  string base = 7;
+  string task_id = 8;
+}
+
+message FindSimilarResponse {
+  repeated SimilarItem results = 1;
+  int32 total_searched = 2;     // Number of vectors searched.
+  // Non-empty = this search is INCOMPLETE. An empty `results` alongside a marker
+  // means "could not look", never "nothing in this project resembles that" — and
+  // the second reading is the one an agent acts on, by inventing the pattern it
+  // came here to avoid inventing.
+  repeated ai_council.common.v1.DegradedSource degraded = 3;
+  // Written entries that match the DESCRIPTION, as opposed to the entries attached to the
+  // code rows in `results`. Two different questions — "what has been written about what I
+  // am about to build" and "what has been written about the code most like it" — and the
+  // answer to the first is often the one worth reading.
+  //
+  // Until AF-144 this half of the tool searched the `architecture` collection while being
+  // named `knowledge` throughout, so it had never returned a written entry on any
+  // installation; its result was used only as an on/off switch for the enrichment of
+  // `results`, and never read.
+  repeated KnowledgeItem matched_knowledge = 4;
+}
+
+// --- SuggestCommitMessageForTask (T8.2.b.4.a) ---
+
+message SuggestCommitMessageForTaskRequest {
+  // AI Council project the task belongs to. Used by rag-service to
+  // pick the right ``commit-message-format`` convention.
+  string project_id = 1;
+  // Task whose stand directory the agent diff'd against.
+  string task_id = 2;
+  // VM hosting the council-agent that will run the LLM call. Must
+  // match a non-revoked ``developer_vm`` row + the JWT vm_id claim
+  // on the agent's currently-open stream.
+  string vm_id = 3;
+  // Vendor backend selector — "claude-code" / "codex" / "gemini".
+  // Forwarded to the agent's SuggestCommitMessage handler verbatim.
+  string provider = 4;
+  // Model id within the chosen provider (e.g. "sonnet", "gpt-5",
+  // "gemini-2.5-pro"). Empty string falls back to the runner default.
+  string model = 5;
+  // Authenticated user id (api-gateway forwards
+  // ``request.state.user_id``). Used by the convention fetch to
+  // surface per-user draft conventions of ``commit-message-format``.
+  string caller_user_id = 6;
+  // Whether the diff should include untracked files as synthetic
+  // ``new file`` blocks. Default for the workspace-task model is
+  // True — AI runners commonly create new files. The api-gateway
+  // exposes this as a query parameter (default true) so operators
+  // can opt out if they want a "tracked changes only" message.
+  bool include_untracked = 7;
+  // Path filter — when non-empty, the diff covers ONLY these files.
+  // UI passes the operator's current per-file staging selection so
+  // the generated message describes exactly what ``git commit`` will
+  // include.  Empty list means "every changed file in the working
+  // tree" (legacy behaviour).  Note: this is intent, not the git
+  // index — workspace UI tracks staging client-side; ``git add`` only
+  // runs at COMMIT time with the same path list.
+  repeated string paths = 8;
+}
+
+message SuggestCommitMessageForTaskResponse {
+  // Commit message text exactly as the runner produced it. Whitespace
+  // is already stripped + any wrapping triple-backtick fence is
+  // already removed by the runner-core extractor (claude-bridge).
+  // The api-gateway returns this verbatim into the UI's editable
+  // textarea — operator can edit before hitting Commit (T8.2.d).
+  string commit_message = 1;
+}
+
+// --- CommitForTask (T8.2.d.1.b.2) ---
+
+message CommitForTaskRequest {
+  // AI Council project the task belongs to. Threaded through for
+  // observability + future cross-project audit; not consulted by the
+  // commit dispatcher itself (commit is VM-local once dispatched).
+  string project_id = 1;
+  // Task whose stand directory the agent commits in.
+  string task_id = 2;
+  // VM hosting the council-agent. Must match a non-revoked
+  // ``developer_vm`` row + the JWT vm_id claim on the agent's
+  // currently-open stream.
+  string vm_id = 3;
+  // Commit message body. Forwarded verbatim to the agent's typed
+  // Commit op (T8.2.d.1.a) — multi-line OK, no shell interpolation.
+  // Empty / whitespace-only is rejected locally with INVALID_ARGUMENT.
+  string message = 4;
+  // Optional explicit staging set: paths (relative to the task
+  // directory) the operator wants in this commit. When empty, the
+  // agent stages everything (``git add -A``) — preserves the
+  // original behaviour. When non-empty, only those paths land in
+  // the commit; the rest stay dirty in the working tree for a
+  // follow-up commit. Forwarded verbatim to the agent.
+  repeated string staged_paths = 5;
+}
+
+message CommitForTaskResponse {
+  // 40-char lowercase hex SHA-1 of the new commit.
+  string commit_sha = 1;
+  // First line of the commit message — UI uses for toast text.
+  string commit_subject = 2;
+  // True iff GPG signing was applied (agent auto-detected
+  // user.signingkey and `git commit -S` succeeded).
+  bool signed = 3;
+}
+
+// --- RunPreCommitCheckForTask (T8.2.d.2.d, ADR-035) ---
+
+message RunPreCommitCheckForTaskRequest {
+  // Project the task belongs to (observability; not consulted by the
+  // dispatcher — the command is already resolved UI-side).
+  string project_id = 1;
+  // Task whose working tree the check runs against.
+  string task_id = 2;
+  // VM hosting the council-agent.
+  string vm_id = 3;
+  // Shell command to run (resolved UI-side: task override ?? project default).
+  string command = 4;
+}
+
+message RunPreCommitCheckForTaskResponse {
+  // Process exit code (0 = clean; non-zero carries findings, not an error).
+  int32 exit_code = 1;
+  // Combined stdout+stderr from the check.
+  string output = 2;
+}
+
+// --- PushForTask (T8.3.4.b.2.b.2) ---
+
+message PushForTaskRequest {
+  // Authenticated Council session user.  Threaded into the
+  // PushPolicyEvaluator's PushActor for membership decisions and
+  // forwarded to forge-service for OAuth-token resolution on the
+  // GetBranchProtection call.
+  string user_id = 1;
+  // Task whose stand directory the agent should push.  Forwarded
+  // verbatim to the agent's typed Push op (T8.3.2).
+  string task_id = 2;
+  // VM hosting the council-agent.  Must match a non-revoked
+  // ``developer_vm`` row + the JWT vm_id claim on the agent's
+  // currently-open stream.
+  string vm_id = 3;
+  // Local branch the operator wants to publish.  Maps 1:1 to the
+  // remote ref ``refs/heads/<branch>`` per T8.3.2's wire contract.
+  string branch = 4;
+  // Operator's explicit force-push flag.  Forwarded to the policy
+  // evaluator as part of PushIntent so the BLOCK rules
+  // (FORCE_PUSH_DISALLOWED / FORCE_PUSH_USER_RESTRICTED) can fire.
+  bool force_push = 5;
+  // Reason **string codes** the operator has ticked in the UI
+  // confirmation modal (e.g. ["protected_branch", "requires_approvals"]).
+  // The glue compares these against decision.requires_confirmation —
+  // any unticked reason fails with PolicyConfirmationsMissingError.
+  // Empty when the operator hasn't seen / opened the modal yet.
+  repeated string confirmed_reasons = 6;
+  // Forge identity tuple (matches the task's project row + the
+  // agent's Push handler).
+  string provider = 7;          // "gitlab" | "github"
+  string provider_repo_id = 8;  // numeric on GitLab, owner/name on GitHub
+  // Git remote name (typically ``origin``).  Must be configured in
+  // the task's working clone (CloneRepo at task creation time).
+  string remote = 9;
+  // AI Council project the task belongs to.  Threaded through for
+  // observability + denormalised onto every audit_log row (T8.3.4.c)
+  // so project-scoped audit views (DR export, per-project push
+  // history) don't have to join through the task table.
+  string project_id = 10;
+  // Field number 11 was previously used by the T-WD-012 pre-MR
+  // must-convention acknowledgement gate.  Conventions were demoted to
+  // advisory (no push-time UI / no gate), so the field is reserved
+  // here to prevent accidental reuse with a different shape.
+  reserved 11;
+  reserved "acknowledged_must_conventions";
+  // ADR-046 (M5.4): multi-repo stand — repository (subdirectory) the push
+  // targets; the ``provider``/``provider_repo_id`` pair above belongs to
+  // THAT repository. Forwarded onto the agent's ``PushRequest.repo_name``.
+  // Empty = legacy single-repo stand.
+  string repo_name = 12;
+}
+
+message PushForTaskResponse {
+  // 40-char lowercase hex SHA-1 of the commit the agent published.
+  // Mirror of the agent's PushResponse.pushed_sha.
+  string pushed_sha = 1;
+  // Canonical remote ref string (e.g. ``refs/heads/feat-foo``).
+  // UI uses for toast text "Pushed to refs/heads/<branch>".
+  string remote_ref = 2;
+  // The forge's sentence when it did not show this connection the branch's rules
+  // (forge ForgeBranchProtection.unreadable_because — Bitbucket without repository
+  // admin, ADR-213): the push was not blocked, the forge enforced its own rules, and
+  // Council judged nothing. Empty when the rules were read.
+  string protection_unreadable_because = 3;
+}
+
+// --- CreateMRForTask (T8.4) ---
+
+message CreateMRForTaskRequest {
+  // Authenticated Council session user.  Forwarded to forge-service
+  // for OAuth-token resolution and recorded as actor on the audit
+  // row.
+  string user_id = 1;
+  // AI Council project the task belongs to.  Threaded through for
+  // observability + denormalised onto the audit_log row so
+  // project-scoped audit views don't have to join through the task
+  // table.
+  string project_id = 2;
+  // Task whose MR is being opened.  The glue stamps the resulting
+  // mr_provider_id / mr_web_url / mr_target_branch onto this row +
+  // flips status to "submitted".
+  string task_id = 3;
+  // Forge identity tuple (matches the task's project row).
+  string provider = 4;          // "gitlab" | "github"
+  string provider_repo_id = 5;  // numeric on GitLab, owner/name on GitHub
+  // Source branch — what the operator just pushed.  Maps 1:1 to the
+  // task's working branch.
+  string source_branch = 6;
+  // Target branch the MR should merge into (typically ``main`` /
+  // ``develop``).  Snapshot at create time and stamped onto the task
+  // row so the sweep doesn't need a second forge round-trip.
+  string target_branch = 7;
+  // MR title.  Operator-edited (likely seeded from the latest commit
+  // subject by the UI).  Forwarded verbatim to ForgeAdapter.create_mr.
+  string title = 8;
+  // MR description / body.  Optional — empty string allowed.
+  string description = 9;
+  // ADR-046 (M5.4): repository (stand subdirectory) this MR belongs to;
+  // the provider identity above is THAT repo's. Threaded onto the
+  // state-side ``SetTaskMR.repo_name`` so the MR lands in the task's
+  // per-repo MR set. Empty = legacy single-repo task.
+  string repo_name = 10;
+}
+
+message CreateMRForTaskResponse {
+  // Forge-side MR identifier (GitLab MR iid, GitHub PR number).
+  // Mirrors ``ForgeMergeRequest.provider_mr_id``.
+  string provider_mr_id = 1;
+  // Numeric MR number for human display (UI renders «MR !123» on
+  // GitLab and «PR #123» on GitHub).  Mirrors
+  // ``ForgeMergeRequest.number``.
+  int32 number = 2;
+  // Direct-link URL the UI renders as a clickable anchor.
+  string web_url = 3;
+  // One of "open" | "merged" | "closed" | "locked".  Always "open"
+  // immediately after create — included for symmetry with the
+  // ``task_mr_poll`` sweep responses so consumers don't need a
+  // separate decode path for fresh MRs vs polled ones.
+  string mr_state = 4;
+  // Source branch (echo of the request).  Saves the UI a join.
+  string source_branch = 5;
+  // Target branch (echo of the request).  Saves the UI a join and
+  // confirms the forge accepted the operator's choice.
+  string target_branch = 6;
+}
+
+// --- Knowledge index management ---
+
+message IndexKnowledgeEntryRequest {
+  string project_id = 1;
+  string fqn = 2;
+  string title = 3;
+  string content = 4;
+  // One of "decision" | "diagram" | "note" | "changelog".
+  string entry_type = 5;
+  // The revision this text is (ADR-233): its address `<fqn>@<n>`, when a write recorded it on the writer's
+  // line instead of on the entry. It gets a point of its own; empty indexes the entry's own text.
+  string revision = 6;
+}
+
+message IndexKnowledgeEntryResponse {
+  // Deterministic Qdrant point id for the entry vector
+  // (UUID5 of the FQN).
+  string point_id = 1;
+}
+
+message RemoveKnowledgeEntriesRequest {
+  string project_id = 1;
+  repeated string fqns = 2;
+}
+
+message RemoveKnowledgeEntriesResponse {
+  int32 deleted_count = 1;
+}
+
+message RefreshKnowledgeVectorsRequest {
+  string project_id = 1;
+  // Most stale entries rebuilt by this call; 0 = the service's own default. Stale entries past
+  // it are counted in `deferred` and taken by a later call.
+  int32 limit = 2;
+}
+
+message RefreshKnowledgeVectorsResponse {
+  // Texts listed — each listed entry's own and each of its revisions holding a text, every one with a point of its
+  // own (BR-4.5) — the population every count below is out of.
+  int32 entries = 1;
+  // Texts whose stored vector is not what the indexer would write now (missing included).
+  int32 stale = 2;
+  int32 rebuilt = 3;
+  // Left stale because the body could not be read or is empty; a later call retries.
+  int32 skipped = 4;
+  // Left stale because writing the vector failed; a later call retries.
+  int32 failed = 5;
+  // Stale entries past `limit`, left for a later call.
+  int32 deferred = 6;
+  // Why staleness could not be judged at all — the entries could not be listed, or the stored
+  // vectors' hashes could not be read. Non-empty means the counts say nothing about the
+  // project: "could not check" is never "nothing stale".
+  string failure = 7;
+}
+
+// Synchronous export of a project's conventions/knowledge subgraph
+// (P12.1).  Wire shape mirrors the orchestrator's APOC pipeline but
+// runs as one RPC so the api-gateway / mcp-server can deliver the
+// bundle inline to the caller.
+message ExportProjectKnowledgeRequest {
+  // UUID of the project whose conventions/knowledge to export.
+  // Ownership is gated at the api-gateway layer before this RPC is
+  // dispatched — rag-service trusts the caller per ADR-031 (api-gateway
+  // is the authentication boundary).
+  string project_id = 1;
+  // WHO is exporting. Not an authorisation check — that already happened at the
+  // gateway — but the identity the draft rule needs: a draft belongs to its
+  // author, and until this field existed the bundle simply carried everybody's
+  // (AF-123). Empty means "no user", which returns non-drafts only.
+  string caller_user_id = 2;
+  // Take every draft, not just the caller's. Gated at the gateway on project
+  // admin rights, for a whole-project migration that would otherwise drop
+  // people's private notebooks on the floor. The response says it happened.
+  bool include_all_drafts = 3;
+}
+
+message ExportProjectKnowledgeResponse {
+  // Canonical-JSON bundle bytes, exactly as produced by
+  // ai_council_shared.export.build_export_envelope (UTF-8, sorted keys,
+  // trailing newline).  Caller is expected to surface them as the
+  // body of an HTTP download or the result of an MCP tool — no further
+  // post-processing.  Bytes (not string) because the format spec pins
+  // byte-level determinism.
+  bytes bundle = 1;
+  // Counts for sanity-checking: same numbers the bundle's
+  // ``source.exported_count`` field carries.  Lets callers log /
+  // surface the size without re-parsing the bundle.
+  int32 convention_count = 2;
+  int32 knowledge_entry_count = 3;
+  // What the export policy WITHHELD, counted per reason (tombstones, knowledge
+  // that lives only on unlanded branch work). Reported because a bundle that
+  // says "42 conventions" after discarding eight is how an export gets trusted
+  // for something it did not do. A reason absent from the map dropped nothing —
+  // which is a different claim from a zero.
+  map<string, int32> dropped = 4;
+}
+
+// T12.2.c.1, P12.2 — import of a canonical-JSON bundle, dispatched (ADR-215).
+// Ownership is gated at api-gateway (rag-service trusts caller per
+// ADR-031).
+
+message ImportProjectKnowledgeRequest {
+  // Target project — destination for imported entries.  Authors get
+  // resolved against the target Council's user table; FQNs get
+  // rewritten from the bundle's source_project_id to this one.
+  string project_id = 1;
+  // Canonical-JSON bundle bytes (format 1.x).  Parser raises
+  // InvalidBundleError if structure / version / counts diverge.
+  bytes bundle = 2;
+}
+
+// What one import did — the whole-bundle file import and the import behind a
+// selective copy alike. Counts are per entry unless they say otherwise.
+message ImportProjectKnowledgeResult {
+  int32 imported_conventions = 1;
+  int32 imported_knowledge = 2;
+  // How many of the imports got `-imported-<hash8>` suffix because
+  // the candidate FQN already existed in the target.
+  int32 renamed_conventions = 3;
+  int32 renamed_knowledge = 4;
+  // Authors needed a fresh placeholder account (no existing user
+  // with that email in target Council).
+  int32 placeholder_users_created = 5;
+  // Bundle entries had author rows with blank emails — couldn't
+  // resolve to a target UUID.  Imports proceed without author link.
+  int32 missing_authors = 6;
+  // Were `rebound_conventions` / `rebound_knowledge`: read off a key the
+  // rebind did not return, so they were 0 on every import ever made. Each
+  // entry is now bound in the call that writes it — see the fields below.
+  reserved 7, 8;
+  reserved "rebound_conventions", "rebound_knowledge";
+  // Entries already present, from this same source, with every imported
+  // property equal — nothing was written for them.
+  int32 unchanged_conventions = 9;
+  int32 unchanged_knowledge = 10;
+  // Existing nodes with the SAME body taken over in place instead of forking a
+  // `-imported-<hash8>` duplicate.
+  int32 adopted_conventions = 11;
+  int32 adopted_knowledge = 12;
+  // Vector index (Qdrant) for the knowledge the import wrote: indexed, and
+  // failed (the graph write stands; re-running the import backfills them).
+  int32 indexed_knowledge = 13;
+  int32 index_failures = 14;
+  // Entries and rules this import bound to the target's code in the call that
+  // wrote them, and the edges that left (DOCUMENTS / APPLIES_TO). An unchanged
+  // entry that already carried its binding is not counted: nothing was done.
+  int32 relinked_knowledge = 15;
+  int32 knowledge_links = 16;
+  int32 relinked_conventions = 17;
+  int32 convention_links = 18;
+  // Entries and rules whose edges could not be written; the entry itself was.
+  int32 link_failures = 19;
+  // Whether the bundle named the repositories its FQNs and paths are spelled
+  // in (format 1.3). When false nothing below was attempted, and a reference
+  // naming a repository this project does not have was left as it came.
+  bool repositories_named = 20;
+  // Source repository name -> this project's repository name, for every pair
+  // whose names differ. References were rewritten into these names.
+  map<string, string> repository_renames = 21;
+  // Source repositories nothing in this project corresponds to.
+  repeated string unmapped_repositories = 22;
+  // Values naming code (patterns, paths, conditions, globs) rewritten into the
+  // target's names; kept in both readings because nothing showed which one was
+  // meant (or the source matched both); and left naming an unmapped repository.
+  int32 references_rewritten = 23;
+  int32 references_kept_both = 24;
+  int32 references_left_on_unmapped = 25;
+  // Edges to the files the imported entries cite (TOUCHED, from the source's
+  // provenance_files) this import wrote. An unchanged entry that already
+  // reaches a file it cites is not counted: nothing was done.
+  int32 knowledge_cited_links = 26;
+  // The revisions — branch texts of an entry, ADR-233 — the bundle carried with
+  // its entries: written here; not replayed, because their entry already stood
+  // here and keeps its own texts; and left unwritten because none of their
+  // branches is in this project (graph `ImportKnowledgeResponse.revisions_*`).
+  int32 revisions_written = 27;
+  int32 revisions_not_replayed = 28;
+  int32 revisions_unplaced = 29;
+}
+
+enum KnowledgeImportRunState {
+  KNOWLEDGE_IMPORT_RUN_STATE_UNSPECIFIED = 0;
+  // Dispatched and still working. Ask again.
+  KNOWLEDGE_IMPORT_RUN_STATE_RUNNING = 1;
+  // Finished. `result` (and `copy`, for a copy) carries what it did.
+  KNOWLEDGE_IMPORT_RUN_STATE_COMPLETED = 2;
+  // Stopped, and `failure_reason` names what stopped it. Entries written before
+  // it stopped stay written and bound; importing the same bundle again picks up
+  // from there — what already landed comes back unchanged.
+  KNOWLEDGE_IMPORT_RUN_STATE_FAILED = 3;
+  // This project has no run under that id: never dispatched, dispatched by a
+  // process that has since restarted, or finished long enough ago to have been
+  // forgotten. Deliberately one answer — none of them is "still coming".
+  KNOWLEDGE_IMPORT_RUN_STATE_UNKNOWN = 4;
+  // Stopped without anyone proving the work failed (the process stopped it).
+  KNOWLEDGE_IMPORT_RUN_STATE_UNDETERMINED = 5;
+}
+
+message KnowledgeImportRun {
+  // Empty EXACTLY when no run exists under the id asked for (UNKNOWN).
+  string run_id = 1;
+  KnowledgeImportRunState state = 2;
+  // "import" (a bundle) or "copy" (a selection from another project).
+  string kind = 3;
+  // Where the run is, in words: "reading the bundle", "importing", "done".
+  string phase = 4;
+  // Entries (conventions and knowledge alike) handled so far, of all the run
+  // has to handle. `entries_total` is 0 until the bundle has been read.
+  int32 entries_done = 5;
+  int32 entries_total = 6;
+  // Set EXACTLY when COMPLETED — `optional` so an absent result reads as
+  // absent rather than as a result of zeros.
+  optional ImportProjectKnowledgeResult result = 7;
+  // Set EXACTLY when a COPY is COMPLETED: its own outcome per selected entry.
+  optional CopyProjectSelectionResult copy = 8;
+  // What stopped it — FAILED and UNDETERMINED only. Carries the cause, never
+  // "see logs".
+  string failure_reason = 9;
+}
+
+message GetKnowledgeImportRunRequest {
+  string project_id = 1;
+  string run_id = 2;
+}
+
+// Cross-project selective copy (see RAGService.CopyProjectSelection).
+// Ownership is gated at api-gateway (view on source, edit on target).
+
+message CopyProjectSelectionRequest {
+  // Project the selected entries are copied FROM.
+  string source_project_id = 1;
+  // Project the selected entries are copied INTO.
+  string target_project_id = 2;
+  // Source-namespaced FQNs of the conventions to copy (subset).
+  repeated string convention_fqns = 3;
+  // Source-namespaced FQNs of the knowledge entries to copy (subset).
+  repeated string knowledge_fqns = 4;
+  // Was `dry_run`: the preview and the copy are two RPCs now, because one of
+  // them answers in the call and the other dispatches (ADR-215).
+  reserved 5;
+  reserved "dry_run";
+  // Source FQNs the user approved for overwrite when they collide with a
+  // FOREIGN same-name entry in the target. Ignored by the preview. Foreign
+  // conflicts NOT listed here are skipped.
+  repeated string overwrite_source_fqns = 6;
+  // WHO is copying. The selection was picked from a listing that shows the
+  // user their own drafts and nobody else's, so the export behind this copy
+  // needs the same identity to hand those rows over (AF-123). Empty means
+  // "no user", which copies non-drafts only.
+  string caller_user_id = 7;
+}
+
+// One selected entry whose rekeyed target FQN already holds a FOREIGN
+// node in the target project (not this source's own prior copy).
+message CopyConflictItem {
+  // Source-namespaced FQN of the selected entry.
+  string source_fqn = 1;
+  // "convention" | "knowledge".
+  string kind = 2;
+  // Display label of the source entry (convention name / knowledge title).
+  string source_label = 3;
+  // Rekeyed FQN in the target namespace that already exists.
+  string target_fqn = 4;
+  // Display label of the existing target entry that would be overwritten.
+  string existing_label = 5;
+}
+
+message CopyProjectSelectionPreview {
+  // Foreign same-name collisions with a DIFFERENT body — the only ones the
+  // user must resolve.
+  repeated CopyConflictItem conflicts = 1;
+  // Selected source FQNs that map to this source's own prior copy in the
+  // target — will be updated in place (idempotent), no confirmation.
+  repeated string own_copy_source_fqns = 2;
+  // Selected source FQNs with no existing target entry — clean create.
+  repeated string clean_source_fqns = 3;
+  // Selected source FQNs whose same-name target entry is byte-identical.  NOT a
+  // conflict: there is nothing to overwrite, so the user is not asked — the
+  // existing node is adopted in place rather than duplicated.
+  repeated string identical_source_fqns = 4;
+  // The repositories the copy will rewrite references into, and those it
+  // cannot — the same answer the copy itself will give (ImportProjectKnowledgeResult).
+  map<string, string> repository_renames = 5;
+  repeated string unmapped_repositories = 6;
+}
+
+// What a copy did with each selected entry. The import it ran reports in
+// KnowledgeImportRun.result beside this.
+message CopyProjectSelectionResult {
+  // Entries newly created in the target (clean).
+  int32 copied = 1;
+  // Own prior copies whose body actually changed and were updated in place.
+  int32 updated = 2;
+  // Foreign entries overwritten in place (user-approved).
+  int32 overwritten = 3;
+  // Foreign conflicts skipped (not approved for overwrite).
+  int32 skipped = 4;
+  // Existing same-body nodes taken over in place — no duplicate forked.
+  int32 adopted = 5;
+  // Own prior copies that were already byte-identical: nothing was written.
+  int32 unchanged = 6;
+}
+
+// GetKnowledgeAccessReport: the most-read entries, with titles restored.
+message GetKnowledgeAccessReportRequest {
+  string project_id = 1;
+  reserved 2;       // was `string company_id` — "" meant every tenant
+  reserved "company_id";
+  int32 limit = 3;  // Defaults to 20 server-side when 0.
+  // The tenant lens resolved by the caller (ADR-041 phase 7.4, ADR-065). A caller
+  // that cannot resolve one must refuse rather than send an empty scope.
+  ai_council.common.v1.TenantScope scope = 4;
+}
+
+message KnowledgeAccessItem {
+  string fqn = 1;      // The real FQN, so the UI can link to the entry.
+  string title = 2;
+  string type = 3;     // decision / note / diagram / changelog
+  int64 access_count = 4;
+  ai_council.common.v1.Timestamp last_at = 5;
+  // Carried through from `telemetry.v1.KnowledgeAccessEntry` unchanged, and
+  // documented there rather than restated here -- two copies of one explanation
+  // drift, and the telemetry side is where the columns are written.
+  //
+  // Present here because this message is the LAST hop that can lose them: the
+  // panel is the only reader, and a field this service does not name is dropped
+  // with no error and no failing test. That is not a hypothetical -- `branches`
+  // died at exactly this kind of hop three times over on one E2E run.
+  int64 tool_count = 6;
+  int64 hook_count = 7;
+  int64 shown_whole = 8;
+  int64 shown_quoted = 9;
+  int64 shown_named = 10;
+  int64 not_shown = 11;
+  int64 unreportable_hook_count = 12;
+  // Of `hook_count`, how much went to a session that reported NOTHING that day.
+  //
+  // The watermark above is tenant-wide and therefore cannot see this: once ONE
+  // session reports, every other session's deliveries become "reportable" and land
+  // in the residual a reader is told means a report went missing. Measured live
+  // 2026-09-09 over days at or after the watermark: 443 of 921 deliveries on
+  // 2026-09-08 came from sessions that said nothing all day, and 0 of 689 on
+  // 2026-09-09 - the zero being the control that this is not a constant.
+  //
+  // Computed by the FOLD, the only place session identity exists: the aggregate is
+  // keyed by (company, fqn, day) and carries no session, so no reader downstream
+  // can recompute it.
+  int64 silent_client_hook_count = 13;
+}
+
+// GetSessionFeed: one session's rows, with the entries their addresses name.
+//
+// Telemetry stores `<pid>::knowledge/<type>/h<digest>` and never a title — a title is
+// project content and that table's contract forbids it (AM-2.2). So a feed row holds an
+// address and nothing a person can read, and MCP Live showed exactly that:
+// `knowledge/note/h34e5c…` where the entry's name belongs.
+//
+// The digest is unsalted by deliberate decision, so hashing the project's own entries
+// reproduces it. This RPC is that join, in the service that already owns both sides, so
+// the answer a reader gets is whole rather than assembled in their browser.
+message GetSessionFeedRequest {
+  string session_id = 1;
+  // The tenant lens resolved by the caller (ADR-065). Unscoped is refused, not widened.
+  ai_council.common.v1.TenantScope scope = 2;
+  // Forwarded to telemetry untouched — the page is ITS decision, and a second cap here would
+  // be a second answer to one question (`timeline_cursor.DEFAULT_TIMELINE_PAGE`).
+  int32 limit = 4;
+  string before = 5;
+  string after = 6;
+}
+
+message ResolvedKnowledgeAddress {
+  // The address asked about, so a caller can match it to its own rows without re-hashing.
+  string address = 1;
+  string fqn = 2;
+  string title = 3;
+  // `decision` / `note` / `diagram` / `changelog` for knowledge; empty for a convention,
+  // whose address carries no type segment.
+  string type = 4;
+  // What KIND of thing this is — `knowledge` or `convention` — read off the address's own
+  // grammar (`identifier_kind`). Both travel the same fields in telemetry and only the
+  // address tells them apart, so the answer says which it resolved rather than leaving the
+  // reader to guess from the shape of an fqn.
+  string kind = 5;
+}
+
+message GetSessionFeedResponse {
+  string session_id = 1;
+  // The rows, exactly as telemetry recorded them — this hop adds nothing to a row and takes
+  // nothing from it. `TimelineEntry.address_keys` is what says which of a row's attributes
+  // hold the addresses below.
+  repeated ai_council.telemetry.v1.TimelineEntry entries = 2;
+  // Deliberately NOT folded into `entries`: everything walking that list counts things that
+  // HAPPENED, so a gap among them would be counted as an event.
+  repeated ai_council.telemetry.v1.TimelineGap gaps = 3;
+  // One per DISTINCT address, not per row: a feed repeats its addresses — 8 578 rows
+  // carried 1 881 distinct addresses on the largest session measured — and a title copied
+  // into every row would multiply this answer about tenfold.
+  repeated ResolvedKnowledgeAddress names = 4;
+  // Addresses of a kind the resolver CAN read whose entry no longer exists — deleted,
+  // merged, or on a branch this reader cannot see. A fact about the address, not an error:
+  // telemetry outlives its subject by design.
+  repeated string vanished = 5;
+  // Addresses whose kind it cannot read at all. Separate from `vanished` because "I do not
+  // resolve this kind" and "this thing is gone" are different answers, and reporting the
+  // first as the second is the defect that made the access panel claim 12 live conventions
+  // had been deleted.
+  repeated string unresolvable_kind = 6;
+  // Projects whose names were withheld, with the cause in words for the person reading the
+  // feed. Filled by the gateway, which owns authorisation: a project that no longer exists
+  // and one the caller may not read are different sentences with different fixers, and a
+  // row that simply showed a digest for both said neither.
+  repeated WithheldProject withheld = 7;
+  // Every project whose addresses these rows carry, including one that resolved NOTHING.
+  // The gateway can only judge projects it has been told about, and the interesting one is
+  // exactly the project that answered nothing: a deleted project has no candidates, so
+  // without this its addresses read as entries that no longer exist — blaming the entry for
+  // the project's absence.
+  repeated string projects = 8;
+  // Carried through from telemetry: where this page sits in the session, and how big the
+  // session is. A feed that resolved names for 200 of 8 658 rows must say so, or the reader
+  // takes the page for the whole trail.
+  string older_cursor = 9;
+  string newer_cursor = 10;
+  int64 total_entries = 11;
+}
+
+message WithheldProject {
+  string project_id = 1;
+  string reason = 2;
+}
+
+message GetKnowledgeAccessReportResponse {
+  repeated KnowledgeAccessItem items = 1;
+  // Counts whose entry no longer exists. The aggregate outlives its subject by
+  // design, so this is normal rather than an error — reported as a number because
+  // dropping it would under-report reading and showing the hash would put a
+  // meaningless string on screen.
+  int32 vanished_count = 2;
+  int64 vanished_access_count = 3;
+  // Days inside the aggregate that can no longer be recomputed, because the raw
+  // events they were built from are gone (AF-89). Forwarded from telemetry rather
+  // than dropped here: this report is where the aggregate is READ, and a reader
+  // comparing two periods has no way to tell that one of them stopped being updated.
+  int32 frozen_days = 4;
+  // The SECOND coverage figure, forwarded for the same reason as the first and
+  // answering a different loss (AF-371): a recorded ingest gap overlaps these days,
+  // so their counts are under-reported and no reconcile will recover it — the events
+  // never arrived. Days rather than events because the gap ledger records no event
+  // kind; see the telemetry-side comment for why that makes events uncomputable.
+  int32 days_with_lost_events = 5;
+
+  // The earliest day any client on this installation reported what it did with a
+  // delivery. Unset when none ever has — a THIRD state the two counts above cannot
+  // express, and the one the panel's sentence depends on.
+  //
+  // Forwarded rather than folded into the items, because its absence is the fact and
+  // an absence cannot be reconstructed from rows: "no client has ever reported here"
+  // and "these deliveries predate the first report" produce identical items — every
+  // one fully unreportable, every residual zero. A reader shown only the items reads
+  // the tenant whose reporting channel has NEVER worked as the tenant with no loss.
+  ai_council.common.v1.Timestamp reports_since = 6;
+
+  // Reads that named a different KIND of thing — a convention, today. They are not
+  // deleted entries and must not be counted as any: the rejoin resolves knowledge
+  // identifiers only, because `graph.list_knowledge` never returns a convention, so
+  // a `::convention/h…` row cannot match BY CONSTRUCTION.
+  //
+  // Measured live 2026-09-09, project `a1000000`, the panel's own top 100: 12 of the
+  // 23 unresolved rows were live conventions carrying 7 856 of the 12 136 reads the
+  // panel was attributing to entries that no longer exist. Splitting them out in the
+  // producer fixed that claim and left them crossing no hop — so the reads went from
+  // being described wrongly to not being described at all, which is the same defect
+  // with better manners.
+  //
+  // Carried as a count rather than as rows on purpose: this report ranks knowledge,
+  // and putting conventions among its items would answer a question nobody asked.
+  // What a reader needs is that the population exists and how big it is.
+  int32 not_knowledge_count = 7;
+  int64 not_knowledge_access_count = 8;
+}

@@ -1,0 +1,62 @@
+sequenceDiagram
+    autonumber
+    participant UI as UI / MCP / hooks<br/>+ repo add-remove auto-trigger
+    participant SV as orchestrator servicer<br/>StartAnalysis
+    participant NI as Nightly sweep<br/>Semaphore(3)
+    participant PO as Main-poll sweep
+    participant Q as AnalysisQueueWorkflow<br/>analysis-queue-{project}
+    participant RA as resolve_analyze_input
+    participant AP as AnalyzeProjectWorkflow<br/>analyze-{project}-{job}
+    participant ST as state-service
+    participant FG as forge-service<br/>mint_push_token
+
+    Note over UI,PO: Three triggers, one door. None starts the analysis directly.
+
+    UI->>SV: POST /api/v1/analysis
+    SV->>ST: create_job -> PENDING ("queued", already rendered by the UI)
+    SV->>Q: signal_with_start(enqueue, spec)<br/>id_conflict_policy=USE_EXISTING
+    Note right of SV: spec = WHAT WAS ASKED only.<br/>request_key = job_id => N clicks, N analyses
+
+    NI->>ST: create_analysis_job (id lands in workflow history<br/>=> activity retry re-attaches)
+    NI->>Q: enqueue_and_await_analysis(spec)<br/>request_key = nightly-<day>
+    Note right of NI: BLOCKS until terminal, holding the<br/>semaphore slot => global cap of 3 survives
+
+    PO->>ST: create_analysis_job
+    PO->>Q: enqueue_analysis(spec)<br/>mode=hot, request_key = poll-<sha8>
+
+    rect rgb(240, 240, 250)
+        Note over Q: Immortal. Never returns; only continue_as_new.
+        Note over Q: enqueue arriving WITH the start runs BEFORE run()<br/>=> run() must never assign over _pending
+        alt request_key already active
+            Q->>ST: mark job cancelled ("duplicate request")
+            Note right of Q: only a re-fire of the SAME trigger collapses
+        else fresh request
+            Q->>Q: append to _pending, hold request_key
+        end
+    end
+
+    loop drain, one at a time
+        Q->>Q: pop FIFO
+        alt cancelled while queued
+            Q->>ST: mark cancelled, skip
+        else
+            Q->>RA: resolve_analyze_input(spec)
+            RA->>ST: get_project (CURRENT row)
+            Note right of RA: LATE RESOLVE — repo set as it is NOW.<br/>A snapshot taken at enqueue time is what<br/>let a stale 13-repo run delete 13 newer repos.
+            alt project deleted while queued
+                RA-->>Q: project_gone
+                Q->>ST: mark failed (never a stuck PENDING)
+            else
+                RA-->>Q: AnalyzeProjectInput
+                Q->>ST: mark job RUNNING
+                Q->>AP: execute_child_workflow (deterministic id)
+                AP->>FG: GetPushCredential
+                Note right of FG: reuse cached token while TTL >= 20 min.<br/>Forcing a refresh would ROTATE and REVOKE<br/>the token every other consumer is using.
+                AP-->>Q: completed / failed
+                Note right of Q: failure is caught — one bad analysis<br/>must never stall the queue
+            end
+        end
+        Q->>Q: release request_key
+    end
+
+    Q->>Q: after N drains: await all_handlers_finished<br/>then continue_as_new(pending)

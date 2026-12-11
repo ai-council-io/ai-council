@@ -1,0 +1,827 @@
+syntax = "proto3";
+
+package ai_council.forge.v1;
+
+import "ai_council/common/v1/types.proto";
+
+// Forge-service gRPC contract (T1.5.e, ADR-024).
+//
+// Exposes two surfaces:
+//
+//   1. OAuth flow RPCs — called by api-gateway's /auth/forge/* endpoints
+//      (T1.5.f) to drive the user-facing connect / callback / disconnect
+//      flow.  forge-service owns the PKCE state, client credentials,
+//      and token exchange.
+//
+//   2. Adapter-facing RPCs — one per method on the ForgeAdapter Protocol
+//      (T1.2 shape).  Callers (api-gateway's GetPushCredential proxy in
+//      T1.10, orchestrator polling workflows in T1.8 / T1.9, UI repo
+//      picker via gateway in T1.7) stay provider-agnostic and let
+//      forge-service route by ``provider``.
+//
+// Message field names intentionally mirror the Python dataclass fields
+// in ``forge_service.adapter`` so the servicer translation layer stays
+// thin.
+service ForgeService {
+  // --- OAuth flow ---
+
+  // Begin an OAuth connection for ``user_id`` against ``provider``.
+  // Returns the authorize URL the browser should be redirected to and
+  // the opaque ``state`` nonce the callback will echo back.  forge-
+  // service persists ``state`` → ``{user_id, pkce_verifier}`` in the
+  // ``oauth_state`` table (migration 007) so the callback can match
+  // without trusting the redirect round-trip.
+  rpc StartOAuthFlow(StartOAuthFlowRequest) returns (StartOAuthFlowResponse);
+
+  // Complete the OAuth connection after the provider redirects the
+  // browser back with ``code`` and ``state``.  forge-service looks up
+  // the state nonce, exchanges the code for tokens, encrypts them, and
+  // upserts to ``user_oauth_token``.
+  rpc CompleteOAuthFlow(CompleteOAuthFlowRequest) returns (CompleteOAuthFlowResponse);
+
+  // Disconnect a forge.  Best-effort revokes at the provider side
+  // (GitLab has ``/oauth/revoke``; GitHub Apps don't expose a revoke,
+  // so disconnect is local-only on that side) and deletes the
+  // ``user_oauth_token`` row.
+  rpc DisconnectForge(DisconnectForgeRequest) returns (DisconnectForgeResponse);
+
+  // Enumerate the user's current forge connections across both
+  // providers.  One entry per GitLab OAuth token (at most one — GitLab
+  // tokens are user-scoped) plus one entry per GitHub App installation
+  // the user has authorised.  Drives the ``Settings → Git Forges`` UI
+  // page (T1.6).
+  rpc ListUserForges(ListUserForgesRequest) returns (ListUserForgesResponse);
+
+  // Connect a forge with a token the person pasted (ADR-213) — a Bitbucket API token or HTTP
+  // access token — instead of an OAuth application. forge-service checks the address before
+  // any request, then asks the forge with that token the same question the working path asks
+  // first; a token the forge answers anonymously is refused. Only then is it stored, sealed,
+  // together with the account the forge named. A forge that is not connected this way is
+  // INVALID_ARGUMENT; a token the forge refuses is INVALID_ARGUMENT carrying the forge's words.
+  rpc ConnectWithToken(ConnectWithTokenRequest) returns (ConnectWithTokenResponse);
+
+  // --- Adapter-facing methods ---
+
+  // Enumerate repos the user (GitLab) or App installation (GitHub)
+  // can access.  Paginated server-side; the result is materialised.
+  rpc ListRepos(ListReposRequest) returns (ListReposResponse);
+
+  // One repository named by a pasted link or an ``owner/repo`` path
+  // (ADR-172).  Reaches what the listing cannot: a public repository the
+  // user's credential reads without holding it — keycloak/keycloak, which
+  // no GitHub App of ours can be installed on.  The link is parsed and its
+  // host checked against the forge this user is connected to; the link
+  // itself is never fetched.
+  rpc ResolveRepo(ResolveRepoRequest) returns (ResolveRepoResponse);
+
+  // List branches for a single repo.
+  rpc GetBranches(GetBranchesRequest) returns (GetBranchesResponse);
+
+  // Return commits on ``branch`` strictly newer than ``since_sha``.
+  // When ``since_sha`` is empty the adapter returns only the tip
+  // commit (first observation — backfill belongs to batch analysis).
+  rpc PollSince(PollSinceRequest) returns (PollSinceResponse);
+
+  // Open a merge/pull request.
+  rpc CreateMR(CreateMRRequest) returns (CreateMRResponse);
+
+  // Fetch the current state of a single MR/PR.
+  rpc GetMRState(GetMRStateRequest) returns (GetMRStateResponse);
+
+  // The repository's merged MRs, regardless of WHO created them (ADR-061 §6):
+  // a person can open and merge a request from the forge's UI, and the branch graph
+  // still has to learn that the merge happened.
+  rpc ListMergedMRs(ListMergedMRsRequest) returns (ListMergedMRsResponse);
+
+  // List the repository's OPEN merge requests, whoever opened them.
+  //
+  // The mirror of ListMergedMRs with one filter changed. No `since`: an MR
+  // untouched since the watermark is still open and still under review, so
+  // filtering by it would hide exactly the stale merge requests a watcher most
+  // wants to see. The head each carries (ForgeMergeRequest.head_sha) is what a
+  // watermark is compared against, and it arrives in the LISTING — which is why
+  // this costs one call per repository rather than one per merge request.
+  rpc ListOpenMRs(ListOpenMRsRequest) returns (ListOpenMRsResponse);
+
+  // List discussion comments / notes on an MR/PR, optionally filtered
+  // to those strictly after ``since``.
+  rpc ListMRNotes(ListMRNotesRequest) returns (ListMRNotesResponse);
+
+  // Post a GENERAL note on an MR/PR — the mirror of ListMRNotes. The form for
+  // everything that does not hang on one added line (CreateMRLineComment).
+  //
+  // NOT idempotent: POST creates, and neither forge offers an idempotency key on
+  // a note. Whether a finding was already published is the review unit's own
+  // identity to answer, before this is called.
+  rpc CreateMRNote(CreateMRNoteRequest) returns (CreateMRNoteResponse);
+
+  // Post a comment ON A LINE of an MR/PR's diff (ADR-162).
+  //
+  // The position is the caller's: a file of the new side, a line in it the change
+  // ADDED, and the commits the diff is taken against. GitLab anchors by all three
+  // (the MR's ForgeDiffRefs — measured on open MR !9: base_sha differs from
+  // start_sha); GitHub by the head commit alone. A position the forge rejects
+  // (GitLab 400, GitHub 422 — a line outside the diff, a head the MR has moved
+  // past, a renamed file) is FAILED_PRECONDITION carrying the forge's own words,
+  // and nothing was posted.
+  //
+  // The comment comes back through ListMRNotes like any note, so a line comment
+  // and a general note are one journal. NOT idempotent, for CreateMRNote's reason.
+  rpc CreateMRLineComment(CreateMRLineCommentRequest) returns (CreateMRLineCommentResponse);
+
+  // Mint a short-lived ``git push`` credential for one repo.
+  // Returned username is provider-specific (``oauth2`` for GitLab,
+  // ``x-access-token`` for GitHub) per ADR-024 §4.
+  rpc GetPushCredential(GetPushCredentialRequest) returns (GetPushCredentialResponse);
+
+  // Fetch branch-protection rules for ``(provider_repo_id, branch)``
+  // (T8.3.3, ADR-024).  Returns ``ForgeBranchProtection`` with
+  // ``protected=False`` when the branch has no rules — never an error
+  // status for the unprotected case.  Source of truth for the Council
+  // ``PushPolicyEvaluator`` (T8.3.4).
+  rpc GetBranchProtection(GetBranchProtectionRequest) returns (GetBranchProtectionResponse);
+
+  // Whether each forge provider has its OAuth App credentials configured
+  // in ``system_config`` (T1.11.d, ADR-024 / P1.11).  Cheap check — no
+  // upstream forge HTTP call.  Used by Settings → Git Forges UI to
+  // render "Provider not yet configured — contact your Council admin"
+  // banner before users click Connect (otherwise the click would
+  // surface as a raw 412 page mid-redirect).
+  rpc GetProvidersStatus(GetProvidersStatusRequest) returns (GetProvidersStatusResponse);
+
+  // Dry-run validate the credentials configured for a provider (T1.11.c.iii).
+  // GitHub: signs an App JWT and calls ``GET /app`` — validates app_id +
+  // private key with NO installation required.  GitLab: probes
+  // ``GET {base_url}/api/v4/version`` — a structured response proves the
+  // base_url is reachable and is a GitLab API (the secret is validated when
+  // a user first connects, since OAuth App creds can't self-authenticate).
+  // Returns ``{ok, error_message}`` for EVERY outcome (not configured,
+  // unreachable, credentials rejected) so the admin UI renders it inline;
+  // only genuine infrastructure faults surface as a gRPC error.
+  rpc TestProviderConnection(TestProviderConnectionRequest) returns (TestProviderConnectionResponse);
+
+  // The installations of this deployment's GitHub App as GitHub lists them
+  // (``GET /app/installations``), each marked with whether Council recorded it
+  // and for whom (ADR-172). An App installed while its Setup URL was missing is
+  // on GitHub and not in Council; this is where an admin sees that. GitHub only
+  // (GitLab has no App installations): INVALID_ARGUMENT for another provider,
+  // FAILED_PRECONDITION with a sentence when the App is not configured or GitHub
+  // refuses its credentials, UNAVAILABLE when GitHub or state-service does not
+  // answer — a list whose "recorded" marks could not be read is not returned.
+  rpc ListAppInstallations(ListAppInstallationsRequest) returns (ListAppInstallationsResponse);
+
+  // The scopes the authorize redirect asks for at an instance — what a person
+  // ticks on the OAuth application they register there (ADR-213, ADR-230).
+  // Answered by the forge's own OAuth dialect, the object the redirect is
+  // built from, so the settings card and the redirect cannot disagree. No
+  // upstream call. FAILED_PRECONDITION for a forge this build does not carry.
+  rpc GetRequestedScopes(GetRequestedScopesRequest) returns (GetRequestedScopesResponse);
+}
+
+// --- Data messages — mirror ``forge_service.adapter`` dataclasses ---
+
+message ForgeRepo {
+  string provider_repo_id = 1;
+  string full_name = 2;
+  string canonical_url = 3;
+  string default_branch = 4;
+  bool private = 5;
+  // Optional — absent as empty string.  UI distinguishes "no
+  // description" from "empty description" via the presence flag on
+  // the dataclass.
+  string description = 6;
+  // Whether the connected credential may push here, as the FORGE said it
+  // (GitHub ``permissions.push``, GitLab access level >= Developer).
+  // Unset = the forge's payload did not say — not "read-only".
+  optional bool writable = 7;
+}
+
+message ForgeBranch {
+  string name = 1;
+  string head_sha = 2;
+  bool protected = 3;
+}
+
+message ForgeCommit {
+  string sha = 1;
+  string message = 2;
+  string author_name = 3;
+  string author_email = 4;
+  ai_council.common.v1.Timestamp authored_at = 5;
+  ai_council.common.v1.Timestamp committed_at = 6;
+}
+
+// Normalised MR state.  Mirrors
+// ``forge_service.adapter.MergeRequestState`` (StrEnum).
+enum ForgeMRState {
+  FORGE_MR_STATE_UNSPECIFIED = 0;
+  FORGE_MR_STATE_OPEN = 1;
+  FORGE_MR_STATE_MERGED = 2;
+  FORGE_MR_STATE_CLOSED = 3;
+  FORGE_MR_STATE_LOCKED = 4;
+}
+
+message ForgeMergeRequest {
+  string provider_mr_id = 1;
+  int32 number = 2;
+  string title = 3;
+  string description = 4;
+  string source_branch = 5;
+  string target_branch = 6;
+  ForgeMRState state = 7;
+  string web_url = 8;
+  ai_council.common.v1.Timestamp created_at = 9;
+  ai_council.common.v1.Timestamp updated_at = 10;
+  // The commit the merge produced on the target; empty while the MR is open.
+  // This is the one that matters for branch-scoped knowledge (ADR-061 §8):
+  // squash and rebase replace the source's commits with new ones, reachability
+  // no longer finds them, and a knowledge anchor pointing at the originals
+  // dangles — re-anchoring onto THIS commit is what saves it.
+  string merge_commit_sha = 11;
+  // The merge collapsed the source's history. Informational: re-anchoring uses
+  // merge_commit_sha either way, and this flag only explains why the original
+  // commits are gone. Not every provider reports it.
+  bool squash = 12;
+  // The commit the source branch currently points at.
+  //
+  // Distinct from merge_commit_sha, which appears only AFTER a merge and is
+  // therefore empty for exactly the population an open-MR sweep watches.
+  // Measured 2026-09-02 as two DIFFERENT values in one list element
+  // (sha=323c55a7, merge_commit_sha=3f900b9d), and equal to the DETAIL
+  // response's diff_refs.head_sha on 8 of 8 merge requests — which is what
+  // makes a listing-only sweep correct.
+  string head_sha = 14;
+  // The three commits needed to anchor a comment to a LINE of this MR's diff.
+  //
+  // Always present on the wire, and it says why it is empty when it is: the
+  // list endpoint does not carry the triplet (re-fetch by iid) and a forge with
+  // no triplet (comment generally) demand opposite actions, so collapsing them
+  // into one absence would either loop or silently downgrade every inline
+  // comment. Measured on the live stand 2026-09-02: present in 8 of 8 detail
+  // responses, absent from 8 of 8 list elements.
+  //
+  // NOT `optional`, and that is a decision rather than an oversight. A proto3
+  // message field without it decodes to a DEFAULT INSTANCE rather than to
+  // absence, so "the producer never set this" and "the producer set an empty
+  // one" are the same bytes. Here they are the same THING: the only producer is
+  // _mr_to_proto, whose source dataclass defaults to a non-empty
+  // absent_because, so an all-empty ForgeDiffRefs on the wire can only come
+  // from a peer that predates this field. Both read as "not usable" — the safe
+  // direction; the cost is a missing reason, a degradation rather than an
+  // inversion. Marking it `optional` would push a None-check onto every reader
+  // to separate two states that mean the same thing here.
+  //
+  // That argument rests on ONE premise — that the source dataclass's default
+  // carries a reason — and the premise is pinned so it cannot quietly stop
+  // being true: a test of the forge contract
+  // reddens on an empty default (verified by mutation, 2026-09-02) and asserts
+  // the wire invariant directly: unusable on the wire implies a non-empty
+  // absent_because. Refute this comment by making that file pass with an empty
+  // default.
+  ForgeDiffRefs diff_refs = 13;
+  // Where the head lives, as the forge names that repository (GitHub
+  // head.repo.full_name). Empty when the forge does not name it: a deleted fork,
+  // or GitLab, which carries only the source project's id (ADR-181).
+  string source_repository = 15;
+  // The head lives outside the repository this merge request targets — a fork.
+  // Then source_branch is a name in ANOTHER repository and names nothing here.
+  bool source_is_fork = 16;
+  // The forge's own ref for the head IN THIS repository (refs/pull/<n>/head,
+  // refs/merge-requests/<iid>/head), fetchable even when the head lives in a fork.
+  string head_ref = 17;
+  // The Council line this merge request is reviewed on: source_branch when the
+  // head lives here, the line of head_ref (pull/<n>, merge-requests/<iid>) when
+  // it lives in a fork. Computed once by forge-service
+  // (ai_council_shared.merge_request_lines.review_line) so no reader derives it
+  // again. Empty for a fork whose forge named no head ref: better no line than
+  // a branch name from another repository.
+  string line = 18;
+  // Who opened the merge request. Both forges name one on every merge request
+  // (measured 2026-09-30: GitLab 45 of 45, GitHub 100 of 100), so an EMPTY
+  // username can only mean the producer did not name one — a peer older than
+  // this field — and a reader takes it as "not known", never as a person.
+  ForgeParticipant author = 19;
+  // Who is asked to review it, in the forge's order. NOT the same question on
+  // the two forges: GitLab's `reviewers` keeps a reviewer after they reviewed;
+  // GitHub's listing names only reviews still REQUESTED (`requested_reviewers`
+  // plus `requested_teams`, a team as `org/slug`), and drops a person once they
+  // submit a review — measured in 10 of 10 sampled pull requests. Fetching the
+  // rest costs one call per pull request, so the listing's answer is carried
+  // for what it is.
+  repeated ForgeParticipant reviewers = 20;
+  // Whether the forge answered the reviewer question at all. `repeated` has no
+  // absence of its own: without this an installation whose forge never sends the
+  // key (GitLab before 13.8, a peer older than this field — both read false, the
+  // safe side) would show "no reviewer" on every merge request.
+  bool reviewers_reported = 21;
+  // Where a fork's head is fetched from when the target keeps no ref for it
+  // (Bitbucket, ADR-213): the fork's clone URL. Empty when the head is reached
+  // through head_ref, and when the forge named no fork Council can fetch from —
+  // `line` is then empty too. Read only by the orchestrator's merge-request
+  // mirror, which fetches from it only when its host is the repository's own;
+  // the api-gateway deliberately does not forward it.
+  string source_clone_url = 22;
+}
+
+// A person — or, on GitHub, a team — named on a merge request.
+message ForgeParticipant {
+  // The handle the forge filters and mentions by: GitLab `username`, GitHub
+  // `login`, a GitHub team as `org/slug`. A login cannot contain `/`, so a team
+  // is never read as somebody's login.
+  string username = 1;
+  // The display name when the forge sends one (GitLab `name`, a GitHub team's
+  // title); empty for a GitHub user — the listing carries only the login.
+  string name = 2;
+}
+
+// The commit triplet GitLab needs to place a comment on a diff line.
+//
+// Not interchangeable: MR !7 of the measured project carries base_sha 2d27c295
+// against start_sha 5a4d9483. They are equal on 7 of 8 merge requests there,
+// which is exactly why reaching for whichever is handy survives casual testing
+// and then misplaces comments where the base moved.
+message ForgeDiffRefs {
+  string base_sha = 1;
+  string head_sha = 2;
+  string start_sha = 3;
+  // Empty exactly when the triplet is usable. Never leave it empty alongside
+  // empty shas: three empty strings are triplet-SHAPED and read downstream as
+  // "the base is the empty commit".
+  string absent_because = 4;
+}
+
+message ForgeMRNote {
+  string provider_note_id = 1;
+  string author_username = 2;
+  string body = 3;
+  ai_council.common.v1.Timestamp created_at = 4;
+  bool is_system = 5;
+}
+
+message ForgePushCredential {
+  string username = 1;
+  string token = 2;
+  ai_council.common.v1.Timestamp expires_at = 3;
+}
+
+// Branch protection rules normalised across GitLab and GitHub (T8.3.3).
+//
+// Lossless projection of the forge-side protection state — the union of
+// fields that matter for push policy decisions today.  Adapters surface
+// "unprotected branch" as ``ForgeBranchProtection{protected=false}`` (no
+// error status); the rest of the fields default to zero/empty in that
+// case.  Mirrors :class:`forge_service.adapter.ForgeBranchProtection`.
+//
+// Field 1-6 reserved as the stable subset; future protection signals
+// (time-window restrictions, signed-commit requirements, audit-required
+// confirmations) extend at field 7+ with safe-defaults so old callers
+// keep deserialising.
+message ForgeBranchProtection {
+  bool protected = 1;
+  int32 required_approvals = 2;
+  // Opaque identifier list with provider-side prefixes:
+  //   - GitLab: ``role:developer``, ``role:maintainer``, ``user:<id>``,
+  //     ``group:<id>``.
+  //   - GitHub: ``user:<login>``, ``team:<slug>``.
+  // Empty list means "no restriction beyond the protected flag itself"
+  // (typical for "anyone with write access can push").
+  repeated string allowed_pushers = 3;
+  // Required status-check context names.  Empty when no required checks.
+  repeated string required_status_checks = 4;
+  bool allows_force_push = 5;
+  // When ``allows_force_push`` is true with a per-user restriction
+  // (GitHub-only today), the allowed list.  Empty when force-push is
+  // fully open OR restricted by role rather than user list.
+  repeated string force_push_allowed_users = 6;
+  // Empty when the rules were read whole. Otherwise what could not be read and why,
+  // worded for the person pushing — a connection the forge does not show the rules
+  // to (Bitbucket serves branch permissions to repository admins), a rule the
+  // adapter cannot evaluate. Not a refusal: the forge enforces its rules at push
+  // whatever Council could see (ADR-213).
+  string unreadable_because = 7;
+}
+
+// --- OAuth flow messages ---
+
+message StartOAuthFlowRequest {
+  string user_id = 1;
+  // "gitlab" or "github" (validated by servicer).
+  string provider = 2;
+  // Where the UI wants to land after the callback; opaque to forge-
+  // service.  Recorded in the state nonce for api-gateway to pick up.
+  string next_url = 3;
+  // OAuth redirect_uri the provider must call back. The api-gateway
+  // derives it from its public origin (``ui_base_url``) — the single
+  // source of truth for the deployment's public URL — and passes the
+  // SAME value on start and callback so GitLab's authorize redirect_uri
+  // and the /oauth/token exchange redirect_uri match (OAuth requires
+  // them identical). forge-service no longer owns a redirect template.
+  string redirect_uri = 4;
+}
+
+message StartOAuthFlowResponse {
+  // The full authorize URL including client_id, redirect_uri, scope,
+  // state, PKCE challenge.  api-gateway 302s the browser here.
+  string authorize_url = 1;
+  // Opaque state nonce; api-gateway may echo back to the UI for
+  // idempotency checks, but forge-service is the source of truth.
+  string state = 2;
+}
+
+message CompleteOAuthFlowRequest {
+  // "gitlab" or "github".
+  string provider = 1;
+  // State nonce echoed back by the provider's redirect.
+  string state = 2;
+  // Authorization code to exchange for tokens (GitLab OAuth2 + PKCE).
+  // Empty when ``provider == "github"`` — App installs don't return a
+  // code.
+  string code = 3;
+  // GitHub App installation id returned by the /setup callback.  Empty
+  // when ``provider == "gitlab"``.  Servicer dispatches by ``provider``:
+  // GitLab consumes ``code``, GitHub consumes ``installation_id``.
+  string installation_id = 4;
+  // OAuth redirect_uri used for the token exchange. The api-gateway
+  // derives it from its public origin (``ui_base_url``) and passes the
+  // SAME value it passed on start so GitLab's authorize redirect_uri and
+  // the /oauth/token exchange redirect_uri match (OAuth requires them
+  // identical). Ignored for GitHub (App installs have no code exchange).
+  string redirect_uri = 5;
+}
+
+message CompleteOAuthFlowResponse {
+  // The user for whom the connection completed.  api-gateway uses this
+  // to confirm the flow matches the currently-authenticated session
+  // cookie (CSRF guard on top of the state nonce).
+  string user_id = 1;
+  // Where the UI wanted to land after connect.  Copied from
+  // ``StartOAuthFlowRequest.next_url``.
+  string next_url = 2;
+}
+
+message DisconnectForgeRequest {
+  string user_id = 1;
+  string provider = 2;
+  // GitHub-only: which App installation to revoke.  Empty when
+  // ``provider == "gitlab"`` (GitLab tokens are user-scoped, disconnect
+  // keys on user_id).  Required when ``provider == "github"`` because
+  // a user may have multiple installations (personal + orgs) and
+  // disconnect is per-installation.
+  string installation_id = 3;
+}
+
+message DisconnectForgeResponse {
+  // True if a row was deleted; false if the user wasn't connected.
+  bool was_connected = 1;
+}
+
+// --- ListUserForges messages (T1.6, ADR-024) ---
+
+// One active connection the user has with a forge.  GitLab: at most
+// one entry (``installation_id`` is empty, ``scopes`` copied from
+// ``user_oauth_token``).  GitHub: one entry per ``forge_installation``
+// row; ``installation_id`` is the provider-side id (numeric for
+// github.com, arbitrary for GitHub Enterprise), ``scopes`` empty
+// (App permissions are out-of-band, not scope-granted).
+message ForgeUserConnection {
+  // "gitlab" or "github".
+  string provider = 1;
+  // GitHub only — empty for GitLab.
+  string installation_id = 2;
+  // Count of repos pre-resolved at install time (GitHub) or zero for
+  // GitLab (user-scoped tokens don't carry a fixed repo list).  UI
+  // uses this to show "N repositories" in the connection card.
+  int32 repos_count = 3;
+  // GitLab-scoped OAuth scopes (e.g. ``read_api``, ``write_repository``).
+  // Empty for GitHub.
+  repeated string scopes = 4;
+  // When the connection was first established — GitLab ``created_at``
+  // of the OAuth token row or GitHub ``created_at`` of the installation
+  // row.
+  ai_council.common.v1.Timestamp connected_at = 5;
+  // How the person connected (ADR-213): "oauth_app", "personal_token" or "app_installation".
+  // Empty from a forge-service older than this field.
+  string auth_method = 6;
+  // The forge account the token belongs to, when the forge said so; empty otherwise.
+  string account_username = 7;
+  // The login a pasted token is presented with (Bitbucket Cloud: the Atlassian account email);
+  // empty for an OAuth token and where the forge needs none. Not a secret: the settings card
+  // fills it in again when the person replaces the token.
+  string token_login = 8;
+}
+
+message ConnectWithTokenRequest {
+  string user_id = 1;
+  string provider = 2;
+  // The instance the token was issued by; empty means the forge's one public address
+  // (``default_instance_url`` in the shared list) where it has one.
+  string base_url = 3;
+  // Plaintext token; sealed by forge-service before it leaves the process.
+  string token = 4;
+  // The login the token is presented with, where the forge's edition wants one beside it —
+  // Bitbucket Cloud: the Atlassian account email of the API token's owner. Ignored elsewhere.
+  string token_login = 5;
+}
+
+message ConnectWithTokenResponse {
+  ForgeUserConnection connection = 1;
+}
+
+message ListUserForgesRequest {
+  string user_id = 1;
+}
+
+message ListUserForgesResponse {
+  // Ordered deterministically: GitLab first (if connected), then
+  // GitHub installations in ``created_at`` order (the state-service
+  // ``ListForgeInstallations`` RPC is the source of ordering).
+  repeated ForgeUserConnection connections = 1;
+}
+
+// --- Adapter-facing messages ---
+
+// Shared request shape across adapter RPCs — everything scopes by
+// (user_id, provider).
+message ListReposRequest {
+  string user_id = 1;
+  string provider = 2;
+  // GitHub: which App installation's repositories to list.  A user with
+  // several installations must name one — the listing is per installation.
+  // Empty = the user's only installation (and GitLab ignores it).
+  string installation_id = 3;
+}
+
+message ListReposResponse {
+  repeated ForgeRepo repos = 1;
+}
+
+message ResolveRepoRequest {
+  string user_id = 1;
+  string provider = 2;
+  // What the person pasted: a link to any page of the repository
+  // (``https://github.com/keycloak/keycloak/issues``), its clone URL, or
+  // the bare path (``keycloak/keycloak``, ``group/sub/project``).
+  string repo_url = 3;
+}
+
+message ResolveRepoResponse {
+  ForgeRepo repo = 1;
+}
+
+message GetBranchesRequest {
+  string user_id = 1;
+  string provider = 2;
+  string provider_repo_id = 3;
+}
+
+message GetBranchesResponse {
+  repeated ForgeBranch branches = 1;
+}
+
+message PollSinceRequest {
+  string user_id = 1;
+  string provider = 2;
+  string provider_repo_id = 3;
+  string branch = 4;
+  // Empty string = first observation (return tip only).
+  string since_sha = 5;
+}
+
+message PollSinceResponse {
+  repeated ForgeCommit commits = 1;
+}
+
+message CreateMRRequest {
+  string user_id = 1;
+  string provider = 2;
+  string provider_repo_id = 3;
+  string source_branch = 4;
+  string target_branch = 5;
+  string title = 6;
+  string description = 7;
+}
+
+message CreateMRResponse {
+  ForgeMergeRequest mr = 1;
+}
+
+message GetMRStateRequest {
+  string user_id = 1;
+  string provider = 2;
+  string provider_repo_id = 3;
+  string provider_mr_id = 4;
+}
+
+message ListMergedMRsRequest {
+  string user_id = 1;
+  string provider = 2;
+  string provider_repo_id = 3;
+  // Watermark on the forge-side update time. Not a correctness
+  // boundary: a merge reported again is harmless, the write is idempotent.
+  ai_council.common.v1.Timestamp since = 4;
+  // Caps the response. A repository with thousands of merged MRs must not turn
+  // one pass into an unbounded walk over pages; the watermark keeps the
+  // steady-state cost low.
+  int32 limit = 5;
+}
+
+message ListMergedMRsResponse {
+  repeated ForgeMergeRequest mrs = 1;
+}
+
+message ListOpenMRsRequest {
+  string user_id = 1;
+  string provider = 2;
+  string provider_repo_id = 3;
+  // Bounds the answer. Deliberately no `since` — see the RPC comment.
+  int32 limit = 4;
+}
+
+message ListOpenMRsResponse {
+  repeated ForgeMergeRequest mrs = 1;
+}
+
+message GetMRStateResponse {
+  ForgeMergeRequest mr = 1;
+}
+
+message CreateMRNoteRequest {
+  string user_id = 1;
+  string provider = 2;
+  string provider_repo_id = 3;
+  string provider_mr_id = 4;
+  // Refused when empty or blank — the servicer answers INVALID_ARGUMENT rather
+  // than letting the forge reply 400 about a missing parameter, which reaches a
+  // person as "the forge rejected this" instead of "we tried to publish
+  // nothing".
+  string body = 5;
+}
+
+message CreateMRNoteResponse {
+  // The forge's own record of what was posted, parsed by the same code that
+  // parses a note when READING — so a note just written and a note read back
+  // describe themselves identically.
+  ForgeMRNote note = 1;
+}
+
+message CreateMRLineCommentRequest {
+  string user_id = 1;
+  string provider = 2;
+  string provider_repo_id = 3;
+  string provider_mr_id = 4;
+  // Refused when blank, for the reason CreateMRNoteRequest.body gives.
+  string body = 5;
+  // A file of the NEW side, and a line in it the change ADDED. A line the change
+  // did not touch needs the OLD side's number too on GitLab, which this request
+  // does not carry — the caller sends such a finding in a general note instead.
+  string path = 6;
+  int32 new_line = 7;
+  // The commits the position is taken against: all three on GitLab (the MR's
+  // diff_refs), head_sha alone on GitHub.
+  string base_sha = 8;
+  string start_sha = 9;
+  string head_sha = 10;
+}
+
+message CreateMRLineCommentResponse {
+  // Parsed by the same code that parses a note when READING.
+  ForgeMRNote note = 1;
+}
+
+message ListMRNotesRequest {
+  string user_id = 1;
+  string provider = 2;
+  string provider_repo_id = 3;
+  string provider_mr_id = 4;
+  // Optional — unset/zero means "all notes".  When set, the adapter
+  // contract is "strictly after this instant" against note
+  // ``created_at``.
+  ai_council.common.v1.Timestamp since = 5;
+}
+
+message ListMRNotesResponse {
+  repeated ForgeMRNote notes = 1;
+}
+
+message GetPushCredentialRequest {
+  string user_id = 1;
+  string provider = 2;
+  string provider_repo_id = 3;
+  // Host of the repository the credential is for, taken from the repo's
+  // ``canonical_url`` (e.g. "gl.example.com"). forge-service refuses to mint
+  // when it does not match the host of the user's own instance.
+  //
+  // Since the GitLab OAuth application became per-user (and with it the
+  // instance), two users of one Council can sit on different GitLabs. Analysis
+  // runs under the project owner with a fallback to the requester, so without
+  // this check a fallback could mint a perfectly VALID token for the wrong
+  // instance — git would then fail with an auth error that reads like broken
+  // credentials rather than a mismatched forge.
+  //
+  // Empty disables the check (legacy callers, local-provider repos).
+  string expected_host = 4;
+}
+
+message GetPushCredentialResponse {
+  ForgePushCredential credential = 1;
+}
+
+message GetBranchProtectionRequest {
+  string user_id = 1;
+  string provider = 2;
+  string provider_repo_id = 3;
+  string branch = 4;
+}
+
+message GetBranchProtectionResponse {
+  ForgeBranchProtection protection = 1;
+}
+
+// Per-provider configuration status (T1.11.d).
+message ForgeProviderStatus {
+  // "gitlab" | "github"
+  string provider = 1;
+  // True when the provider's mandatory ``system_config`` keys are set
+  // and a flow handler can be built without raising "not configured".
+  bool configured = 2;
+}
+
+message GetRequestedScopesRequest {
+  string provider = 1;
+  // The instance as the person saved it; empty reads the forge's default
+  // instance from the shared list of forges.
+  string instance_url = 2;
+}
+
+message GetRequestedScopesResponse {
+  // Space-separated, as the redirect sends them; empty where the redirect
+  // names none (a GitHub App's permissions, a Bitbucket Cloud consumer's).
+  string scopes = 1;
+}
+
+message GetProvidersStatusRequest {
+  // The user whose per-user GitLab OAuth-app config decides ``configured``.
+  // GitHub stays deployment-level, so its status ignores this field.
+  string user_id = 1;
+}
+
+message GetProvidersStatusResponse {
+  repeated ForgeProviderStatus providers = 1;
+}
+
+// Dry-run connection test for one provider's configured credentials
+// (T1.11.c.iii).
+message TestProviderConnectionRequest {
+  // "gitlab" | "github"
+  string provider = 1;
+  // The user whose per-user GitLab OAuth-app config is probed. GitHub stays
+  // deployment-level and ignores this field.
+  string user_id = 2;
+}
+
+message TestProviderConnectionResponse {
+  // True when the configured credentials were validated against the
+  // provider (GitHub: ``GET /app`` 2xx; GitLab: base_url reachable as a
+  // GitLab API).  False for not-configured / unreachable / rejected —
+  // ``error_message`` then carries an operator-readable explanation.
+  bool ok = 1;
+  // Empty when ``ok`` is true.  A short human-readable reason otherwise
+  // (e.g. "GitLab is not configured", "credentials rejected (HTTP 401)",
+  // "could not reach https://gitlab.example.com").
+  string error_message = 2;
+}
+
+message ListAppInstallationsRequest {
+  string provider = 1;
+}
+
+// One installation of the GitHub App, in GitHub's words, beside Council's record of it.
+message AppInstallation {
+  string installation_id = 1;
+  // The account the App is installed on, as GitHub spells its login.
+  string account_login = 2;
+  // GitHub's word for the account: "User" or "Organization".
+  string account_type = 3;
+  // GitHub's ``repository_selection``: "all" or "selected".
+  string repository_selection = 4;
+  // The installation's settings page on GitHub.
+  string html_url = 5;
+  ai_council.common.v1.Timestamp installed_at = 6;
+  // True when Council has a ``forge_installation`` row for this installation.
+  bool recorded = 7;
+  // Whom Council recorded it for; empty when not recorded.
+  string recorded_for_user_id = 8;
+  // Their email when state-service could name the user; empty otherwise —
+  // including a recorded installation whose user no longer exists.
+  string recorded_for_email = 9;
+  // GitHub's ``suspended_at`` is set: the account suspended the App, and no
+  // token can be minted for this installation until it is unsuspended.
+  bool suspended = 10;
+}
+
+message ListAppInstallationsResponse {
+  repeated AppInstallation installations = 1;
+  // False when GitHub holds more installations than one read takes: the list is
+  // then the first part of them, and a reader says so rather than "all of them".
+  bool complete = 2;
+}

@@ -1,0 +1,48 @@
+[project]
+name = "council-agent"
+version = "0.1.0"
+description = "AI Council reverse-connect agent daemon — runs on the developer's VM (ADR-025)"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+# Deliberately minimal dependency set.  The agent ships to arbitrary
+# developer VMs (laptops, home boxes, corp workstations) and every
+# transitive dep is pip-install-time and disk cost on that box.  In
+# particular: NO dependency on ``ai-council-shared`` — that pulls in
+# OpenTelemetry, Anthropic SDK, pybreaker, Jinja2, etc., none of which
+# the agent needs for its reverse-connect + subprocess role.
+#
+# ``claude-bridge`` is included WITHOUT the ``[service]`` extra so the
+# agent gets the runner-core surface (ClaudeCodeRunner / CodexRunner /
+# GeminiCLIRunner / commit_message helpers) without dragging the
+# Council-side WebSocket service deps (websockets / pyjwt / httpx) onto
+# the VM. See claude-bridge/pyproject.toml for the deps split rationale.
+dependencies = [
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "grpclib>=0.4",
+    "structlog>=24.4",
+    # T-WD-010-watcher (ADR-034) — async-native filesystem watcher used
+    # by the file_watcher daemon.  Modern, no compiled extension, used
+    # by Ruff/FastAPI; keeps the agent install footprint small.
+    "watchfiles>=0.21",
+    "ai-council-proto",
+    "claude-bridge",
+]
+
+[tool.uv.sources]
+# Workspace source for dev.  Production VM install (T3.6) builds a
+# self-contained wheel via ``uv build`` and bundles ``ai-council-proto``
+# as a separate wheel fetched from the Council's release store; the
+# workspace = true hint only influences in-monorepo resolution.
+ai-council-proto = { workspace = true }
+claude-bridge = { workspace = true }
+
+[project.scripts]
+council-agent = "council_agent.main:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/council_agent"]

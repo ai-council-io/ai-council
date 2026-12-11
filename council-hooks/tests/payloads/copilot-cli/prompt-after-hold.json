@@ -1,0 +1,7 @@
+{
+  "hook_event_name": "UserPromptSubmit",
+  "session_id": "00000000-0000-4000-8000-000000000211",
+  "timestamp": "2026-12-02T06:12:20.928Z",
+  "cwd": "/work/cwd",
+  "prompt": "MARK-STOP-HOLD"
+}

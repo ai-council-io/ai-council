@@ -1,0 +1,5 @@
+[ok] pi: /home/person/.pi/agent/extensions/ai-council: Council's plugin put in (hooks on session_start, before_agent_start, tool_result, agent_before_settle, session_shutdown)
+[ok] pi: /home/person/.pi/agent/mcp.json: the ai-council server written
+[ok] pi: /home/person/.pi/agent/skills/ai-council: the skill linked
+[ok] pi: /home/person/.pi/agent/AGENTS.md: written
+  - pi (directory /home/person/.pi/agent): Council installed hooks, mcp, skill, rules

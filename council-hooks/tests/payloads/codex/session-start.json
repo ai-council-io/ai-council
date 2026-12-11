@@ -1,0 +1,9 @@
+{
+  "session_id": "01a1ed2b-c36b-7262-a459-c3c8eaba4605",
+  "transcript_path": "/work/home/.codex/sessions/2026/11/18/rollout-2026-11-18T08-40-30-01a1ed2b-c36b-7262-a459-c3c8eaba4605.jsonl",
+  "cwd": "/work/cwd",
+  "hook_event_name": "SessionStart",
+  "model": "gpt-5.5",
+  "permission_mode": "bypassPermissions",
+  "source": "startup"
+}

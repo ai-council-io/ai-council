@@ -1,0 +1,9 @@
+{
+  "session_id": "c8ef5a1c-329e-4c4e-9587-767bf9337289",
+  "transcript_path": "/work/home/.factory/sessions/-work-cwd/c8ef5a1c-329e-4c4e-9587-767bf9337289.jsonl",
+  "cwd": "/work/cwd",
+  "permission_mode": "auto-high",
+  "hook_event_name": "SessionStart",
+  "source": "startup",
+  "CLAUDE_ENV_FILE": "/work/home/.factory/temp/session-env-stage-member/6583be1f-0e3e-49fc-9071-a76c96d9b5fe/0000-f9fe4a122af05489.sh"
+}

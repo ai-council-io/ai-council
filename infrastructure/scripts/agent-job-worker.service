@@ -1,0 +1,53 @@
+[Unit]
+# Host-side Temporal worker that runs a headless `claude -p` agent for internal
+# service jobs (ADR-055): ticket distillation, review groups and the second
+# pass, the knowledge review, branch-name suggestions. Runs on the host (not in
+# compose) because it needs the local `claude` binary + vendor OAuth (same as
+# the claude-bridge host).
+#
+# Install:
+#   cp infrastructure/scripts/agent-job-worker.service /etc/systemd/system/
+#   systemctl daemon-reload
+#   systemctl enable --now agent-job-worker
+#
+# Deployment runbook: docs/agent-job-worker-deploy.md
+Description=AI Council agent-job worker (headless claude -p jobs via Temporal)
+Documentation=file:///opt/ai-council/docs/agent-job-worker-deploy.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=agent-job-worker
+Group=agent-job-worker
+
+# Checkout root. Override via drop-in if the repo lives elsewhere.
+WorkingDirectory=/opt/ai-council
+
+# Non-secret worker config (Temporal host, task queue, claude binary/model,
+# timeouts). NO Council secret here — the orchestrator mints the
+# job's token in-stack and passes it in. The claude vendor OAuth lives in this
+# user's ~/.claude (like the claude-bridge host user).
+EnvironmentFile=/etc/agent-job-worker/env
+
+# Use the repo's uv-managed venv. `uv sync --all-packages` must have been run
+# once after checkout.
+ExecStart=/opt/ai-council/.venv/bin/agent-job-worker
+
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=60s
+
+# Hardening. The worker reads ~/.claude for the vendor OAuth and writes nothing
+# to disk except its per-run MCP config, which goes to a private /tmp. So no
+# ReadWritePaths are needed at all.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+# The per-run MCP config (carries the bearer token) is written via
+# tempfile.mkstemp — under ProtectSystem=strict /tmp is read-only, so give the
+# service its OWN private /tmp. Also isolates the token file from other procs.
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

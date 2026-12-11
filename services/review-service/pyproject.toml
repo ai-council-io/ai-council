@@ -1,0 +1,40 @@
+[project]
+name = "review-service"
+version = "0.1.0"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+# The service is STATELESS: review state lives in the branch overlay and is read
+# through graph-service, so there is no database, no migration and no store of
+# its own. A second answer to "is this line still alive" is the defect
+# `_drop_overlays_of_vanished` already answers once.
+#
+# `claude-bridge` for `llm_output` alone — the project's single judge of whether a
+# model's reply is an answer at all. A second copy of that rule is forbidden, and
+# runner-core is dependency-light on purpose (pydantic-settings + structlog).
+dependencies = [
+    "claude-bridge",
+    # `[proto]`: the review writer sends its findings through `ai_council_shared.graph_batch`, which
+    # builds the graph-service batch request (ADR-190).
+    "ai-council-shared[proto]",
+    "ai-council-proto",
+    "fastapi>=0.109.0",
+    "uvicorn[standard]>=0.27.0",
+    "grpclib>=0.4.7",
+    # Client-only: this service starts `ReviewGroupsWorkflow` and awaits it, and
+    # never runs a Temporal worker. Declared anyway — the workspace venv resolves
+    # it from the orchestrator, a service image does not, and that gap crash-looped
+    # graph-service on deploy.
+    "temporalio[opentelemetry]>=1.5.0",
+]
+
+[tool.uv.sources]
+claude-bridge = { workspace = true }
+ai-council-shared = { workspace = true }
+ai-council-proto = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/review_service"]

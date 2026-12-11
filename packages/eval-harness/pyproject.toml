@@ -1,0 +1,24 @@
+[project]
+name = "ai-council-eval"
+version = "0.1.0"
+description = "Benchmark harnesses for AI Council: retrieval quality (AM-8), knowledge currency, delivery, dev_bench"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+# What the code imports, declared — test_a_service_declares_the_workspace_packages_it_imports
+# reads packages too. dev_bench drives the bench stand over gRPC (ai_council_proto stubs,
+# grpclib, ai_council_shared's grpc_client and graph helpers), reaps the processes it starts
+# and reads diffs with the repository's one unified-diff walker (git_branches.walk_diff).
+# `[proto]` because graph_batch, graph_query and point_hashes reach proto through shared
+# (AF-87, test_proto_free_bundles_stay_proto_free). The retrieval scorer imports none of it.
+dependencies = [
+    "ai-council-shared[proto]",
+    "ai-council-proto",
+    "grpclib>=0.4",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ai_council_eval"]

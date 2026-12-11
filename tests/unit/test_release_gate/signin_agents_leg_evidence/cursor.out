@@ -1,0 +1,4 @@
+Tools for ai-council (58):
+- brief_me_on (target, project, scope, all_branches, repo)
+- list_projects ()
+- store_knowledge (title, content, project, type, format, tags, affected_patterns, repo, cited_files)

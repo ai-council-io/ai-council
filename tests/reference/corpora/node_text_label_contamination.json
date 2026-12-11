@@ -1,0 +1,1013 @@
+{
+  "name": "node-text-label-contamination-v2",
+  "project": "<the live stand's architecture + quality collections; gold is the fqn after '::'>",
+  "_why_this_corpus_is_in_git": [
+    "AF-378. node_to_text emits `f\"{key}: {value}\"`, so a property NAME — evidence:,",
+    "sub_attribute:, smell_type: — becomes an ordinary token the cosine is computed over.",
+    "A query containing a field name then pulls nodes sharing no substantive word with it.",
+    "",
+    "Every row exists TWICE and the pair is the instrument: `-clean` carries content words",
+    "only and is the CONTROL (stripping labels must not lose the gold), `-labelled` adds one",
+    "field label the gold does NOT carry and is the SUBJECT. One number without the other is",
+    "unreadable: 'less noise' and 'a poorer page' look identical from the subject alone.",
+    "",
+    "Derived mechanically, not written by hand: the query is the gold node's OWN substantive",
+    "words (from its stored text with labels stripped, minus paths and fqns). That keeps the",
+    "author from choosing words that flatter either arm.",
+    "",
+    "LIMIT, stated rather than discovered later: gold names live-stand nodes, so a re-analysis",
+    "that re-addresses them rots this corpus. The fixture projects the other code corpora use",
+    "(bookshop) were not usable here — the subject is the architecture and quality collections,",
+    "which a fixture barely populates."
+  ],
+  "_where_the_gold_comes_from": [
+    "v2, 2026-11-30 (OC-6.15). Rebuilt over PUBLIC open-source projects analysed on the stand:",
+    "serena, spring-petclinic, spring-petclinic-kotlin, keycloak, tokio, mem0 and v2rayN.",
+    "v1 sampled the stand's whole population, which held customers' private repositories, and",
+    "its gold quoted their code; such a corpus does not belong in this repository.",
+    "",
+    "The question is the node's first four distinct substantive words (`[a-z][a-z0-9]{3,}`), in the",
+    "order its text holds them; the labelled twin puts `sub_attribute` in front.",
+    "",
+    "Each `_project` names the public project a row was drawn from; the loader ignores it.",
+    "Rows were drawn per node kind (Endpoint 5, Finding 12, ArchSmell 16, DetectedPattern 10,",
+    "ArchGroup 5 — the stand holds only 9 eligible endpoints and 5 groups), spread across the",
+    "projects, no two rows asking the same words, with three exclusions: a gold whose suffix is",
+    "not unique in the stand's whole architecture + quality population (169 582 points that day),",
+    "a gold whose stored text carries `sub_attribute` (it would not be a label the gold lacks),",
+    "and a question built from fragments of the project's own id (they exist on one installation only)."
+  ],
+  "_ids_are_fqn_suffixes": [
+    "Gold is the part of the FQN AFTER '::', not the whole FQN. The prefix is the project's UUID,",
+    "which differs on every installation, so a tracked corpus carrying it would be usable nowhere",
+    "but the stand it was written on — the same choice as architecture_quality_label_retrieval.json.",
+    "On the stand it was drawn from, each suffix named exactly one point."
+  ],
+  "ks": [
+    1,
+    5,
+    10
+  ],
+  "questions": [
+    {
+      "id": "q00-clean",
+      "question": "vectorstore similarity search with",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "mem0ai/mem0",
+      "gold": [
+        "endpoint/mem0.mem0.vector_stores.vertex_ai_vector_search.VectorStore.similarity_search_with_score"
+      ]
+    },
+    {
+      "id": "q00-labelled",
+      "question": "sub_attribute vectorstore similarity search with",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "mem0ai/mem0",
+      "gold": [
+        "endpoint/mem0.mem0.vector_stores.vertex_ai_vector_search.VectorStore.similarity_search_with_score"
+      ]
+    },
+    {
+      "id": "q01-clean",
+      "question": "promptfactory create think about",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "serena",
+      "gold": [
+        "endpoint/serena.src.serena.generated.generated_prompt_factory.PromptFactory.create_think_about_collected_information"
+      ]
+    },
+    {
+      "id": "q01-labelled",
+      "question": "sub_attribute promptfactory create think about",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "serena",
+      "gold": [
+        "endpoint/serena.src.serena.generated.generated_prompt_factory.PromptFactory.create_think_about_collected_information"
+      ]
+    },
+    {
+      "id": "q02-clean",
+      "question": "patch mem0 llms azure",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "mem0ai/mem0",
+      "gold": [
+        "endpoint/mem0.tests.llms.test_azure_openai_structured.PATCH_mem0.llms.azure_openai_structured.DefaultAzureCredential"
+      ]
+    },
+    {
+      "id": "q02-labelled",
+      "question": "sub_attribute patch mem0 llms azure",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "mem0ai/mem0",
+      "gold": [
+        "endpoint/mem0.tests.llms.test_azure_openai_structured.PATCH_mem0.llms.azure_openai_structured.DefaultAzureCredential"
+      ]
+    },
+    {
+      "id": "q03-clean",
+      "question": "promptfactory create summarize changes",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "serena",
+      "gold": [
+        "endpoint/serena.src.serena.generated.generated_prompt_factory.PromptFactory.create_summarize_changes"
+      ]
+    },
+    {
+      "id": "q03-labelled",
+      "question": "sub_attribute promptfactory create summarize changes",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "serena",
+      "gold": [
+        "endpoint/serena.src.serena.generated.generated_prompt_factory.PromptFactory.create_summarize_changes"
+      ]
+    },
+    {
+      "id": "q04-clean",
+      "question": "promptfactory create prepare conversation",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "serena",
+      "gold": [
+        "endpoint/serena.src.serena.generated.generated_prompt_factory.PromptFactory.create_prepare_for_new_conversation"
+      ]
+    },
+    {
+      "id": "q04-labelled",
+      "question": "sub_attribute promptfactory create prepare conversation",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "serena",
+      "gold": [
+        "endpoint/serena.src.serena.generated.generated_prompt_factory.PromptFactory.create_prepare_for_new_conversation"
+      ]
+    },
+    {
+      "id": "q05-clean",
+      "question": "unexpected negated condition typescript",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "keycloak/keycloak",
+      "gold": [
+        "finding/sonarqube/keycloak/k-453fd1c5-3df9-45da-8b6a-8a09b81b2e5a"
+      ]
+    },
+    {
+      "id": "q05-labelled",
+      "question": "sub_attribute unexpected negated condition typescript",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "keycloak/keycloak",
+      "gold": [
+        "finding/sonarqube/keycloak/k-453fd1c5-3df9-45da-8b6a-8a09b81b2e5a"
+      ]
+    },
+    {
+      "id": "q06-clean",
+      "question": "prefer childnode remove over",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "serena",
+      "gold": [
+        "finding/sonarqube/serena/k-e1505316-a9fb-4a3f-8b81-2a4438a1a2e7"
+      ]
+    },
+    {
+      "id": "q06-labelled",
+      "question": "sub_attribute prefer childnode remove over",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "serena",
+      "gold": [
+        "finding/sonarqube/serena/k-e1505316-a9fb-4a3f-8b81-2a4438a1a2e7"
+      ]
+    },
+    {
+      "id": "q07-clean",
+      "question": "specify request this container",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "spring-petclinic",
+      "gold": [
+        "finding/sonarqube/spring-petclinic/k-7995dedc-77f7-4fd6-9d6e-0a89e839f78c"
+      ]
+    },
+    {
+      "id": "q07-labelled",
+      "question": "sub_attribute specify request this container",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "spring-petclinic",
+      "gold": [
+        "finding/sonarqube/spring-petclinic/k-7995dedc-77f7-4fd6-9d6e-0a89e839f78c"
+      ]
+    },
+    {
+      "id": "q08-clean",
+      "question": "insert doctype declaration before",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "spring-petclinic-kotlin",
+      "gold": [
+        "finding/sonarqube/spring-petclinic-kotlin/k-019ee2ec-d234-40f4-ab6a-57a4097527f3"
+      ]
+    },
+    {
+      "id": "q08-labelled",
+      "question": "sub_attribute insert doctype declaration before",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "spring-petclinic-kotlin",
+      "gold": [
+        "finding/sonarqube/spring-petclinic-kotlin/k-019ee2ec-d234-40f4-ab6a-57a4097527f3"
+      ]
+    },
+    {
+      "id": "q09-clean",
+      "question": "refactor this function reduce",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "tokio",
+      "gold": [
+        "finding/sonarqube/tokio/k-1e7e2af8-0f5f-4488-8a5e-caba778484b6"
+      ]
+    },
+    {
+      "id": "q09-labelled",
+      "question": "sub_attribute refactor this function reduce",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "tokio",
+      "gold": [
+        "finding/sonarqube/tokio/k-1e7e2af8-0f5f-4488-8a5e-caba778484b6"
+      ]
+    },
+    {
+      "id": "q10-clean",
+      "question": "protected constructor static keyword",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "v2rayN",
+      "gold": [
+        "finding/sonarqube/v2rayN/k-ee7ce30f-87a2-4536-a402-1b9b35c235d2"
+      ]
+    },
+    {
+      "id": "q10-labelled",
+      "question": "sub_attribute protected constructor static keyword",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "v2rayN",
+      "gold": [
+        "finding/sonarqube/v2rayN/k-ee7ce30f-87a2-4536-a402-1b9b35c235d2"
+      ]
+    },
+    {
+      "id": "q11-clean",
+      "question": "this assertion unnecessary since",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "keycloak/keycloak",
+      "gold": [
+        "finding/sonarqube/keycloak/k-cbaf0255-dbac-47ab-9860-361e3a55df05"
+      ]
+    },
+    {
+      "id": "q11-labelled",
+      "question": "sub_attribute this assertion unnecessary since",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "keycloak/keycloak",
+      "gold": [
+        "finding/sonarqube/keycloak/k-cbaf0255-dbac-47ab-9860-361e3a55df05"
+      ]
+    },
+    {
+      "id": "q12-clean",
+      "question": "replace unused local variable",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "serena",
+      "gold": [
+        "finding/sonarqube/serena/k-bde76024-bae0-45df-abf9-8fc915aeca7b"
+      ]
+    },
+    {
+      "id": "q12-labelled",
+      "question": "sub_attribute replace unused local variable",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "serena",
+      "gold": [
+        "finding/sonarqube/serena/k-bde76024-bae0-45df-abf9-8fc915aeca7b"
+      ]
+    },
+    {
+      "id": "q13-clean",
+      "question": "title this page pagewithouttitlecheck",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "spring-petclinic",
+      "gold": [
+        "finding/sonarqube/spring-petclinic/k-79eb923d-5f00-43f3-9352-17d4c1edc268"
+      ]
+    },
+    {
+      "id": "q13-labelled",
+      "question": "sub_attribute title this page pagewithouttitlecheck",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "spring-petclinic",
+      "gold": [
+        "finding/sonarqube/spring-petclinic/k-79eb923d-5f00-43f3-9352-17d4c1edc268"
+      ]
+    },
+    {
+      "id": "q14-clean",
+      "question": "headers this table s5256",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "spring-petclinic-kotlin",
+      "gold": [
+        "finding/sonarqube/spring-petclinic-kotlin/k-2d0e5102-12d2-44b6-bcc8-f110da5dc0d4"
+      ]
+    },
+    {
+      "id": "q14-labelled",
+      "question": "sub_attribute headers this table s5256",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "spring-petclinic-kotlin",
+      "gold": [
+        "finding/sonarqube/spring-petclinic-kotlin/k-2d0e5102-12d2-44b6-bcc8-f110da5dc0d4"
+      ]
+    },
+    {
+      "id": "q15-clean",
+      "question": "remove this commented code",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "v2rayN",
+      "gold": [
+        "finding/sonarqube/v2rayN/k-8522b014-bccc-49c6-8e42-5e5649dc6b9d"
+      ]
+    },
+    {
+      "id": "q15-labelled",
+      "question": "sub_attribute remove this commented code",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "v2rayN",
+      "gold": [
+        "finding/sonarqube/v2rayN/k-8522b014-bccc-49c6-8e42-5e5649dc6b9d"
+      ]
+    },
+    {
+      "id": "q16-clean",
+      "question": "remove this void operator",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "keycloak/keycloak",
+      "gold": [
+        "finding/sonarqube/keycloak/k-93b33885-b608-49cb-b0b3-90f546782ab4"
+      ]
+    },
+    {
+      "id": "q16-labelled",
+      "question": "sub_attribute remove this void operator",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "keycloak/keycloak",
+      "gold": [
+        "finding/sonarqube/keycloak/k-93b33885-b608-49cb-b0b3-90f546782ab4"
+      ]
+    },
+    {
+      "id": "q17-clean",
+      "question": "long method useridpmodal archsmell",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "keycloak/keycloak",
+      "gold": [
+        "smell/long_method:UserIdpModal@46eb3b48ee55"
+      ]
+    },
+    {
+      "id": "q17-labelled",
+      "question": "sub_attribute long method useridpmodal archsmell",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "keycloak/keycloak",
+      "gold": [
+        "smell/long_method:UserIdpModal@46eb3b48ee55"
+      ]
+    },
+    {
+      "id": "q18-clean",
+      "question": "long method test search",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "mem0ai/mem0",
+      "gold": [
+        "smell/long_method:test_search_with_single_filter_psycopg2@211f0e21e356"
+      ]
+    },
+    {
+      "id": "q18-labelled",
+      "question": "sub_attribute long method test search",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "mem0ai/mem0",
+      "gold": [
+        "smell/long_method:test_search_with_single_filter_psycopg2@211f0e21e356"
+      ]
+    },
+    {
+      "id": "q19-clean",
+      "question": "long method initialize params",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "serena",
+      "gold": [
+        "smell/long_method:_get_initialize_params@84673f81e1e5"
+      ]
+    },
+    {
+      "id": "q19-labelled",
+      "question": "sub_attribute long method initialize params",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "serena",
+      "gold": [
+        "smell/long_method:_get_initialize_params@84673f81e1e5"
+      ]
+    },
+    {
+      "id": "q20-clean",
+      "question": "data class nopa noam",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "spring-petclinic",
+      "gold": [
+        "smell/data_class:Pet@093eeb7a1194"
+      ]
+    },
+    {
+      "id": "q20-labelled",
+      "question": "sub_attribute data class nopa noam",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "spring-petclinic",
+      "gold": [
+        "smell/data_class:Pet@093eeb7a1194"
+      ]
+    },
+    {
+      "id": "q21-clean",
+      "question": "data class owner nopa",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "spring-petclinic-kotlin",
+      "gold": [
+        "smell/data_class:Owner@fb2211a5628d"
+      ]
+    },
+    {
+      "id": "q21-labelled",
+      "question": "sub_attribute data class owner nopa",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "spring-petclinic-kotlin",
+      "gold": [
+        "smell/data_class:Owner@fb2211a5628d"
+      ]
+    },
+    {
+      "id": "q22-clean",
+      "question": "long method drop write",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "tokio",
+      "gold": [
+        "smell/long_method:drop_write@8bbc9a727a62"
+      ]
+    },
+    {
+      "id": "q22-labelled",
+      "question": "sub_attribute long method drop write",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "tokio",
+      "gold": [
+        "smell/long_method:drop_write@8bbc9a727a62"
+      ]
+    },
+    {
+      "id": "q23-clean",
+      "question": "scattered functionality profilesview axaml",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "v2rayN",
+      "gold": [
+        "smell/scattered_functionality:ProfilesView.axaml.cs@b1679d6d6930"
+      ]
+    },
+    {
+      "id": "q23-labelled",
+      "question": "sub_attribute scattered functionality profilesview axaml",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "v2rayN",
+      "gold": [
+        "smell/scattered_functionality:ProfilesView.axaml.cs@b1679d6d6930"
+      ]
+    },
+    {
+      "id": "q24-clean",
+      "question": "long method imageupload arch",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "keycloak/keycloak",
+      "gold": [
+        "smell/long_method:ImageUpload@fd4b3bef9185"
+      ]
+    },
+    {
+      "id": "q24-labelled",
+      "question": "sub_attribute long method imageupload arch",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "keycloak/keycloak",
+      "gold": [
+        "smell/long_method:ImageUpload@fd4b3bef9185"
+      ]
+    },
+    {
+      "id": "q25-clean",
+      "question": "many parameters search memories",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "mem0ai/mem0",
+      "gold": [
+        "smell/too_many_parameters:search_memories@37091774d2d8"
+      ]
+    },
+    {
+      "id": "q25-labelled",
+      "question": "sub_attribute many parameters search memories",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "mem0ai/mem0",
+      "gold": [
+        "smell/too_many_parameters:search_memories@37091774d2d8"
+      ]
+    },
+    {
+      "id": "q26-clean",
+      "question": "long method fetch news",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "serena",
+      "gold": [
+        "smell/long_method:_fetch_news@8658fd4e25d4"
+      ]
+    },
+    {
+      "id": "q26-labelled",
+      "question": "sub_attribute long method fetch news",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "serena",
+      "gold": [
+        "smell/long_method:_fetch_news@8658fd4e25d4"
+      ]
+    },
+    {
+      "id": "q27-clean",
+      "question": "scattered functionality visitcontrollertests java",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "spring-petclinic",
+      "gold": [
+        "smell/scattered_functionality:VisitControllerTests.java@79341a39892e"
+      ]
+    },
+    {
+      "id": "q27-labelled",
+      "question": "sub_attribute scattered functionality visitcontrollertests java",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "spring-petclinic",
+      "gold": [
+        "smell/scattered_functionality:VisitControllerTests.java@79341a39892e"
+      ]
+    },
+    {
+      "id": "q28-clean",
+      "question": "scattered functionality owner changes",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "spring-petclinic-kotlin",
+      "gold": [
+        "smell/scattered_functionality:Owner.kt@2bdae0d6c8be"
+      ]
+    },
+    {
+      "id": "q28-labelled",
+      "question": "sub_attribute scattered functionality owner changes",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "spring-petclinic-kotlin",
+      "gold": [
+        "smell/scattered_functionality:Owner.kt@2bdae0d6c8be"
+      ]
+    },
+    {
+      "id": "q29-clean",
+      "question": "class rawtask methods archsmell",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "tokio",
+      "gold": [
+        "smell/god_class:RawTask@faefa98fdcbc"
+      ]
+    },
+    {
+      "id": "q29-labelled",
+      "question": "sub_attribute class rawtask methods archsmell",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "tokio",
+      "gold": [
+        "smell/god_class:RawTask@faefa98fdcbc"
+      ]
+    },
+    {
+      "id": "q30-clean",
+      "question": "scattered functionality nodevalidator changes",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "v2rayN",
+      "gold": [
+        "smell/scattered_functionality:NodeValidator.cs@ea357946339b"
+      ]
+    },
+    {
+      "id": "q30-labelled",
+      "question": "sub_attribute scattered functionality nodevalidator changes",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "v2rayN",
+      "gold": [
+        "smell/scattered_functionality:NodeValidator.cs@ea357946339b"
+      ]
+    },
+    {
+      "id": "q31-clean",
+      "question": "long method groupattributes archsmell",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "keycloak/keycloak",
+      "gold": [
+        "smell/long_method:GroupAttributes@7bb4681b5d3a"
+      ]
+    },
+    {
+      "id": "q31-labelled",
+      "question": "sub_attribute long method groupattributes archsmell",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "keycloak/keycloak",
+      "gold": [
+        "smell/long_method:GroupAttributes@7bb4681b5d3a"
+      ]
+    },
+    {
+      "id": "q32-clean",
+      "question": "long method flush session",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "mem0ai/mem0",
+      "gold": [
+        "smell/long_method:flush_session@afdc08f29307"
+      ]
+    },
+    {
+      "id": "q32-labelled",
+      "question": "sub_attribute long method flush session",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "mem0ai/mem0",
+      "gold": [
+        "smell/long_method:flush_session@afdc08f29307"
+      ]
+    },
+    {
+      "id": "q33-clean",
+      "question": "repository repo methods implementations",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "keycloak/keycloak",
+      "gold": [
+        "pattern/repository:CachedUserModel-FGAPAdminUserModel-ReadonlySSSDUserModelDelegate-Streams-Streams-UserAdapter-UserModel-UserModelDefaultMethods-UserModelDelegate@f95ee6eb"
+      ]
+    },
+    {
+      "id": "q33-labelled",
+      "question": "sub_attribute repository repo methods implementations",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "keycloak/keycloak",
+      "gold": [
+        "pattern/repository:CachedUserModel-FGAPAdminUserModel-ReadonlySSSDUserModelDelegate-Streams-Streams-UserAdapter-UserModel-UserModelDefaultMethods-UserModelDelegate@f95ee6eb"
+      ]
+    },
+    {
+      "id": "q34-clean",
+      "question": "dependency injection constructor abstract",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "mem0ai/mem0",
+      "gold": [
+        "pattern/dependency_injection:OpenAILLM@8161457f"
+      ]
+    },
+    {
+      "id": "q34-labelled",
+      "question": "sub_attribute dependency injection constructor abstract",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "mem0ai/mem0",
+      "gold": [
+        "pattern/dependency_injection:OpenAILLM@8161457f"
+      ]
+    },
+    {
+      "id": "q35-clean",
+      "question": "strategy abstract editingtest implementations",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "serena",
+      "gold": [
+        "pattern/strategy:DeleteSymbolTest-EditingTest-InsertInRelToSymbolTest-NixAttrReplacementTest-RenameSymbolTest-ReplaceBodyTest@f2f650e8"
+      ]
+    },
+    {
+      "id": "q35-labelled",
+      "question": "sub_attribute strategy abstract editingtest implementations",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "serena",
+      "gold": [
+        "pattern/strategy:DeleteSymbolTest-EditingTest-InsertInRelToSymbolTest-NixAttrReplacementTest-RenameSymbolTest-ReplaceBodyTest@f2f650e8"
+      ]
+    },
+    {
+      "id": "q36-clean",
+      "question": "repository naming pettyperepository interface",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "spring-petclinic",
+      "gold": [
+        "pattern/repository:PetTypeRepository@d574aef5"
+      ]
+    },
+    {
+      "id": "q36-labelled",
+      "question": "sub_attribute repository naming pettyperepository interface",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "spring-petclinic",
+      "gold": [
+        "pattern/repository:PetTypeRepository@d574aef5"
+      ]
+    },
+    {
+      "id": "q37-clean",
+      "question": "repository naming petrepository repo",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "spring-petclinic-kotlin",
+      "gold": [
+        "pattern/repository:PetRepository@38849f6c"
+      ]
+    },
+    {
+      "id": "q37-labelled",
+      "question": "sub_attribute repository naming petrepository repo",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "spring-petclinic-kotlin",
+      "gold": [
+        "pattern/repository:PetRepository@38849f6c"
+      ]
+    },
+    {
+      "id": "q38-clean",
+      "question": "factory methods class sender",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "tokio",
+      "gold": [
+        "pattern/factory:Sender@7fcb8cd8"
+      ]
+    },
+    {
+      "id": "q38-labelled",
+      "question": "sub_attribute factory methods class sender",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "tokio",
+      "gold": [
+        "pattern/factory:Sender@7fcb8cd8"
+      ]
+    },
+    {
+      "id": "q39-clean",
+      "question": "observer naming testloghandler methods",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "keycloak/keycloak",
+      "gold": [
+        "pattern/observer:TestLogHandler@9ea8532f"
+      ]
+    },
+    {
+      "id": "q39-labelled",
+      "question": "sub_attribute observer naming testloghandler methods",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "keycloak/keycloak",
+      "gold": [
+        "pattern/observer:TestLogHandler@9ea8532f"
+      ]
+    },
+    {
+      "id": "q40-clean",
+      "question": "factory methods class s3vectors",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "mem0ai/mem0",
+      "gold": [
+        "pattern/factory:S3Vectors@a9c427f8"
+      ]
+    },
+    {
+      "id": "q40-labelled",
+      "question": "sub_attribute factory methods class s3vectors",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "mem0ai/mem0",
+      "gold": [
+        "pattern/factory:S3Vectors@a9c427f8"
+      ]
+    },
+    {
+      "id": "q41-clean",
+      "question": "strategy abstract basemodel implementations",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "serena",
+      "gold": [
+        "pattern/strategy:BaseModel-Item-QueryProjectRequest-QueuedExecution-RequestAddLanguage-RequestCancelTaskExecution-RequestDeleteMemory-RequestGetMemory-RequestLog-RequestRemoveLanguage-RequestRenameMemory-RequestSaveMemory-RequestSaveSerenaConfig+9@a9831eae"
+      ]
+    },
+    {
+      "id": "q41-labelled",
+      "question": "sub_attribute strategy abstract basemodel implementations",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "serena",
+      "gold": [
+        "pattern/strategy:BaseModel-Item-QueryProjectRequest-QueuedExecution-RequestAddLanguage-RequestCancelTaskExecution-RequestDeleteMemory-RequestGetMemory-RequestLog-RequestRemoveLanguage-RequestRenameMemory-RequestSaveMemory-RequestSaveSerenaConfig+9@a9831eae"
+      ]
+    },
+    {
+      "id": "q42-clean",
+      "question": "repository naming vetrepository repo",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "spring-petclinic",
+      "gold": [
+        "pattern/repository:VetRepository@37eacb5a"
+      ]
+    },
+    {
+      "id": "q42-labelled",
+      "question": "sub_attribute repository naming vetrepository repo",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "spring-petclinic",
+      "gold": [
+        "pattern/repository:VetRepository@37eacb5a"
+      ]
+    },
+    {
+      "id": "q43-clean",
+      "question": "tokio util loom microservices",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "tokio",
+      "gold": [
+        "arch_group/tokio_util.loom"
+      ]
+    },
+    {
+      "id": "q43-labelled",
+      "question": "sub_attribute tokio util loom microservices",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "tokio",
+      "gold": [
+        "arch_group/tokio_util.loom"
+      ]
+    },
+    {
+      "id": "q44-clean",
+      "question": "tokio util sync microservices",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "tokio",
+      "gold": [
+        "arch_group/tokio_util.sync"
+      ]
+    },
+    {
+      "id": "q44-labelled",
+      "question": "sub_attribute tokio util sync microservices",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "tokio",
+      "gold": [
+        "arch_group/tokio_util.sync"
+      ]
+    },
+    {
+      "id": "q45-clean",
+      "question": "tokio util task microservices",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "tokio",
+      "gold": [
+        "arch_group/tokio_util.task"
+      ]
+    },
+    {
+      "id": "q45-labelled",
+      "question": "sub_attribute tokio util task microservices",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "tokio",
+      "gold": [
+        "arch_group/tokio_util.task"
+      ]
+    },
+    {
+      "id": "q46-clean",
+      "question": "tokio util time microservices",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "tokio",
+      "gold": [
+        "arch_group/tokio_util.time"
+      ]
+    },
+    {
+      "id": "q46-labelled",
+      "question": "sub_attribute tokio util time microservices",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "tokio",
+      "gold": [
+        "arch_group/tokio_util.time"
+      ]
+    },
+    {
+      "id": "q47-clean",
+      "question": "tokio util future microservices",
+      "kind": "content-only",
+      "_role": "CONTROL: no field label. The gold must not be lost when labels are stripped.",
+      "_project": "tokio",
+      "gold": [
+        "arch_group/tokio_util.future"
+      ]
+    },
+    {
+      "id": "q47-labelled",
+      "question": "sub_attribute tokio util future microservices",
+      "kind": "label-contaminated",
+      "_role": "SUBJECT: same words plus a field label the gold does NOT carry.",
+      "_project": "tokio",
+      "gold": [
+        "arch_group/tokio_util.future"
+      ]
+    }
+  ]
+}

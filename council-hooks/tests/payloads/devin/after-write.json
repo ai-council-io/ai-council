@@ -1,0 +1,17 @@
+{
+  "hook_event_name": "PostToolUse",
+  "session_id": "5d1e0a3c-7f42-4b8e-9c61-2a9f3e0b7d14",
+  "cwd": "/work/cwd",
+  "prompt_id": "b71e9d40-3a2c-4f5e-8d17-6c0e9a4b2f81",
+  "tool_name": "write",
+  "tool_input": {
+    "file_path": "/work/cwd/new.py",
+    "content": "x = 1\n"
+  },
+  "tool_use_id": "toolu_1",
+  "tool_response": {
+    "success": true,
+    "output": "File written",
+    "error": null
+  }
+}

@@ -1,0 +1,1 @@
+{"hook_event_name":"tools/pre-execute","session_id":"session-7ffe1b7f-e7be-491d-85e8-bdab8fd2db30","cwd":"/work","event":{"name":"bash","arguments":{"description":"write a file","command":"echo probe > a.txt"},"callId":"toolu_0"}}

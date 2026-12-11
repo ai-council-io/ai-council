@@ -1,0 +1,14 @@
+{
+ "system": [
+  {
+   "type": "text",
+   "text": "</user_rule>\n</user_rules>\n</rules>\nuser\ntext\n<system-reminder>\nThe following skills are available for use:\n\n- ai-council: Use the AI Council MCP tools to explore, understand, and analyze code projects. This skill teaches you how to effectively use AI Council's 59 MCP tools for project exploration, code navigation, architecture analysis, dependency tracking, quality assessment, and answering architectural questions. Trigger this skill whenever the user asks about a project's structure, architecture, code entities, …\n  Absolute path: /home/smoke/.grok/skills/ai-council/SKILL.md\n\nThe following workflows are available:\n\n- deep-research: Research a query with bounded parallelism, cross-check the evidence, and write a cited report\n  Use when: Compare, investigate, or research a question that needs sourced claims. /deep-research, research this, write a cited report.\n  Absolute path: /buildkite/builds/buildkite-agent-ci-cpu-cuda-xlarge-5db8b8fc7d-8rjlz-1/xai/spacexai-checks/crates/codegen/xai-grok-shell/src/session/workflows/deep_research.rhai\n</system-reminder>\nuser\ntext\n<user_query>\nlist the projects, then write a file\n...\nIf no browser tools are available, verify through the closest available substitute (tests, curl against the dev server, rendering scripts) and say what you could not verify.\n</user_rule>\n\n<user_rule>\n<!-- ai-council:begin (written by AI Council's hook installer; its --uninstall takes this block out) -->\nAI Council is connected to Grok Build on this machine: the MCP server `ai-council` and the skill `ai-council`. Before reading or changing the code of a project Council knows, ask it first — `brief_me_on` for the files you will touch, `list_conventions` for the project's rules, `list_knowledge` for what is already known — and record what you learn with `store_knowledge`."
+  }
+ ],
+ "messages": [],
+ "tools": [
+  {
+   "name": "run_terminal_command"
+  }
+ ]
+}

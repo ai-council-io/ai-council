@@ -1,0 +1,29 @@
+# Optional HTTPS overlay for the AI Council UI.
+# Added to the stack when the operator provides a certificate + key pair
+# (scripts/quickstart.sh --tls-cert/--tls-key lists it in stack-compose-files);
+# the ui image enables its 443 server automatically when the pair is mounted.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
+#
+# Required env:
+#   AI_COUNCIL_UI_TLS_CERT  — absolute host path to the PEM certificate (fullchain)
+#   AI_COUNCIL_UI_TLS_KEY   — absolute host path to the PEM private key
+#   AI_COUNCIL_UI_HTTPS_PORT (optional, default 443)
+#
+# HTTPS turns on the Secure mark of the sign-in cookie, and the UI's port 80 then sends a
+# browser's navigation to HTTPS (ui/docker-entrypoint.d/50-ai-council-tls.sh); machine clients
+# on port 80 (/agent/, install scripts, hooks, MCP) are answered as before.
+services:
+  api-gateway:
+    environment:
+      # A literal: a `false` left in .env must not take Secure off an HTTPS install.
+      AI_COUNCIL_COOKIE_SECURE: "true"
+  ui:
+    environment:
+      AI_COUNCIL_UI_HTTPS_PORT: "${AI_COUNCIL_UI_HTTPS_PORT:-443}"
+    ports:
+      - "80:80"
+      - "${AI_COUNCIL_UI_HTTPS_PORT:-443}:443"
+    volumes:
+      - "${AI_COUNCIL_UI_TLS_CERT}:/etc/nginx/tls/cert.pem:ro"
+      - "${AI_COUNCIL_UI_TLS_KEY}:/etc/nginx/tls/key.pem:ro"

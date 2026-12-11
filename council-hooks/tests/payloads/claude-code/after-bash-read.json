@@ -1,0 +1,25 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "/work/.claude/projects/-work/00000000-0000-4000-8000-000000000001.jsonl",
+  "cwd": "/work/council-hooks",
+  "prompt_id": "00000000-0000-4000-8000-000000000002",
+  "permission_mode": "bypassPermissions",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "sed -n '140,165p' src/hooks/kb_gate.rs && echo '=== from_root ===' && grep -n \"fn from_root\" -A 25 src/hooks/kb_gate_place.rs",
+    "description": "Read project_dir and from_root helpers"
+  },
+  "tool_response": {
+    "stdout": "pub(super) fn or<'a>(text: &'a str, fallback: &'a str) -> &'a str {\n    if text.is_empty() {\n        fallback\n    } else {\n        text\n    }\n}\n\nfn project_dir(hook: &Hook, event: &Event) -> String {\n    let dir = project::hook_dir(hook.env, &event.cwd);\n    dir.to_string_lossy().into_owned()\n}\n\n/// Steps 2 to 9, in order; each that lets the call through ends here.\nfn judge(call: &Call) {\n    let Some(touched) = kb_gate_place::touched(call) else {\n        return;\n    };\n    let event = call.event;\n    if event.session_id.is_empty() && event.reader.transcript.is_empty() {\n        return call.log.step(\"no session_id and no transcript — fail-open\");\n    }\n    let Some(project) = resolved(call) else {\n        return call.log.step(\"no project_id — fail-open\");\n    };\n    let Some(place) = kb_gate_place::place(call, &project, &touched) else {\n=== from_root ===\n117:fn from_root(root: &str, from: &str, path: &str) -> Option<String> {\n118-    let path = crate::path_text::forward(path);\n119-    let joined = if crate::path_text::is_absolute(&path) {\n120-        path\n121-    } else {\n122-        format!(\"{from}/{path}\")\n123-    };\n124-    let (landed, root) = (written::normal_path(&joined), written::normal_path(root));\n125-    if landed == root {\n126-        return Some(String::new());\n127-    }\n128-    landed\n129-        .strip_prefix(&format!(\"{}/\", root.trim_end_matches('/')))\n130-        .map(str::to_owned)\n131-}\n132-\n133-fn file_tool(call: &Call, root: &str) -> Option<Touched> {\n134-    let gated = (call.gate.gated_path)(call.tool);\n135-    let writes = matches!(call.tool.kind, ToolKind::Writes { .. });\n136-    let name = &call.tool.name;\n137-    if plan_work::is_plan_work(writes, &gated, &call.event.permission_mode, call.hook.env) {\n138-        call.log.step(&format!(\"{name} is plan work — allow\"));\n139-        return None;\n140-    }\n141-    if gated.is_empty() {\n142-        return Some(Touched { gated_path: gated });",
+    "stderr": "",
+    "interrupted": false,
+    "isImage": false,
+    "noOutputExpected": false
+  },
+  "tool_use_id": "call_00_aDo9QoO1XduKjLw0TNb33620",
+  "duration_ms": 22
+}

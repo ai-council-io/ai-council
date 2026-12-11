@@ -1,0 +1,1361 @@
+{
+  "today": "2026-12-04",
+  "transitions": {
+    "": [
+      "duplicate",
+      "fixed",
+      "in-progress",
+      "open",
+      "wontfix"
+    ],
+    "open": [
+      "duplicate",
+      "fixed",
+      "in-progress",
+      "wontfix"
+    ],
+    "in-progress": [
+      "duplicate",
+      "fixed",
+      "open",
+      "wontfix"
+    ],
+    "fixed": [
+      "open"
+    ],
+    "wontfix": [
+      "open"
+    ],
+    "duplicate": [
+      "open"
+    ]
+  },
+  "changes": [
+    {
+      "name": "none -> open",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "open",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured",
+        "defect-status-open"
+      ],
+      "section": "## Status 2026-12-04: none → open\n\nReproduced on the stand.\n\nEvidence: test_x seen red on the old code, green on the new\n"
+    },
+    {
+      "name": "none -> in-progress",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "in-progress",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured",
+        "defect-status-in-progress"
+      ],
+      "section": "## Status 2026-12-04: none → in-progress\n\nReproduced on the stand.\n\nEvidence: test_x seen red on the old code, green on the new\n"
+    },
+    {
+      "name": "none -> fixed",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "fixed",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured",
+        "defect-status-fixed"
+      ],
+      "section": "## Status 2026-12-04: none → fixed\n\nReproduced on the stand.\n\nEvidence: test_x seen red on the old code, green on the new\n"
+    },
+    {
+      "name": "none -> wontfix",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "wontfix",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured",
+        "defect-status-wontfix"
+      ],
+      "section": "## Status 2026-12-04: none → wontfix\n\nReproduced on the stand.\n\nEvidence: test_x seen red on the old code, green on the new\n"
+    },
+    {
+      "name": "none -> duplicate",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "duplicate",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured",
+        "defect-status-duplicate"
+      ],
+      "section": "## Status 2026-12-04: none → duplicate\n\nReproduced on the stand.\n\nEvidence: test_x seen red on the old code, green on the new\n"
+    },
+    {
+      "name": "open -> open",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "open",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": true,
+      "refusal": "",
+      "tags_after": [],
+      "section": ""
+    },
+    {
+      "name": "open -> in-progress",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "in-progress",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-status-in-progress",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "section": "## Status 2026-12-04: open → in-progress\n\nReproduced on the stand.\n\nEvidence: test_x seen red on the old code, green on the new\n"
+    },
+    {
+      "name": "open -> fixed",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "fixed",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-status-fixed",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "section": "## Status 2026-12-04: open → fixed\n\nReproduced on the stand.\n\nEvidence: test_x seen red on the old code, green on the new\n"
+    },
+    {
+      "name": "open -> wontfix",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "wontfix",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-status-wontfix",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "section": "## Status 2026-12-04: open → wontfix\n\nReproduced on the stand.\n\nEvidence: test_x seen red on the old code, green on the new\n"
+    },
+    {
+      "name": "open -> duplicate",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "duplicate",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-status-duplicate",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "section": "## Status 2026-12-04: open → duplicate\n\nReproduced on the stand.\n\nEvidence: test_x seen red on the old code, green on the new\n"
+    },
+    {
+      "name": "in-progress -> open",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-in-progress",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "open",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "section": "## Status 2026-12-04: in-progress → open\n\nReproduced on the stand.\n\nEvidence: test_x seen red on the old code, green on the new\n"
+    },
+    {
+      "name": "in-progress -> in-progress",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-in-progress",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "in-progress",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": true,
+      "refusal": "",
+      "tags_after": [],
+      "section": ""
+    },
+    {
+      "name": "in-progress -> fixed",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-in-progress",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "fixed",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-status-fixed",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "section": "## Status 2026-12-04: in-progress → fixed\n\nReproduced on the stand.\n\nEvidence: test_x seen red on the old code, green on the new\n"
+    },
+    {
+      "name": "in-progress -> wontfix",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-in-progress",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "wontfix",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-status-wontfix",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "section": "## Status 2026-12-04: in-progress → wontfix\n\nReproduced on the stand.\n\nEvidence: test_x seen red on the old code, green on the new\n"
+    },
+    {
+      "name": "in-progress -> duplicate",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-in-progress",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "duplicate",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-status-duplicate",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "section": "## Status 2026-12-04: in-progress → duplicate\n\nReproduced on the stand.\n\nEvidence: test_x seen red on the old code, green on the new\n"
+    },
+    {
+      "name": "fixed -> open",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-fixed",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "open",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "section": "## Status 2026-12-04: fixed → open\n\nReproduced on the stand.\n\nEvidence: test_x seen red on the old code, green on the new\n"
+    },
+    {
+      "name": "fixed -> in-progress",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-fixed",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "in-progress",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "a defect that is fixed cannot become in-progress: from here it can become open",
+      "tags_after": [],
+      "section": ""
+    },
+    {
+      "name": "fixed -> fixed",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-fixed",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "fixed",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": true,
+      "refusal": "",
+      "tags_after": [],
+      "section": ""
+    },
+    {
+      "name": "fixed -> wontfix",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-fixed",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "wontfix",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "a defect that is fixed cannot become wontfix: from here it can become open",
+      "tags_after": [],
+      "section": ""
+    },
+    {
+      "name": "fixed -> duplicate",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-fixed",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "duplicate",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "a defect that is fixed cannot become duplicate: from here it can become open",
+      "tags_after": [],
+      "section": ""
+    },
+    {
+      "name": "wontfix -> open",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-wontfix",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "open",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "section": "## Status 2026-12-04: wontfix → open\n\nReproduced on the stand.\n\nEvidence: test_x seen red on the old code, green on the new\n"
+    },
+    {
+      "name": "wontfix -> in-progress",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-wontfix",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "in-progress",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "a defect that is wontfix cannot become in-progress: from here it can become open",
+      "tags_after": [],
+      "section": ""
+    },
+    {
+      "name": "wontfix -> fixed",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-wontfix",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "fixed",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "a defect that is wontfix cannot become fixed: from here it can become open",
+      "tags_after": [],
+      "section": ""
+    },
+    {
+      "name": "wontfix -> wontfix",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-wontfix",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "wontfix",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": true,
+      "refusal": "",
+      "tags_after": [],
+      "section": ""
+    },
+    {
+      "name": "wontfix -> duplicate",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-wontfix",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "duplicate",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "a defect that is wontfix cannot become duplicate: from here it can become open",
+      "tags_after": [],
+      "section": ""
+    },
+    {
+      "name": "duplicate -> open",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-duplicate",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "open",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "section": "## Status 2026-12-04: duplicate → open\n\nReproduced on the stand.\n\nEvidence: test_x seen red on the old code, green on the new\n"
+    },
+    {
+      "name": "duplicate -> in-progress",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-duplicate",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "in-progress",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "a defect that is duplicate cannot become in-progress: from here it can become open",
+      "tags_after": [],
+      "section": ""
+    },
+    {
+      "name": "duplicate -> fixed",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-duplicate",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "fixed",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "a defect that is duplicate cannot become fixed: from here it can become open",
+      "tags_after": [],
+      "section": ""
+    },
+    {
+      "name": "duplicate -> wontfix",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-duplicate",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "wontfix",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "a defect that is duplicate cannot become wontfix: from here it can become open",
+      "tags_after": [],
+      "section": ""
+    },
+    {
+      "name": "duplicate -> duplicate",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-duplicate",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "duplicate",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": true,
+      "refusal": "",
+      "tags_after": [],
+      "section": ""
+    },
+    {
+      "name": "several -> open",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-status-fixed",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "open",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "section": "## Status 2026-12-04: several → open\n\nReproduced on the stand.\n\nEvidence: test_x seen red on the old code, green on the new\n"
+    },
+    {
+      "name": "several -> in-progress",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-status-fixed",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "in-progress",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-status-in-progress",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "section": "## Status 2026-12-04: several → in-progress\n\nReproduced on the stand.\n\nEvidence: test_x seen red on the old code, green on the new\n"
+    },
+    {
+      "name": "several -> fixed",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-status-fixed",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "fixed",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-status-fixed",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "section": "## Status 2026-12-04: several → fixed\n\nReproduced on the stand.\n\nEvidence: test_x seen red on the old code, green on the new\n"
+    },
+    {
+      "name": "several -> wontfix",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-status-fixed",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "wontfix",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-status-wontfix",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "section": "## Status 2026-12-04: several → wontfix\n\nReproduced on the stand.\n\nEvidence: test_x seen red on the old code, green on the new\n"
+    },
+    {
+      "name": "several -> duplicate",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-status-fixed",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "duplicate",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-status-duplicate",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "section": "## Status 2026-12-04: several → duplicate\n\nReproduced on the stand.\n\nEvidence: test_x seen red on the old code, green on the new\n"
+    },
+    {
+      "name": "open -> fixed with nothing said",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "fixed",
+        "note": "",
+        "evidence": "",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "fixed needs evidence: what changed and what proves it — a test seen red on the old code and green on the new, or a live run",
+      "tags_after": [],
+      "section": ""
+    },
+    {
+      "name": "open -> duplicate with nothing said",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "duplicate",
+        "note": "",
+        "evidence": "",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "duplicate needs evidence: the canonical entry this defect duplicates (its FQN or short id)",
+      "tags_after": [],
+      "section": ""
+    },
+    {
+      "name": "open -> wontfix with nothing said",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "wontfix",
+        "note": "",
+        "evidence": "",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "wontfix needs a note saying why",
+      "tags_after": [],
+      "section": ""
+    },
+    {
+      "name": "open -> fixed with whitespace evidence",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "fixed",
+        "note": "",
+        "evidence": "   ",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "fixed needs evidence: what changed and what proves it — a test seen red on the old code and green on the new, or a live run",
+      "tags_after": [],
+      "section": ""
+    },
+    {
+      "name": "open -> wontfix with a note only",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "wontfix",
+        "note": "Owner keeps the behaviour.",
+        "evidence": "",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-status-wontfix",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "section": "## Status 2026-12-04: open → wontfix\n\nOwner keeps the behaviour.\n"
+    },
+    {
+      "name": "open -> in-progress with no words",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "in-progress",
+        "note": "",
+        "evidence": "",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-status-in-progress",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "section": "## Status 2026-12-04: open → in-progress\n"
+    },
+    {
+      "name": "open, same status, new severity",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "open",
+        "note": "",
+        "evidence": "",
+        "severity": "blocker",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-severity-blocker",
+        "defect-component-ui",
+        "measured"
+      ],
+      "section": "## Status 2026-12-04: open → open\n"
+    },
+    {
+      "name": "open, same status, new component",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured"
+      ],
+      "change": {
+        "status": "open",
+        "note": "",
+        "evidence": "",
+        "severity": "",
+        "component": "graph-service"
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-status-open",
+        "defect-severity-major",
+        "defect-component-graph-service",
+        "measured"
+      ],
+      "section": "## Status 2026-12-04: open → open\n"
+    },
+    {
+      "name": "open -> fixed, status tag last",
+      "tags": [
+        "defect",
+        "ui",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured",
+        "defect-status-open"
+      ],
+      "change": {
+        "status": "fixed",
+        "note": "Reproduced on the stand.",
+        "evidence": "test_x seen red on the old code, green on the new",
+        "severity": "",
+        "component": ""
+      },
+      "unchanged": false,
+      "refusal": "",
+      "tags_after": [
+        "defect",
+        "ui",
+        "defect-severity-major",
+        "defect-component-ui",
+        "measured",
+        "defect-status-fixed"
+      ],
+      "section": "## Status 2026-12-04: open → fixed\n\nReproduced on the stand.\n\nEvidence: test_x seen red on the old code, green on the new\n"
+    }
+  ],
+  "appends": [
+    {
+      "body": "",
+      "section": "## Status x\n",
+      "joined": "## Status x\n"
+    },
+    {
+      "body": "text",
+      "section": "## Status x\n",
+      "joined": "text\n\n## Status x\n"
+    },
+    {
+      "body": "text\n",
+      "section": "## Status x\n",
+      "joined": "text\n\n## Status x\n"
+    },
+    {
+      "body": "text\n\n",
+      "section": "## Status x\n",
+      "joined": "text\n\n## Status x\n"
+    }
+  ],
+  "register": {
+    "rows": [
+      {
+        "tags": [
+          "defect",
+          "ui",
+          "defect-status-open",
+          "defect-severity-major",
+          "defect-component-ui",
+          "measured"
+        ],
+        "status": "open",
+        "severity": "major",
+        "component": "ui"
+      },
+      {
+        "tags": [
+          "defect",
+          "ui",
+          "defect-status-in-progress",
+          "defect-severity-major",
+          "defect-component-ui",
+          "measured"
+        ],
+        "status": "in-progress",
+        "severity": "major",
+        "component": "ui"
+      },
+      {
+        "tags": [
+          "defect",
+          "ui",
+          "defect-status-fixed",
+          "defect-severity-major",
+          "defect-component-ui",
+          "measured"
+        ],
+        "status": "fixed",
+        "severity": "major",
+        "component": "ui"
+      },
+      {
+        "tags": [
+          "defect",
+          "ui",
+          "defect-status-wontfix",
+          "defect-severity-major",
+          "defect-component-ui",
+          "measured"
+        ],
+        "status": "wontfix",
+        "severity": "major",
+        "component": "ui"
+      },
+      {
+        "tags": [
+          "defect",
+          "ui",
+          "defect-status-duplicate",
+          "defect-severity-major",
+          "defect-component-ui",
+          "measured"
+        ],
+        "status": "duplicate",
+        "severity": "major",
+        "component": "ui"
+      },
+      {
+        "tags": [
+          "defect",
+          "ui",
+          "defect-severity-major",
+          "defect-component-ui",
+          "measured"
+        ],
+        "status": "none",
+        "severity": "major",
+        "component": "ui"
+      },
+      {
+        "tags": [
+          "defect",
+          "ui",
+          "defect-status-open",
+          "defect-status-fixed",
+          "defect-severity-major",
+          "defect-component-ui",
+          "measured"
+        ],
+        "status": "several",
+        "severity": "major",
+        "component": "ui"
+      },
+      {
+        "tags": [
+          "defect",
+          "defect-status-open",
+          "defect-severity-blocker",
+          "defect-component-graph-service"
+        ],
+        "status": "open",
+        "severity": "blocker",
+        "component": "graph-service"
+      },
+      {
+        "tags": [
+          "defect",
+          "defect-status-open",
+          "defect-component-ui"
+        ],
+        "status": "open",
+        "severity": "none",
+        "component": "ui"
+      },
+      {
+        "tags": [
+          "defect",
+          "defect-status-in-progress",
+          "defect-severity-minor",
+          "defect-severity-major",
+          "defect-component-ui"
+        ],
+        "status": "in-progress",
+        "severity": "several",
+        "component": "ui"
+      }
+    ],
+    "by_status": {
+      "open": 3,
+      "in-progress": 2,
+      "fixed": 1,
+      "wontfix": 1,
+      "duplicate": 1,
+      "none": 1,
+      "several": 1
+    },
+    "open_by_severity": {
+      "blocker": 1,
+      "major": 2,
+      "minor": 0,
+      "none": 1,
+      "several": 1
+    }
+  },
+  "short_ids": [
+    {
+      "fqn": "a1000000-0000-4000-8000-000000000001::knowledge/note/b3a8fbb4c3f7456b89216ffdd90dd580",
+      "id": "b3a8fbb4"
+    },
+    {
+      "fqn": "p::knowledge/decision/abc",
+      "id": "abc"
+    }
+  ]
+}

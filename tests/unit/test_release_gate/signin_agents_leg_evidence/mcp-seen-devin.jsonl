@@ -1,0 +1,4 @@
+{"method": "server/discover", "session": "smoke-session", "source": "hook", "tree": "0f1e2d3c4b5a6978"}
+{"method": "initialize", "session": "smoke-session", "source": "hook", "tree": "0f1e2d3c4b5a6978"}
+{"method": "notifications/initialized", "session": "smoke-session", "source": "hook", "tree": "0f1e2d3c4b5a6978"}
+{"method": "prompts/list", "session": "smoke-session", "source": "hook", "tree": "0f1e2d3c4b5a6978"}

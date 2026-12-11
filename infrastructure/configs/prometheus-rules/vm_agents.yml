@@ -1,0 +1,73 @@
+# "A developer VM is running an agent older than the one Council serves, and has been for
+# a day."
+#
+# Measured 2026-09-14: a fix to the agent's `.claude` handling took SIX DAYS to reach a VM.
+# The comparison that would have shown it already existed — `GET /vms` reads
+# `/agent/manifest.json` and the Settings page draws an "update available" badge — but it
+# only happens while a human is LOOKING at that page, and nothing recorded how long a VM
+# had been behind. The update button worked the whole time.
+#
+# api-gateway now re-compares the fleet every ten minutes
+# (`api_gateway/vm_toolkit_health.py`) and exports one gauge per JUDGEABLE VM. Three
+# populations deliberately have NO series, and both rules below depend on that:
+#   * a VM that is not online — nothing can be updated on it and the Settings button is
+#     disabled, so a page would name an action nobody can take. A revoked VM stays in the
+#     table for the audit trail for ever and would otherwise page until a row was deleted;
+#   * a VM that has never reported a bundle id — an agent older than the field. Absent is
+#     not "behind", it is unmeasured;
+#   * EVERY VM, while `/agent/manifest.json` cannot be read — "latest" is unknown, so no
+#     VM is judgeable, including the healthy ones.
+#
+# WHAT THESE RULES DO NOT SEE, first, because a quiet page reads as a healthy one:
+#   * WHY a VM is behind. A broken updater and a VM nobody pressed Update on look identical
+#     here; `developer_vm.update_status` on the Settings page is what distinguishes them.
+#   * A VM that is online, current, and whose agent is nonetheless broken — the bundle id
+#     matching says the wheels match, not that the agent works.
+#   * The first day of drift. That is the point: a release the operator has not got to yet
+#     is not an incident, and paging on it would train them to ignore this channel.
+groups:
+  - name: vm-agents
+    interval: 1m
+    rules:
+      # `max by (vm_id, vm_name)`: several gateway replicas each publish the fleet, and a
+      # replica mid-restart carries no series at all. Taking the max means one replica that
+      # has seen the VM is enough — and a VM that every replica reports as current stays 0
+      # rather than disappearing, so "the whole fleet is up to date" is distinguishable
+      # from "nothing was measured" (the second has no series and trips the rule below).
+      - alert: VmAgentOutdated
+        expr: max by (vm_id, vm_name) (ai_council_vm_agent_outdated) == 1
+        for: 24h
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Developer VM {{ $labels.vm_name }} has run an outdated agent for a day'
+          description: >-
+            The agent toolkit on {{ $labels.vm_name }} ({{ $labels.vm_id }}) is older than
+            the bundle this Council serves, and has been for 24 hours. Tasks still run, but
+            they run last week's agent — every fix shipped since then is absent on that VM,
+            and nothing else reports this. Press Update in Settings → Developer VMs on that
+            VM's row. If the update has been attempted and failed, the same row shows the
+            updater's own status and error.
+
+      # The silence half. The rule above can only fire on a series that EXISTS, so a
+      # gateway whose manifest fetch is permanently broken would page for nothing while
+      # every VM drifted — the failure mode this whole mechanism was built to end, one
+      # layer up. `absent()` covers the install where a pass has never completed at all.
+      - alert: VmAgentFleetNotChecked
+        expr: >-
+          absent(ai_council_vm_agent_check_timestamp_seconds)
+          or (time() - max(ai_council_vm_agent_check_timestamp_seconds) > 3600)
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Nobody has compared the developer VMs against the served agent bundle'
+          description: >-
+            api-gateway re-compares the developer-VM fleet against /agent/manifest.json
+            every ten minutes, and the last pass to reach a verdict is now more than an hour
+            old (or there has never been one). Until it resumes, VmAgentOutdated cannot
+            fire: an outdated VM and a healthy one look identical. The usual cause is that
+            /agent/manifest.json is unreadable — the ui container serves it, and it is baked
+            into that image, so a ui that failed to start or an image built without the
+            agent runtime (no host-runtime.tar.zst in its agent-runtime build context) both
+            produce this.

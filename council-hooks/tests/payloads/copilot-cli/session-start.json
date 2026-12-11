@@ -1,0 +1,8 @@
+{
+  "hook_event_name": "SessionStart",
+  "session_id": "00000000-0000-4000-8000-000000000209",
+  "timestamp": "2026-12-02T06:11:19.637Z",
+  "cwd": "/work/cwd",
+  "source": "new",
+  "initial_prompt": "do the probe"
+}

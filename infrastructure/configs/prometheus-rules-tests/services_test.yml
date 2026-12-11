@@ -1,0 +1,315 @@
+# Unit tests for the service-liveness alert rules (promtool test rules).
+#
+# Same discipline as analysis_test.yml: a rule that cannot fire is silence with
+# extra configuration. Every rule here is driven by a synthetic series AND has a
+# control series that must NOT fire it — without the control, a rule matching
+# everything passes the same test.
+#
+# Run: bash scripts/run-tests.sh e2e   (or promtool test rules on this file)
+rule_files:
+  - ../prometheus-rules/services.yml
+
+evaluation_interval: 1m
+
+tests:
+  # ── up == 0 ────────────────────────────────────────────────────────────────
+  - interval: 1m
+    name: a target that stops answering raises a critical alert
+    input_series:
+      - series: 'up{job="rag-service",instance="rag-service:8000"}'
+        values: "1+0x10 0+0x10"
+    alert_rule_test:
+      # Down at t=10m; `for: 2m` means it is still pending one minute later.
+      - eval_time: 11m
+        alertname: ServiceDown
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: rag-service
+              instance: rag-service:8000
+            exp_annotations:
+              summary: "rag-service has not answered a scrape for 2 minutes"
+              description: >-
+                Prometheus cannot reach rag-service at rag-service:8000. The process
+                is gone, wedged, or refusing connections. Check 'docker ps -a', then
+                the container's log. If it came back on its own, ServiceRestarted
+                carries the restart and 'docker inspect --format
+                {{.State.OOMKilled}}' says whether the kernel took it for memory.
+
+  - interval: 1m
+    name: CONTROL — a one-minute blip does not wake anybody
+    input_series:
+      - series: 'up{job="rag-service",instance="rag-service:8000"}'
+        values: "1+0x10 0 1+0x10"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: ServiceDown
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ServiceDown
+        exp_alerts: []
+
+  # ── the restart that `up` never sees ───────────────────────────────────────
+  - interval: 1m
+    name: a restart too fast for a scrape gap is still reported
+    input_series:
+      # `up` never leaves 1 — the process was back before the next scrape.
+      - series: 'up{job="graph-service",instance="graph-service:8000"}'
+        values: "1+0x20"
+      - series: 'process_start_time_seconds{job="graph-service",instance="graph-service:8000"}'
+        values: "1000+0x10 2000+0x10"
+    alert_rule_test:
+      # ServiceDown is blind here BY CONSTRUCTION, and that is the point of the rule.
+      - eval_time: 15m
+        alertname: ServiceDown
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: ServiceRestarted
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: graph-service
+              instance: graph-service:8000
+            exp_annotations:
+              summary: "graph-service restarted"
+              description: >-
+                The process behind graph-service started again within the last 10 minutes.
+                If nobody deployed, it crashed — and this rule cannot tell those
+                apart. Ask docker for the cause BEFORE the next restart overwrites
+                it: 'docker inspect <container> --format {{.State.OOMKilled}}
+                {{.State.ExitCode}} {{.RestartCount}}'. Exit code 137 with
+                OOMKilled=true is the kernel reclaiming memory.
+
+  - interval: 1m
+    name: CONTROL — a process that never restarted reports nothing
+    input_series:
+      - series: 'process_start_time_seconds{job="graph-service",instance="graph-service:8000"}'
+        values: "1000+0x60"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ServiceRestarted
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: ServiceFlapping
+        exp_alerts: []
+
+  # ── the crash loop docker hides ────────────────────────────────────────────
+  - interval: 1m
+    name: four restarts in an hour is a crash loop
+    input_series:
+      - series: 'process_start_time_seconds{job="api-gateway",instance="api-gateway:8000"}'
+        values: "1000+0x9 2000+0x9 3000+0x9 4000+0x9 5000+0x9"
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: ServiceFlapping
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: api-gateway
+              instance: api-gateway:8000
+            exp_annotations:
+              summary: "api-gateway restarted more than 3 times in an hour"
+              description: >-
+                api-gateway is in a restart loop. 'docker ps' will look healthy
+                between restarts — read the container log from the beginning of the
+                most recent start, and check whether the host is out of memory
+                ('journalctl -k | grep -i "killed process"'). No container in this
+                stack has a memory limit, so the kernel picks the largest process,
+                which need not be the one at fault.
+
+  - interval: 1m
+    name: CONTROL — three restarts is under the bar, and the bar is the point
+    input_series:
+      - series: 'process_start_time_seconds{job="api-gateway",instance="api-gateway:8000"}'
+        values: "1000+0x9 2000+0x9 3000+0x9 4000+0x29"
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: ServiceFlapping
+        exp_alerts: []
+      # It IS a restart, though — the warning must still be there.
+      - eval_time: 25m
+        alertname: ServiceRestarted
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: api-gateway
+              instance: api-gateway:8000
+            exp_annotations:
+              summary: "api-gateway restarted"
+              description: >-
+                The process behind api-gateway started again within the last 10 minutes.
+                If nobody deployed, it crashed — and this rule cannot tell those
+                apart. Ask docker for the cause BEFORE the next restart overwrites
+                it: 'docker inspect <container> --format {{.State.OOMKilled}}
+                {{.State.ExitCode}} {{.RestartCount}}'. Exit code 137 with
+                OOMKilled=true is the kernel reclaiming memory.
+
+  # ── ai_council_datastore_up == 0 ──────────────────────────────────────────────
+  - interval: 1m
+    name: a datastore that stops answering behind a living service raises a critical alert
+    input_series:
+      # The 2026-10-06 shape: the service answers every scrape, its database does not.
+      - series: 'up{job="graph-service",instance="graph-service:8002"}'
+        values: "1+0x20"
+      - series: 'ai_council_datastore_up{job="graph-service",instance="graph-service:8002",datastore="neo4j"}'
+        values: "1+0x10 0+0x10"
+      # Control: another owner whose datastore keeps answering.
+      - series: 'ai_council_datastore_up{job="state-service",instance="state-service:8004",datastore="postgres"}'
+        values: "1+0x20"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: DatastoreUnreachable
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: DatastoreUnreachable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: graph-service
+              instance: graph-service:8002
+              datastore: neo4j
+            exp_annotations:
+              summary: "graph-service has not reached neo4j for 3 minutes"
+              description: >-
+                graph-service asks neo4j every 30 seconds with the check its readiness
+                runs, and every check for three minutes failed or went unanswered.
+                Whatever reads or writes neo4j through graph-service fails meanwhile,
+                while the service itself stays up. The cause is in the graph-service log
+                on the line 'datastore probe: neo4j does not answer'. On 2026-10-06 Neo4j
+                stopped with "critical error, needs to be restarted" after the disk
+                filled: free space first, then restart the database container.
+      - eval_time: 14m
+        alertname: ServiceDown
+        exp_alerts: []
+
+  - interval: 1m
+    name: a datastore restarted by a deploy does not raise anything
+    input_series:
+      - series: 'ai_council_datastore_up{job="state-service",instance="state-service:8004",datastore="postgres"}'
+        values: "1+0x5 0+0x1 1+0x13"
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: DatastoreUnreachable
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: DatastoreUnreachable
+        exp_alerts: []
+
+  # ── a probe that stopped ──────────────────────────────────────────────────────
+  # promtool's time() is seconds since its own zero, so a stamp written each minute
+  # at its own minute is a probe that runs; one frozen at 300 is a probe that stopped.
+  - interval: 1m
+    name: a probe that stops checking is reported, a running one is not
+    input_series:
+      - series: 'ai_council_datastore_checked_timestamp_seconds{job="vector-service",instance="vector-service:8003",datastore="qdrant"}'
+        values: "0+60x5 300+0x20"
+      - series: 'ai_council_datastore_checked_timestamp_seconds{job="graph-service",instance="graph-service:8002",datastore="neo4j"}'
+        values: "0+60x25"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: DatastoreNotWatched
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: DatastoreNotWatched
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: vector-service
+              instance: vector-service:8003
+              datastore: qdrant
+            exp_annotations:
+              summary: "vector-service has not checked qdrant for 5 minutes"
+              description: >-
+                vector-service checks qdrant every 30 seconds, and the last check is more
+                than five minutes old: the probe stopped, so DatastoreUnreachable reads an
+                old answer. Restarting vector-service starts the probe again; its log says
+                why it stopped.
+
+  # ── the host processes (RN-1.0) ───────────────────────────────────────────────
+  # claude-bridge and agent-job-worker are systemd units on the Council host, not
+  # containers: their scrape jobs carry runs_on="host", and their alerts say systemctl
+  # and journalctl where the container rules say docker. The container rules must stay
+  # quiet for them — advice to read a container log for a process that has none is the
+  # wrong next step, said with confidence.
+  - interval: 1m
+    name: a host process that stops answering gets the host's advice, not docker's
+    input_series:
+      - series: 'up{job="claude-bridge",instance="host.docker.internal:9100",runs_on="host"}'
+        values: "1+0x10 0+0x10"
+      - series: 'up{job="agent-job-worker",instance="host.docker.internal:9102",runs_on="host"}'
+        values: "1+0x20"
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: ServiceDown
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: HostProcessDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: claude-bridge
+              instance: host.docker.internal:9100
+              runs_on: host
+            exp_annotations:
+              summary: "claude-bridge on the Council host has not answered a scrape for 2 minutes"
+              description: >-
+                Prometheus cannot reach claude-bridge at host.docker.internal:9100. It is
+                not a container: it runs on the Council host as the systemd unit
+                claude-bridge. Check 'systemctl status claude-bridge', then 'journalctl -u
+                claude-bridge'. While it is down the AI chat does not answer.
+
+  - interval: 1m
+    name: the worker down names what waits for it
+    input_series:
+      - series: 'up{job="agent-job-worker",instance="host.docker.internal:9102",runs_on="host"}'
+        values: "1+0x10 0+0x10"
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: HostProcessDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: agent-job-worker
+              instance: host.docker.internal:9102
+              runs_on: host
+            exp_annotations:
+              summary: "agent-job-worker on the Council host has not answered a scrape for 2 minutes"
+              description: >-
+                Prometheus cannot reach agent-job-worker at host.docker.internal:9102. It
+                is not a container: it runs on the Council host as the systemd unit
+                agent-job-worker. Check 'systemctl status agent-job-worker', then
+                'journalctl -u agent-job-worker'. While it is down host jobs — code and
+                knowledge review, ticket and document ingest, branch names — wait on their
+                queue.
+
+  - interval: 1m
+    name: a host process that restarts is told apart from a container
+    input_series:
+      - series: 'up{job="agent-job-worker",instance="host.docker.internal:9102",runs_on="host"}'
+        values: "1+0x20"
+      - series: 'process_start_time_seconds{job="agent-job-worker",instance="host.docker.internal:9102",runs_on="host"}'
+        values: "1000+0x10 2000+0x10"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ServiceRestarted
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: ServiceFlapping
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: HostProcessRestarted
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: agent-job-worker
+              instance: host.docker.internal:9102
+              runs_on: host
+            exp_annotations:
+              summary: "agent-job-worker on the Council host restarted"
+              description: >-
+                The process behind agent-job-worker started again within the last 10
+                minutes. It runs as the systemd unit agent-job-worker: 'journalctl -u
+                agent-job-worker -n 200' shows how the previous run ended.

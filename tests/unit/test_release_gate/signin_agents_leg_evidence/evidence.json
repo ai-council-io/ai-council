@@ -1,0 +1,1 @@
+{"break": "", "install_rc": 0, "skipped": [], "agents": {"cursor": {"rc": 0, "version": "2026.12.02-8b70b6c", "mcp_recorded": true}, "amp": {"rc": 0, "version": "0.0.1796227245-g2b8106 (released 2026-12-02T16:00:45.000Z, 2d ago)", "mcp_recorded": true}, "devin": {"rc": 0, "version": "devin 3000.16.11 (75828d707425)", "mcp_recorded": true, "sessions": ["smoke-session"]}}}

@@ -1,0 +1,91 @@
+[..] Downloading hooks from http://localhost/agent/ai-council-hooks.tar.gz
+[ok] API token authenticated against http://localhost (HTTP 200).
+[ok] Hook program: council-hooks 0.1.0 x86_64-unknown-linux-gnu
+[ok] Council's key for the hook program: /home/person/.claude/hooks/.ai-council-api-key (owner only)
+[ok] Extracted hooks into /home/person/.claude/hooks (version 4748e895a890)
+[ok] Command (user scope): council-without-kb.md
+[ok] Skill (user scope): ai-council
+[ok] env: wrote AI_COUNCIL_URL, AI_COUNCIL_MCP_URL, AI_COUNCIL_API_TOKEN to settings.json
+[ok] Hooks: 27 added, 0 upgraded, 0 already current
+[ok] MCP server 'ai-council' registered at USER scope via the session bridge -> http://localhost/mcp
+
+Done. Installed:
+  - Convention hooks (context, reanalyze, conventions, knowledge, cleanup)
+  - Telemetry hooks (file reads/edits, session boundaries, prompt stats)
+  - Slash commands
+  - Skills (/home/person/.claude/skills — user scope, every project)
+  - MCP server 'ai-council' (USER scope — /home/person/.claude.json, every project),
+    reached through the local session bridge so tool calls carry the session id.
+    A session already running keeps sending nothing: the registration is resolved
+    when a client starts, so this takes effect in the NEXT one.
+    If the bridge ever breaks, this puts you back on the direct HTTP form
+    (tools work, calls are recorded unattributed):
+      run the install command from Profile → API Keys again with
+      AI_COUNCIL_MCP_TRANSPORT=http set in that shell
+[ok] Codex CLI: /home/person/.codex/hooks.json: Council's hooks (update-notice, doc-reminder, project-conventions, agent-telemetry, knowledge-tree, knowledge-provenance, session-link, reanalyze, knowledge-read, completion-check, finish-analysis, knowledge-render-report, self-update, cleanup-dedup, kb-gate, kb-marker, context) registered Codex runs a new or changed hook only after you trust it once: start codex and run /hooks. An administrator can trust it for everyone as a managed hook in requirements.toml.
+[ok] Codex CLI: /home/person/.codex/config.toml: the ai-council server written
+[ok] Codex CLI: /home/person/.codex/skills/ai-council: the skill linked
+[ok] Codex CLI: /home/person/.codex/AGENTS.md: written
+[ok] Qwen Code: /home/person/.qwen/settings.json: Council's hooks (update-notice, doc-reminder, project-conventions, agent-telemetry, knowledge-tree, knowledge-provenance, session-link, reanalyze, completion-check, finish-analysis, knowledge-render-report, self-update, cleanup-dedup, kb-gate, kb-marker, context, knowledge-read) registered
+[ok] Qwen Code: /home/person/.qwen/settings.json: the ai-council server written
+[ok] Qwen Code: /home/person/.qwen/skills/ai-council: the skill linked
+[ok] Qwen Code: /home/person/.qwen/QWEN.md: written
+[ok] GitHub Copilot in VS Code: /home/person/.config/Code/User/mcp.json: the ai-council server written
+[ok] OpenClaw: /home/person/.openclaw/ai-council: Council's plugin put in (hooks on plugin.setup, before_prompt_build, after_tool_call, before_agent_finalize)
+[ok] OpenClaw: /home/person/.openclaw/openclaw.json: the ai-council server written
+[ok] OpenClaw: /home/person/.openclaw/skills/ai-council: the skill linked
+[ok] OpenClaw: /home/person/.openclaw/workspace/AGENTS.md: written
+
+Agents on this machine (found by the hook program from its registry of agents):
+  - Claude Code (binary /usr/local/bin/claude): Council installed hooks, mcp, skill
+      hooks     /home/person/.claude/settings.json
+      MCP       /home/person/.claude.json (server ai-council)
+      skill     /home/person/.claude/skills/ai-council
+      commands  /home/person/.claude/commands
+      not installed: rules (Council leaves it out)
+      Council's functions here: 8 of 8 work
+  - Codex CLI (binary /usr/local/bin/codex): Council installed hooks, mcp, skill, rules
+      hooks     /home/person/.codex/hooks.json (update-notice, doc-reminder, project-conventions, agent-telemetry, knowledge-tree, knowledge-provenance, session-link, reanalyze, knowledge-read, completion-check, finish-analysis, knowledge-render-report, self-update, cleanup-dedup, kb-gate, kb-marker, context)
+      MCP       /home/person/.codex/config.toml (mcp_servers.ai-council)
+      skill     /home/person/.codex/skills/ai-council
+      rules     /home/person/.codex/AGENTS.md (the AI Council block)
+      Codex runs a new or changed hook only after you trust it once: start codex and run /hooks. An administrator can trust it for everyone as a managed hook in requirements.toml.
+      Council's functions here: 4 of 8 work
+      work partly: Project rules, Knowledge about files, Knowledge base first, Session activity in Council
+  - Qwen Code (binary /usr/local/bin/qwen): Council installed hooks, mcp, skill, rules
+      hooks     /home/person/.qwen/settings.json (update-notice, doc-reminder, project-conventions, agent-telemetry, knowledge-tree, knowledge-provenance, session-link, reanalyze, completion-check, finish-analysis, knowledge-render-report, self-update, cleanup-dedup, kb-gate, kb-marker, context, knowledge-read)
+      MCP       /home/person/.qwen/settings.json (mcpServers.ai-council)
+      Council's server is trusted (trust: true): Qwen Code calls Council's tools without asking, `qwen -p` included; in a folder Qwen does not trust it still asks.
+      skill     /home/person/.qwen/skills/ai-council
+      rules     /home/person/.qwen/QWEN.md (the AI Council block)
+      Council's functions here: 5 of 8 work
+      work partly: Project rules, Knowledge about files, Knowledge base first
+  - GitHub Copilot in VS Code (binary /usr/bin/code): Council installed mcp
+      MCP       /home/person/.config/Code/User/mcp.json (servers.ai-council, through the hook program's MCP bridge)
+      Copilot Chat starts it in agent mode; VS Code asks you to trust a new server once.
+      not installed: hooks (Council leaves it out); skill (not established for this agent); rules (not established for this agent)
+  - OpenClaw (binary /opt/openclaw/bin/openclaw): Council installed hooks, mcp, skill, rules
+      hooks     /home/person/.openclaw/ai-council (Council's plugin: update-notice, doc-reminder and the project's rules before the prompt; self-update when OpenClaw loads it)
+      MCP       /home/person/.openclaw/openclaw.json (mcp.servers.ai-council)
+      skill     /home/person/.openclaw/skills/ai-council
+      rules     /home/person/.openclaw/workspace/AGENTS.md (the AI Council block)
+      OpenClaw loads Council's plugin only once you consent to it: run openclaw plugins install --link "${OPENCLAW_STATE_DIR:-$HOME/.openclaw}/ai-council" --accept-capabilities (it asks because the plugin reads the conversation to add the project's rules). Council's tools work without it.
+      Council's functions here: 3 of 8 work
+      work partly: Project rules, Session activity in Council
+      not in OpenClaw — it has no way for them: Knowledge about files, End-of-turn checklist
+      not yet in OpenClaw — Council has not established them there: Knowledge base first
+
+[ok] Council knows this computer (Linux x86_64, working)
+
+Remote install complete. Hooks and MCP point at: http://localhost
+
+IMPORTANT — project name resolution:
+  Hooks resolve the Council project from the basename of your project
+  folder. Open Claude Code from a directory whose name matches the
+  project name in AI Council (or the basename of its repository URL).
+  If they differ, add a per-project override in <project>/.claude/settings.json:
+      { "env": { "AI_COUNCIL_PROJECT_NAME": "<exact-council-project-name>" } }
+  Do NOT put AI_COUNCIL_PROJECT_NAME in ~/.claude/settings.json — it would
+  pin every project to one name.
+
+Restart Claude Code to apply the new settings.

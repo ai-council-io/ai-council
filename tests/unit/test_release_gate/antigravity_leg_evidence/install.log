@@ -1,0 +1,5 @@
+[ok] Antigravity: /home/person/.gemini/config/hooks.json: the update-notice hook registered (PreInvocation)
+[ok] Antigravity: /home/person/.gemini/config/mcp_config.json: the ai-council server written
+[ok] Antigravity: /home/person/.gemini/config/skills/ai-council: the skill linked
+[ok] Antigravity: /home/person/.gemini/GEMINI.md: already as Council writes it
+  - Antigravity (directory /home/person/.gemini/config): Council installed hooks, mcp, skill, rules

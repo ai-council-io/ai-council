@@ -1,0 +1,6 @@
+{"method": "initialize", "session": "", "source": "none", "tree": "6ca05c93c56b4fa0"}
+{"method": "notifications/initialized", "session": "", "source": "none", "tree": "6ca05c93c56b4fa0"}
+{"method": "tools/list", "session": "", "source": "none", "tree": "6ca05c93c56b4fa0"}
+{"method": "prompts/list", "session": "", "source": "none", "tree": "6ca05c93c56b4fa0"}
+{"method": "prompts/list", "session": "", "source": "none", "tree": "6ca05c93c56b4fa0"}
+{"method": "tools/call", "session": "00000000-0000-7000-8000-000000000002", "source": "hook", "tree": "6ca05c93c56b4fa0"}

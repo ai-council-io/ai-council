@@ -1,0 +1,407 @@
+{
+ "_about": "Claims as the producer hands them to the Knowledge page (KR-42). Each fixture names where it was taken; nothing here was typed by hand.",
+ "outdated": {
+  "source": "the stand's gateway, GET /api/v1/projects/<ai_council>/knowledge/<fqn>?branch=stable, 2026-11-12T09:46Z (kr42_marks.py); entry a1000000-0000-4000-8000-000000000001::knowledge/note/e75afb4e5d1b4ff99696a8b6ee9d0a97 (note)",
+  "claim": {
+   "standing": "current",
+   "kind": "code_description",
+   "checked_at": "2026-11-04T07:18:32.108256+00:00",
+   "line": "a1000000-0000-4000-8000-000000000001::branch/b1000000-0000-4000-8000-0000000000b1/stable",
+   "label": {
+    "kind": "outdated",
+    "commit": "0d38cf56751af2fa997c11612b78dbffac7431e6",
+    "measured_at": "",
+    "comparable": true,
+    "differs": [],
+    "divergence": "AI_COUNCIL_LINUX_HOST no longer defaults to host.docker.internal. It is required (${AI_COUNCIL_LINUX_HOST:?...}), so compose fails without it, and the derived endpoints have no fallback either. The compose file also now pins name: ai-council-scan.",
+    "code_predates_entry": false,
+    "archive_reason": "",
+    "of_earlier_text": true,
+    "pending": [],
+    "measured": 4
+   },
+   "replaced_by": [],
+   "replaces": [],
+   "disputes": []
+  }
+ },
+ "outdated_on_other_code": {
+  "source": "the stand's gateway, GET /api/v1/projects/<ai_council>/knowledge/<fqn>?branch=stable, 2026-11-12T09:46Z (kr42_marks.py); entry a1000000-0000-4000-8000-000000000001::knowledge/decision/6a34abe5726940a58eb91d79bd9d2fc5 (decision)",
+  "claim": {
+   "standing": "current",
+   "kind": "code_description",
+   "checked_at": "2026-11-03T11:05:13.684365+00:00",
+   "line": "a1000000-0000-4000-8000-000000000001::branch/b1000000-0000-4000-8000-0000000000b1/stable",
+   "label": {
+    "kind": "outdated",
+    "commit": "0d38cf56751af2fa997c11612b78dbffac7431e6",
+    "measured_at": "",
+    "comparable": true,
+    "differs": [
+     "file/CLAUDE.md",
+     "python_function/ai-council.tests.unit.test_contracts.test_a_service_declares_the_workspace_packages_it_imports.test_no_service_imports_a_workspace_package_it_does_not_declare",
+     "python_function/ai-council.tests.unit.test_contracts.test_a_service_declares_the_workspace_packages_it_imports.undeclared_imports"
+    ],
+    "divergence": "The entry says undeclared_imports now walks importers in both services/ and packages/, and that the real-tree test was renamed. In the code the importer loop still iterates only repo/'services'. The test keeps the name test_no_service_imports_..., and the constructed positive is not parametrized over services/packages. Only the module map covers both roots.",
+    "code_predates_entry": false,
+    "archive_reason": "",
+    "of_earlier_text": false,
+    "pending": [],
+    "measured": 5
+   },
+   "replaced_by": [],
+   "replaces": [],
+   "disputes": []
+  }
+ },
+ "diverges_decision": {
+  "source": "the stand's gateway, GET /api/v1/projects/<ai_council>/knowledge/<fqn>?branch=stable, 2026-11-12T09:46Z (kr42_marks.py); entry a1000000-0000-4000-8000-000000000001::knowledge/note/74117031a6d74ad1aa95460e3811c062 (note)",
+  "claim": {
+   "standing": "current",
+   "kind": "decision",
+   "checked_at": "2026-11-11T15:24:38.854047+00:00",
+   "line": "a1000000-0000-4000-8000-000000000001::branch/b1000000-0000-4000-8000-0000000000b1/stable",
+   "label": {
+    "kind": "code_diverges",
+    "commit": "bff34ba379b3b0b8497e7942fccffd0536c1782f",
+    "measured_at": "",
+    "comparable": true,
+    "differs": [],
+    "divergence": "The entry's single-panel phone layout is not implemented. No 'Back to entries' button exists anywhere in ui/. KnowledgePage still uses the old layout: when an entry is open the list is `hidden ... lg:block` beside the detail, and the filter header is not removed.",
+    "code_predates_entry": false,
+    "archive_reason": "",
+    "of_earlier_text": false,
+    "pending": [],
+    "measured": 1
+   },
+   "replaced_by": [],
+   "replaces": [],
+   "disputes": []
+  }
+ },
+ "diverges_on_other_code": {
+  "source": "the stand's gateway, GET /api/v1/projects/<ai_council>/knowledge/<fqn>?branch=stable, 2026-11-12T09:46Z (kr42_marks.py); entry a1000000-0000-4000-8000-000000000001::knowledge/decision/runner-protocol-seam-t7-1-adr-026-minimal-four-method-contract-for-vendor-cli-runners (decision)",
+  "claim": {
+   "standing": "current",
+   "kind": "decision",
+   "checked_at": "2026-10-12T10:31:25.136005+00:00",
+   "line": "a1000000-0000-4000-8000-000000000001::branch/b1000000-0000-4000-8000-0000000000b1/stable",
+   "label": {
+    "kind": "code_diverges",
+    "commit": "314d7be0d8a70746db541e4a9ecd3ca7e4d504b9",
+    "measured_at": "",
+    "comparable": true,
+    "differs": [
+     "python_class/ai-council.services.claude-bridge.src.claude_bridge.runner_protocol.Runner"
+    ],
+    "divergence": "The entry says Runner has exactly four required async methods ('and no more'), with cancel()->None and answer_question(...)->None, and that future runners must not widen the Protocol. Current Protocol has six methods — interject and close were added directly to it, not as class extensions — and cancel now returns CancelOutcome, answer_question now returns bool.",
+    "code_predates_entry": false,
+    "archive_reason": "",
+    "of_earlier_text": true,
+    "pending": [],
+    "measured": 2
+   },
+   "replaced_by": [],
+   "replaces": [],
+   "disputes": []
+  }
+ },
+ "diverges_code_predates_entry": {
+  "source": "the stand's gateway, GET /api/v1/projects/<ai_council>/knowledge/<fqn>?branch=stable, 2026-11-12T09:46Z (kr42_marks.py); entry a1000000-0000-4000-8000-000000000001::knowledge/decision/52770014fd324c6bb4ab45b07ef55274 (decision)",
+  "claim": {
+   "standing": "current",
+   "kind": "decision",
+   "checked_at": "2026-11-02T08:30:21.566198+00:00",
+   "line": "a1000000-0000-4000-8000-000000000001::branch/b1000000-0000-4000-8000-0000000000b1/stable",
+   "label": {
+    "kind": "code_diverges",
+    "commit": "879fe4789f987d25e8000475f8db12041fb37bd1",
+    "measured_at": "",
+    "comparable": true,
+    "differs": [
+     "file/ai-council/infrastructure/scripts/install-council-agent.sh",
+     "file/ai-council/scripts/distribution/host-runtime/Dockerfile",
+     "file/ai-council/scripts/distribution/kit/install.sh"
+    ],
+    "divergence": "host-runtime has council-agent as a third service and install.sh creates its user and env. The Dockerfile has no Node 24, Playwright, chromium, codex or gemini. install-council-agent.sh still downloads from the internet. The make-kit.sh grep for sysbox/docker-ce/ubuntu found nothing.",
+    "code_predates_entry": true,
+    "archive_reason": "",
+    "of_earlier_text": false,
+    "pending": [],
+    "measured": 3
+   },
+   "replaced_by": [],
+   "replaces": [
+    {
+     "fqn": "a1000000-0000-4000-8000-000000000001::knowledge/diagram/0dc58c0a19f34cdaa239ef3794b70696",
+     "title": "ADR-221 (редакция 2026-10-27, вечер): локальный агент в host-runtime рядом с чатом и служебными задачами, агент на VM по прежнему механизму — оба получают всё от Council, ходят в MCP токеном владельца задачи и в сервер моделей по одной настройке",
+     "type": "diagram",
+     "since_commit": "443f7c199fe9fdfb183887f6527556c28ebbf11f",
+     "wording": "The newer entry is the full ADR-221. It marks the model connection as deferred (RN-D23), says it is not a 'model server' (RN-D17), and says subscription login is shared (RN-D24). The older diagram still shows a 'сервер моделей' that Council configures and distributes through system_config. That no longer describes how things are."
+    }
+   ],
+   "disputes": []
+  }
+ },
+ "other_code_decision": {
+  "source": "the stand's gateway, GET /api/v1/projects/<ai_council>/knowledge/<fqn>?branch=stable, 2026-11-12T09:46Z (kr42_marks.py); entry a1000000-0000-4000-8000-000000000001::knowledge/note/b161726135184a39995d597257e68e87 (note)",
+  "claim": {
+   "standing": "current",
+   "kind": "decision",
+   "checked_at": "2026-11-04T07:20:41.647776+00:00",
+   "line": "a1000000-0000-4000-8000-000000000001::branch/b1000000-0000-4000-8000-0000000000b1/stable",
+   "label": {
+    "kind": "verified_on_other_code",
+    "commit": "0d38cf56751af2fa997c11612b78dbffac7431e6",
+    "measured_at": "",
+    "comparable": null,
+    "differs": [
+     "python_function/ai-council.tests.neo4j_work.WorkCountingRepository.counting"
+    ],
+    "divergence": "",
+    "code_predates_entry": null,
+    "archive_reason": "",
+    "of_earlier_text": true,
+    "pending": [],
+    "measured": 6
+   },
+   "replaced_by": [],
+   "replaces": [],
+   "disputes": []
+  }
+ },
+ "other_code_description": {
+  "source": "the stand's gateway, GET /api/v1/projects/<ai_council>/knowledge/<fqn>?branch=stable, 2026-11-12T09:46Z (kr42_marks.py); entry a1000000-0000-4000-8000-000000000001::knowledge/diagram/bb9bff28efbb40dfaeb9e37f8e6600f1 (diagram)",
+  "claim": {
+   "standing": "current",
+   "kind": "code_description",
+   "checked_at": "2026-10-16T13:53:28.992769+00:00",
+   "line": "a1000000-0000-4000-8000-000000000001::branch/b1000000-0000-4000-8000-0000000000b1/stable",
+   "label": {
+    "kind": "verified_on_other_code",
+    "commit": "331c8c64f6684656866f5ccbe37cf6a19c87cae5",
+    "measured_at": "",
+    "comparable": null,
+    "differs": [
+     "python_function/ai-council.services.analysis-worker.src.analysis_worker.storage._cleanup_stale_nodes",
+     "python_function/ai-council.services.analysis-worker.src.analysis_worker.storage._store_graph",
+     "python_function/ai-council.services.analysis-worker.src.analysis_worker.storage._sweep_layer_edges",
+     "python_function/ai-council.services.graph-service.src.graph_service.domain.knowledge.link_touched_files"
+    ],
+    "divergence": "",
+    "code_predates_entry": null,
+    "archive_reason": "",
+    "of_earlier_text": false,
+    "pending": [],
+    "measured": 9
+   },
+   "replaced_by": [],
+   "replaces": [],
+   "disputes": []
+  }
+ },
+ "measured": {
+  "source": "the stand's gateway, GET /api/v1/projects/<ai_council>/knowledge/<fqn>?branch=stable, 2026-11-12T09:46Z (kr42_marks.py); entry a1000000-0000-4000-8000-000000000001::knowledge/note/258b4a4b80fd4748af444601bb9b3bfd (note)",
+  "claim": {
+   "standing": "current",
+   "kind": "measurement",
+   "checked_at": "2026-11-12T06:30:24.641672+00:00",
+   "line": "a1000000-0000-4000-8000-000000000001::branch/b1000000-0000-4000-8000-0000000000b1/stable",
+   "label": {
+    "kind": "measured",
+    "commit": "",
+    "measured_at": "2026-11-12T06:25:12.328Z",
+    "comparable": null,
+    "differs": [],
+    "divergence": "",
+    "code_predates_entry": null,
+    "archive_reason": "",
+    "of_earlier_text": true,
+    "pending": [],
+    "measured": 0
+   },
+   "replaced_by": [],
+   "replaces": [],
+   "disputes": []
+  }
+ },
+ "disputed": {
+  "source": "the stand's gateway, GET /api/v1/projects/<ai_council>/knowledge/<fqn>?branch=stable, 2026-11-12T09:46Z (kr42_marks.py); entry a1000000-0000-4000-8000-000000000001::knowledge/note/3ce6fd9e2063440ca04ad4b895a1ad62 (note)",
+  "claim": {
+   "standing": "current",
+   "kind": "code_description",
+   "checked_at": "2026-11-09T06:44:20.992251+00:00",
+   "line": "a1000000-0000-4000-8000-000000000001::branch/b1000000-0000-4000-8000-0000000000b1/stable",
+   "label": {
+    "kind": "verified_on_code",
+    "commit": "93df077ae604f3acf0303f4e2a971824a8c5123d",
+    "measured_at": "",
+    "comparable": true,
+    "differs": [],
+    "divergence": "",
+    "code_predates_entry": null,
+    "archive_reason": "",
+    "of_earlier_text": false,
+    "pending": [],
+    "measured": 2
+   },
+   "replaced_by": [],
+   "replaces": [],
+   "disputes": [
+    {
+     "fqn": "a1000000-0000-4000-8000-000000000001::knowledge/decision/b7eaea75db504a0b996c9a176d5cffa1",
+     "title": "[ПОПРАВКА 2026-10-28, KR-21: отметка воркера говорит о проекте до первого окончания его заявки после неё — «„Не работает“ — слово последнего рана» снято] knowledge_review_health (GetKnowledgeReviewHealth, KnowledgeReviewSection, review_health_metrics, waiting_for, cause_at): срок ревью знаний как мера KC-2.9 — состояние проекта решает graph-service одним правилом для панели и метрики",
+     "type": "decision",
+     "since_commit": "",
+     "wording": "Decision lists `KnowledgeReviewWaitsPastAlarm` as an active rule (firing on max(over_alarm) > 0); newer note states the rule does not exist, withdrawn in KC-2.21. Neither replaces the other as a whole."
+    }
+   ]
+  }
+ },
+ "superseded": {
+  "source": "the stand's gateway, GET /api/v1/projects/<ai_council>/knowledge/<fqn>?branch=stable, 2026-11-12T09:46Z (kr42_marks.py); entry a1000000-0000-4000-8000-000000000001::knowledge/decision/b84f22ce41454e4b92dc2f11acb7df6b (decision)",
+  "claim": {
+   "standing": "superseded",
+   "kind": "",
+   "checked_at": "2026-11-12T09:18:25.260749+00:00",
+   "line": "a1000000-0000-4000-8000-000000000001::branch/b1000000-0000-4000-8000-0000000000b1/stable",
+   "label": {
+    "kind": "superseded",
+    "commit": "",
+    "measured_at": "",
+    "comparable": null,
+    "differs": [],
+    "divergence": "",
+    "code_predates_entry": null,
+    "archive_reason": "",
+    "of_earlier_text": false,
+    "pending": [],
+    "measured": 0
+   },
+   "replaced_by": [
+    {
+     "fqn": "a1000000-0000-4000-8000-000000000001::knowledge/note/f861d331d9754bf4a5da3dba8c1e08dc",
+     "title": "KR-35 · Ярус 1 получал тело файла, к которому привязана позиция (символ-файл — телом через _symbol_body): опыт — эскалаций H 14 из 42 при базе 21–22; живая неделя 2026-11-03…11-10 — доля яруса 1 с диффом 62 % → 78 %, без диффа 39 % → 66 %, но денег на задание $0,0642 → $0,0930 (+45 %, порог +35 %): тело стоит дороже, чем сберегают снятые эскалации, — ветка снимается пунктом KR-44 [сделано 2026-11-05; замер 2026-11-12; решение автора трекера 2026-11-12]",
+     "type": "note",
+     "since_commit": "93df077ae604f3acf0303f4e2a971824a8c5123d",
+     "wording": "The newer entry restates the same decision (file body via _symbol_body, 14 of 42 escalations against 21/22) and adds experiment 2 (H2 16 598 and H3 22 474 tokens against a 14 300 threshold) and the live check (0 of 17 prompts, 160 of 160 bodies equal to the file). The other entry covers the same ground as the amendment and is now partly redundant."
+    }
+   ],
+   "replaces": [
+    {
+     "fqn": "a1000000-0000-4000-8000-000000000001::knowledge/note/9b01507e667d4a47afc182b0b6b0fe2d",
+     "title": "Дефект (_symbol_body, _symbol, no lines known): ярус 1 ревью знаний не получает тела файла, к которому привязана позиция, — символ-файл идёт строкой «no lines known», и 77 % эскалаций задач кода называли такой файл (280 из 364 с 2026-10-23) [найдено 2026-11-03 в KR-30; KR-35 печатал тело — живая неделя: эскалаций меньше, но денег на задание +45 %; НЕ ЧИНИТСЯ — замерено 2026-11-12: тело стоит дороже, чем сберегают снятые эскалации; ветка снимается в KR-44]",
+     "type": "note",
+     "since_commit": "bff34ba379b3b0b8497e7942fccffd0536c1782f",
+     "wording": "The older entry says the defect was fixed on 2026-11-05 and the file body is printed. The newer entry records that the branch was removed on 2026-11-12, so the symbol-file again prints 'no lines known'. The older entry is now history."
+    }
+   ],
+   "disputes": []
+  }
+ },
+ "verified_earlier_text": {
+  "source": "the stand's gateway, GET /api/v1/projects/<ai_council>/knowledge/<fqn>?branch=stable, 2026-11-12T09:46Z (kr42_marks.py); entry a1000000-0000-4000-8000-000000000001::knowledge/note/694ae877758f47c3999bfb06fffbbc25 (note)",
+  "claim": {
+   "standing": "current",
+   "kind": "code_description",
+   "checked_at": "2026-11-11T15:20:55.465872+00:00",
+   "line": "a1000000-0000-4000-8000-000000000001::branch/b1000000-0000-4000-8000-0000000000b1/stable",
+   "label": {
+    "kind": "verified_on_code",
+    "commit": "bff34ba379b3b0b8497e7942fccffd0536c1782f",
+    "measured_at": "",
+    "comparable": true,
+    "differs": [],
+    "divergence": "",
+    "code_predates_entry": null,
+    "archive_reason": "",
+    "of_earlier_text": true,
+    "pending": [],
+    "measured": 10
+   },
+   "replaced_by": [],
+   "replaces": [],
+   "disputes": []
+  }
+ },
+ "not_checked_on_code": {
+  "source": "the stand's gateway, GET /api/v1/projects/<ai_council>/knowledge/<fqn>?branch=stable, 2026-11-12T09:46Z (kr42_marks.py); entry a1000000-0000-4000-8000-000000000001::knowledge/decision/9127b306302844a89fe63abf38c9cadf (decision)",
+  "claim": {
+   "standing": "current",
+   "kind": "",
+   "checked_at": "2026-11-12T07:00:38.696286+00:00",
+   "line": "a1000000-0000-4000-8000-000000000001::branch/b1000000-0000-4000-8000-0000000000b1/stable",
+   "label": {
+    "kind": "not_checked_on_code",
+    "commit": "",
+    "measured_at": "",
+    "comparable": null,
+    "differs": [],
+    "divergence": "",
+    "code_predates_entry": null,
+    "archive_reason": "",
+    "of_earlier_text": true,
+    "pending": [],
+    "measured": 0
+   },
+   "replaced_by": [],
+   "replaces": [],
+   "disputes": []
+  }
+ },
+ "pending_one": {
+  "source": "graph_service.domain.claim_delivery.claim_payload over label_for, run 2026-11-12 (scratch check_pending_payload.py) — the stand held no check_pending position; one symbol never compared",
+  "claim": {
+   "standing": "current",
+   "kind": "code_description",
+   "checked_at": "2026-11-02T00:00:00+00:00",
+   "line": "41414141-4141-4141-4141-414141414141::branch/r/main",
+   "label": {
+    "kind": "check_pending",
+    "commit": "c0ffee1234567890",
+    "measured_at": "",
+    "comparable": true,
+    "differs": [],
+    "divergence": "",
+    "code_predates_entry": null,
+    "archive_reason": "",
+    "of_earlier_text": false,
+    "pending": [
+     "python_function/m.a"
+    ],
+    "measured": 0
+   },
+   "replaced_by": [],
+   "replaces": [],
+   "disputes": []
+  }
+ },
+ "pending_three": {
+  "source": "graph_service.domain.claim_delivery.claim_payload over label_for, run 2026-11-12 (scratch check_pending_payload.py) — the stand held no check_pending position; two of three symbols not compared",
+  "claim": {
+   "standing": "current",
+   "kind": "code_description",
+   "checked_at": "2026-11-02T00:00:00+00:00",
+   "line": "41414141-4141-4141-4141-414141414141::branch/r/main",
+   "label": {
+    "kind": "check_pending",
+    "commit": "c0ffee1234567890",
+    "measured_at": "",
+    "comparable": true,
+    "differs": [],
+    "divergence": "",
+    "code_predates_entry": null,
+    "archive_reason": "",
+    "of_earlier_text": false,
+    "pending": [
+     "python_function/m.a",
+     "python_function/m.b"
+    ],
+    "measured": 1
+   },
+   "replaced_by": [],
+   "replaces": [],
+   "disputes": []
+  }
+ }
+}

@@ -1,0 +1,6 @@
+version: v2
+plugins:
+  - local: protoc-gen-python_betterproto
+    out: ../packages/proto-gen/src/ai_council_proto
+    opt:
+      - pydantic_dataclasses

@@ -1,0 +1,58 @@
+[Unit]
+# Host-side Claude Code WebSocket bridge (ADR-024/025). Bridges the UI (in
+# Docker) to the locally-installed `claude` CLI, so it MUST run on the host, not
+# in compose (it needs the local `claude` binary + vendor OAuth in ~/.claude).
+#
+# This unit is a thin wrapper around scripts/start-bridge.sh, which loads
+# infrastructure/.env, maps the shared vars to the bridge's AI_COUNCIL_BRIDGE_*
+# vars, ensures the `service` extra (uv sync --inexact) and execs the bridge.
+#
+# Install (system-wide, root):
+#   cp infrastructure/scripts/claude-bridge.service /etc/systemd/system/
+#   systemctl daemon-reload
+#   systemctl enable --now claude-bridge
+# Or per-user (no root):
+#   cp infrastructure/scripts/claude-bridge.service ~/.config/systemd/user/
+#   # remove User=/Group=, point WorkingDirectory at your checkout
+#   systemctl --user enable --now claude-bridge && loginctl enable-linger "$USER"
+Description=AI Council Claude Code bridge (UI ↔ local claude CLI)
+Documentation=file:///opt/ai-council/docs/agent-job-worker-deploy.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=claude-bridge
+Group=claude-bridge
+
+# Repo checkout root. Override via drop-in if the repo lives elsewhere.
+WorkingDirectory=/opt/ai-council
+
+# `uv` and `claude` live in the user's ~/.local/bin; systemd's default PATH omits
+# it. %h resolves to this user's home (works for system and --user units).
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+
+# All config comes from infrastructure/.env via the start script — nothing to set
+# here. The claude vendor OAuth lives in this user's ~/.claude.
+ExecStart=/opt/ai-council/scripts/start-bridge.sh
+
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=30s
+
+# Light hardening — the bridge spawns claude, reads project/clone trees and
+# writes per-session MCP configs, so we don't lock the filesystem down as hard as
+# the worker. PrivateTmp isolates whatever claude itself drops in /tmp.
+#
+# Everything the BRIDGE owns — the outbox WAL, scratch, per-session MCP configs,
+# staged chat attachments and its own log — lives under the service user's XDG
+# state directory ($XDG_STATE_HOME or ~/.local/state)/ai-council-bridge, NOT in
+# /tmp: a fixed name in a world-writable directory can be created first by any
+# other local account, and PrivateTmp would in any case hide the log inside
+# /tmp/systemd-private-*/tmp/ and delete it with the service. So this user needs
+# a writable home; the bridge fails at startup without one.
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

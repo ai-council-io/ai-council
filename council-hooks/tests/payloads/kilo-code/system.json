@@ -1,0 +1,8 @@
+{
+  "hook_event_name": "experimental.chat.system.transform",
+  "session_id": "ses_dc84391f9ffer7AHDpPWnS3VuS",
+  "cwd": "/work",
+  "event": {
+    "sessionID": "ses_dc84391f9ffer7AHDpPWnS3VuS"
+  }
+}

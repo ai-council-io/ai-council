@@ -1,0 +1,13 @@
+{
+  "session_id": "c8ef5a1c-329e-4c4e-9587-767bf9337289",
+  "transcript_path": "/work/home/.factory/sessions/-work-cwd/c8ef5a1c-329e-4c4e-9587-767bf9337289.jsonl",
+  "cwd": "/work/cwd",
+  "permission_mode": "auto-high",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Create",
+  "tool_input": {
+    "file_path": "/work/cwd/new.txt",
+    "content": "x\n"
+  },
+  "tool_response": "{\"success\":true,\"file_path\":\"/work/cwd/new.txt\"}"
+}

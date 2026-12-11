@@ -1,0 +1,857 @@
+syntax = "proto3";
+
+package ai_council.orchestrator.v1;
+
+import "ai_council/common/v1/types.proto";
+
+// Project analysis orchestration service.
+service OrchestratorService {
+  // Start a project analysis.
+  rpc StartAnalysis(StartAnalysisRequest) returns (StartAnalysisResponse);
+
+  // Get analysis progress.
+  rpc GetProgress(GetProgressRequest) returns (GetProgressResponse);
+
+  // Cancel an analysis.
+  rpc CancelAnalysis(CancelAnalysisRequest) returns (CancelAnalysisResponse);
+
+  // --- Task lifecycle (T4.7.a, ADR-025) ---
+
+  // Start ``TaskLifecycleWorkflow`` for an already-created task. The
+  // ``task`` row must exist in state-service before this RPC is called
+  // (api-gateway creates it synchronously then starts the workflow);
+  // this keeps validation errors on the create call where the user
+  // can see them.
+  //
+  // ``workflow_id`` is deterministic (``task-lifecycle-<task_id>``)
+  // so a duplicate call from a retried REST request returns the same
+  // workflow id without starting a second one.
+  rpc StartTaskLifecycle(StartTaskLifecycleRequest) returns (StartTaskLifecycleResponse);
+
+  // Send the ``abandon`` signal to a running ``TaskLifecycleWorkflow``.
+  // Idempotent — repeated calls just re-send the signal; the workflow
+  // already collapses subsequent abandons into a single state flip.
+  // ``NOT_FOUND`` when no workflow with the deterministic id exists
+  // (already terminated, or the task was never started).
+  rpc AbandonTask(AbandonTaskRequest) returns (AbandonTaskResponse);
+
+  // --- Workspace chat (P6.5, T6.10.d) ---
+  //
+  // All four ops below signal the running ``TaskLifecycleWorkflow``
+  // and return immediately — they are signal-style (fire-and-forget
+  // from the workflow's standpoint).  The workflow spawns the matching
+  // activity (``dispatch_run_prompt_to_agent`` etc.) which dispatches
+  // through agent-gateway → council-agent → runner.
+  //
+  // ``prompt_request_id`` is the unique correlation id used end-to-end:
+  //   * The orchestrator mints it on ``SubmitUserPrompt`` (uuid4 hex).
+  //   * api-gateway uses the SAME id to subscribe via
+  //     ``StreamPromptEvents`` on agent-gateway.
+  //   * Subsequent ``AnswerPermission`` / ``AnswerQuestion`` /
+  //     ``CancelTurn`` calls reference the same id so the workflow
+  //     and council-agent's runner_registry can find the in-flight
+  //     runner.
+  //
+  // ``FAILED_PRECONDITION`` when the task has no running workflow
+  // (terminated / never started).
+  //
+  // A prompt arriving while another is in flight is NOT rejected: the
+  // workflow interjects it into the running turn, or queues it when the
+  // turn can no longer take it.  Every submit path — gateway WebSocket,
+  // gateway REST — funnels through here, and this signal owns the
+  // ``user_message`` history row, so a message that reaches this RPC is in
+  // the transcript regardless of which road it took.
+  rpc SubmitUserPrompt(SubmitUserPromptRequest) returns (SubmitUserPromptResponse);
+  // --- Control frames addressed to a LIVE runner ---
+  //
+  // These three carry no workflow state and produce no workflow decision:
+  // they hand one frame to the runner that is currently executing
+  // ``prompt_request_id`` and report whether it was heard.  They therefore
+  // do NOT ride a Temporal signal.  A signal is one-way by construction, so
+  // the agent's verdict died inside the signal handler and the caller was
+  // told "delivered" because the WORKFLOW had accepted the signal — a
+  // person answered a question card whose runner had been dead for two days,
+  // got a green tick, and nothing ever happened (task 836b87d2, 2026-08-20).
+  //
+  // The orchestrator now dispatches them straight to agent-gateway and
+  // returns what the agent said (``DeliveryOutcome``).
+  rpc AnswerPermission(AnswerPermissionRequest) returns (AnswerPermissionResponse);
+  rpc AnswerQuestion(AnswerQuestionRequest) returns (AnswerQuestionResponse);
+  rpc CancelTurn(CancelTurnRequest) returns (CancelTurnResponse);
+
+  // --- MR lifecycle (P8.5, T8.5) ---
+
+  // Signal ``TaskLifecycleWorkflow.mr_created`` so the workflow advances
+  // ``active → submitted``.  Fired by rag-service.``CreateMRForTask``
+  // after a successful forge ``CreateMR`` + state writes.
+  //
+  // Signal-only RPC, idempotent (the workflow's sticky ``_mr_created``
+  // flag collapses repeats).  ``delivered=false`` when the workflow
+  // has already terminated (NOT_FOUND from Temporal) — caller treats
+  // it as best-effort, the row's persisted ``status='submitted'`` and
+  // ``mr_provider_id`` are still authoritative for the sweep.
+  rpc SignalMrCreated(SignalMrCreatedRequest) returns (SignalMrCreatedResponse);
+
+  // --- Dev-server preview (T10.4.d, ADR-025 P10) ---
+  //
+  // Two write-RPCs that kick off short-lived Temporal workflows wiring
+  // the dev-server activities from T10.4.c.2.a.  Both are
+  // ``start_workflow`` (fire-and-forget) — the workflow id is
+  // deterministic per task so a retried POST resolves to the same
+  // execution.  The api-gateway returns immediately with the workflow
+  // id; the UI polls ``GET /tasks/{id}/dev-server`` (which reads
+  // ``state-service.GetDevServer`` directly — no orchestrator hop)
+  // for status updates as the workflow progresses.
+  //
+  // Read-side GET intentionally skips the orchestrator because the
+  // ``dev_server`` row in state-service IS the durable truth (kept
+  // fresh within ~60s by ``DevServerReconciliationSweepWorkflow`` from
+  // T10.4.c.2.b).  Routing reads through orchestrator would add a hop
+  // for no benefit.
+
+  // Start a dev-server preview for ``task_id`` on ``vm_id``.  Fires
+  // ``StartDevServerWorkflow`` which allocates a port from the pool,
+  // dispatches the agent's Start RPC, polls until the subprocess
+  // confirms bind (~5s), and registers the Caddy preview route.
+  // Returns the workflow id so the caller can correlate with Temporal
+  // observability; persisted row appears in state-service shortly
+  // after as ``status='starting'`` then flips to ``status='running'``.
+  //
+  // ``FAILED_PRECONDITION`` when the task already has an active
+  // dev-server row (caller should DELETE first if intentionally
+  // replacing).
+  rpc StartDevServer(StartDevServerRequest) returns (StartDevServerResponse);
+
+  // Stop the dev-server preview for ``task_id``.  Fires
+  // ``StopDevServerWorkflow`` which tears down Caddy → agent → state
+  // (in that order so a partial failure leaves no stale route
+  // pointing at a dying subprocess).  Idempotent — re-stopping a
+  // task with no dev-server is a clean no-op.
+  rpc StopDevServer(StopDevServerRequest) returns (StopDevServerResponse);
+
+  // --- Toolkit update (T-VMU, remote council-agent toolkit update) ---
+
+  // Update the council-agent toolkit on ``vm_id`` to the latest
+  // published bundle.  Fires ``UpdateToolkitWorkflow`` which marks the
+  // VM "updating" (audited with ``actor_id``), dispatches the agent's
+  // UpdateToolkit op (the agent drops a request file → a root updater
+  // does a blue/green swap + restart with auto-rollback), then polls
+  // state-service until the agent re-reports the new ``installed_bundle_id``
+  // or a deadline elapses.  Fire-and-forget — the user-visible state
+  // lives in ``developer_vm.update_status`` which the VMs UI polls.
+  //
+  // Deterministic workflow id ``toolkit-update-<vm_id>``: a second
+  // trigger while one is in flight returns the same workflow id
+  // (``FAILED_PRECONDITION`` mapped to 409 at the gateway) rather than
+  // scheduling a duplicate.
+  rpc UpdateToolkit(UpdateToolkitRequest) returns (UpdateToolkitResponse);
+
+  // --- Task-local analysis (T11.5.c.2.c) ---
+
+  // Trigger a task-local L1-L10 quality analysis for ``task_id``.
+  // Fires ``TaskAnalysisWorkflow`` (ADR-027 amended, option C): the
+  // agent ships the work-tree snapshot, Council runs the JSON-only
+  // pipeline on a scratch copy, computes the real before/after smell
+  // delta vs main, and task-workspace-service caches the report.  The
+  // run is minutes-long, so this is fire-and-forget — the caller reads
+  // the result later via task-workspace-service ``GetTaskAnalysisReport``.
+  //
+  // Deterministic workflow id ``task-analysis-<task_id>`` with
+  // ``ALLOW_DUPLICATE`` reuse: a fresh trigger after the previous run
+  // finished starts a new analysis, while a trigger that races an
+  // in-flight run is idempotent (returns the same workflow id without
+  // scheduling a duplicate).
+  rpc StartTaskAnalysis(StartTaskAnalysisRequest) returns (StartTaskAnalysisResponse);
+
+  // Reports the terminal/running state of the ``task-analysis-<task_id>``
+  // workflow by describing it in Temporal (T14.3/KI-13).  The api-gateway
+  // calls this only when task-workspace-service has no cached report, to
+  // distinguish "still running" from "failed" — without it the UI's quality
+  // tab spins forever after a workflow failure (the report read just 404s).
+  rpc GetTaskAnalysisStatus(GetTaskAnalysisStatusRequest) returns (GetTaskAnalysisStatusResponse);
+
+  // --- Branch graph (ADR-061, B1.5.b) ---
+
+  // Mirror the project's git branches into the graph ON DEMAND, and answer
+  // with what the sweep actually did.
+  //
+  // Unlike every other trigger here this one WAITS for the result. The sweep
+  // is the only way a human can ask Council to re-read the repositories, and
+  // an answer of "started, look somewhere else" is unverifiable — the whole
+  // point of the branches screen is checking Council's picture against the
+  // repository. So the RPC carries its own budget (``timeout_seconds``) and
+  // reports ``still_running`` when the sweep outlives it rather than failing:
+  // the workflow keeps going and the caller can simply re-read the list.
+  rpc SyncProjectBranches(SyncProjectBranchesRequest) returns (SyncProjectBranchesResponse);
+
+  // --- Seed the knowledge base from repository history (AM-11.3, audit AF-3) ---
+
+  // Ask for one project's history to be walked now. Unlike SyncProjectBranches this one
+  // does NOT wait: the sweep's budget is thirty minutes across every repository of the
+  // project, and holding a REST request open for that is not a design. It hands back the
+  // deterministic workflow id, and the run's outcome lands in the seed-run journal that
+  // the same screen reads.
+  //
+  // A second call while a run is in flight ATTACHES to it (USE_EXISTING) rather than
+  // starting a rival — and re-running after it finishes is safe by construction, because
+  // one unit of work holds at most one draft slot.
+  rpc SeedProjectKnowledge(SeedProjectKnowledgeRequest) returns (SeedProjectKnowledgeResponse);
+
+  // --- Project deletion and clear (ADR-180) ---
+
+  // Delete or clear a project in the background, and hand back the run's id. The project is
+  // marked at once (state-service `SetProjectPurge`), so every listing stops showing a project
+  // being deleted before any data is touched; the work — stopping the project's writers,
+  // archiving its knowledge (delete), purging its graph and vectors in bounded batches, its
+  // files and roles (delete), and finally its row (delete) — runs as ProjectPurgeWorkflow.
+  // A step that runs out is written on the project for a person to read, and asking again
+  // resumes: every step deletes what is still there.
+  rpc PurgeProject(PurgeProjectRequest) returns (PurgeProjectResponse);
+  // Purge the graph and vector data of a project that no longer exists, after a person read
+  // the orphan sweep's report (ADR-180). Every condition the report judged is checked again
+  // at this moment — the project is gone (NOT_FOUND), nothing was written inside the quiet
+  // window — and someone's work found there is archived before anything is deleted.
+  rpc PurgeOrphanScope(PurgeOrphanScopeRequest) returns (PurgeOrphanScopeResponse);
+
+  // --- Suggest branch name (New Task dialog «suggest» button) ---
+
+  // Draft a git branch name for a task that does not exist yet, from the
+  // operator's task title. Like ``SyncProjectBranches`` this one WAITS: a
+  // dialog click needs the name back inline, and "started, look elsewhere"
+  // is not an answer. The LLM runs on the host-side ``agent-job-worker``
+  // (headless ``claude -p``) — the RPC starts a short-lived workflow that
+  // dispatches the ``run_suggest_branch_name`` activity onto the dedicated
+  // ``ai-council-agent-jobs`` queue and returns its result.
+  //
+  // Status mapping:
+  //   * INVALID_ARGUMENT — empty task_title (local validation).
+  //   * UNAVAILABLE — agent-job-worker offline, ``claude`` spawn/timeout
+  //     failed, or the run outlived its budget.
+  //   * INTERNAL — anything unexpected.
+  rpc SuggestBranchName(SuggestBranchNameRequest) returns (SuggestBranchNameResponse);
+
+  // Which of the named commits Council can resolve in the REVIEW's own clone.
+  //
+  // Synchronous by nature: the caller is a developer's pre-commit hook waiting
+  // to learn whether the base it named is real here. It follows the
+  // `SuggestBranchName` shape — a short workflow the RPC awaits — rather than
+  // signalling, because the whole value of the call is the answer.
+  rpc ResolveReviewBases(ResolveReviewBasesRequest) returns (ResolveReviewBasesResponse);
+
+  // «Check now» on System health (RN-1.0): ask the model once through the
+  // host agent-job-worker's `claude` and answer with what came back.
+  //
+  // The `SuggestBranchName` shape — a short workflow the RPC awaits — because
+  // the button needs the verdict inline. A model that did not answer is a
+  // verdict in the response, not an error; only a check that could not run
+  // (no worker took it, it outlived its budget) is UNAVAILABLE.
+  rpc CheckClaudeConnection(CheckClaudeConnectionRequest) returns (CheckClaudeConnectionResponse);
+
+  // Which commits on the reader's line say they fix one of the named defects (ADR-234 decision 5, DF-7.5).
+  //
+  // Computed from Council's clones on every call and never stored: a defect's link to its fix commit is a
+  // fact of git, not of the knowledge entry. The `ResolveReviewBases` shape — a short workflow the RPC
+  // awaits — because the caller (`list_defects`, the Defects page) wants the answer inline. What git or a
+  // clone could not answer comes back per repository as a reason; only an unusable request is
+  // INVALID_ARGUMENT, and a search that could not be asked at all is `unreadable_reason`.
+  rpc FindDefectFixCommits(FindDefectFixCommitsRequest) returns (FindDefectFixCommitsResponse);
+}
+
+message StartAnalysisRequest {
+  string project_id = 1;
+  repeated string layers = 2;
+  bool force_reanalyze = 3;
+  repeated string changed_files = 5;   // Relative file paths for incremental scope
+  // Identity of the user who triggered the analysis (when user-initiated via
+  // the gateway). Used to mint forge clone credentials, mirroring the task
+  // flow's ``task.user_id``. Empty for system triggers (poll/nightly/MCP) —
+  // the workflow then falls back to project.owner_id, then to an admin user.
+  string user_id = 6;
+}
+
+message StartAnalysisResponse {
+  string job_id = 1;
+  string workflow_id = 2;
+}
+
+message GetProgressRequest {
+  string job_id = 1;
+}
+
+// Overall analysis progress.
+message GetProgressResponse {
+  string job_id = 1;
+  string status = 2;
+  float overall_progress = 3;
+  repeated LayerProgress layers = 4;
+}
+
+// Progress of a single analysis layer.
+message LayerProgress {
+  string layer_name = 1;
+  string status = 2;
+  float progress = 3;
+  ai_council.common.v1.Timestamp started_at = 4;
+  ai_council.common.v1.Timestamp finished_at = 5;
+  string error_message = 6;
+}
+
+message CancelAnalysisRequest {
+  string job_id = 1;
+}
+
+message CancelAnalysisResponse {
+  bool cancelled = 1;
+}
+
+// --- Task lifecycle (T4.7.a, ADR-025) ---
+
+message StartTaskLifecycleRequest {
+  // Pre-existing ``task.id`` in state-service.
+  string task_id = 1;
+  string vm_id = 2;
+  string canonical_url = 3;
+  string branch = 4;
+  // Optional fallback credentials. The workflow prefers a fresh mint
+  // via forge-service.GetPushCredential when ``user_id`` + ``provider``
+  // + ``provider_repo_id`` are populated; these caller-supplied values
+  // are used only when the mint fails or the identity triple is empty.
+  // Empty for public repos. The agent never persists either source —
+  // they live only in the dispatched RpcRequest's address space.
+  string git_username = 5;
+  string git_token = 6;
+  // Shallow clone depth. 0 = workflow's default (currently 1).
+  uint32 clone_depth = 7;
+  // Identity for T4.3 forge credential mint. ``user_id`` keys the
+  // OAuth token row in state-service; ``provider`` is the forge
+  // vendor (``gitlab`` / ``github`` / ``local``); ``provider_repo_id``
+  // is the vendor-specific repo id (empty for ``local``).
+  string user_id = 8;
+  string provider = 9;
+  string provider_repo_id = 10;
+  // ADR-033: ``provider=local`` projects live on disk at
+  // ``<projects_dir>/<project_name>``.  The workflow uses this name to
+  // run discovery / bundle activities against the host-mounted working
+  // tree.  Empty for forge-backed projects.
+  string project_name = 11;
+  // Echo of ``Project.repository_url`` — host filesystem path for
+  // ``provider=local``, empty otherwise.  Carried for symmetry; the
+  // workflow's activities derive their actual paths from
+  // ``settings.projects_dir / project_name``.
+  string repository_url = 12;
+  // Base branch from which ``branch`` diverges.  When set AND different
+  // from ``branch``, the workflow tells the agent to clone the base
+  // branch and ``checkout -b <branch>`` locally — letting workspace
+  // create brand-new feature branches that don't yet exist on the
+  // remote.  Empty (legacy callers) preserves the old behaviour where
+  // ``branch`` is expected to already exist on the remote.
+  string base_branch = 13;
+  // Owning ``project.id``.  Used by the local-provider Path A branch to
+  // persist the discovered forge identity back to the project row
+  // (``UpdateProjectForgeIdentity``) so subsequent push/MR is unblocked.
+  // Empty for legacy callers (the persist step is skipped).
+  string project_id = 14;
+}
+
+message StartTaskLifecycleResponse {
+  // Deterministic workflow id (``task-lifecycle-<task_id>``). Returned
+  // so the api-gateway can persist it on the ``task`` row for later
+  // signal calls.
+  string workflow_id = 1;
+}
+
+message AbandonTaskRequest {
+  string task_id = 1;
+}
+
+message AbandonTaskResponse {
+  // Workflow id the signal was sent to. Empty when the workflow was
+  // already terminal — the call still succeeds (idempotent), but the
+  // empty value lets api-gateway distinguish "I just signalled" from
+  // "nothing to signal".
+  string workflow_id = 1;
+}
+
+// --- Workspace chat (P6.5, T6.10.d) ---
+
+message SubmitUserPromptRequest {
+  // Pre-existing ``task.id`` whose workflow receives the signal.
+  string task_id = 1;
+  // The user's prompt text.  Forwarded to ``RunPromptRequest.message``
+  // verbatim.
+  string message = 2;
+  // Absolute paths inside the task's stand directory of files attached
+  // to this turn.  Empty list when no attachments.  T6.10.h enables UI
+  // upload; the field is wired now so the proto contract is stable.
+  repeated string attachment_paths = 3;
+  // A remaining dollar budget until 2026-10-28. A task's budget is token caps by kind now, and
+  // the gateway checks them before it submits a turn (``task_submit.check_budget``).
+  reserved 4;
+  reserved "max_budget_usd";
+}
+
+message SubmitUserPromptResponse {
+  // Freshly-minted prompt request id (uuid4 hex).  The caller (api-
+  // gateway WS handler) uses it to subscribe to
+  // ``agent-gateway.StreamPromptEvents`` and to address subsequent
+  // Cancel/Answer calls for this turn.
+  string prompt_request_id = 1;
+}
+
+message AnswerPermissionRequest {
+  string task_id = 1;
+  // Original prompt request id (selects the in-flight turn).
+  string prompt_request_id = 2;
+  // Permission request id from the runner's earlier ``permission_request``
+  // event.
+  string request_id = 3;
+  // "allow" or "deny".  Anything else → ``INVALID_ARGUMENT``.
+  string decision = 4;
+}
+
+// What became of one control frame addressed to a live runner.
+//
+// The split between NO_LISTENER and UNREACHABLE is load-bearing and mirrors
+// ``AgentDispatchNeverStarted`` vs ``AgentDispatchLost`` on the turn-dispatch
+// path: only a verdict the AGENT produced proves nobody is waiting.  A caller
+// may turn an undelivered answer into a fresh turn ONLY on NO_LISTENER — on
+// UNREACHABLE the runner may still be alive and parked on that very question,
+// and a fresh turn would put a second worker into the same stand.
+enum DeliveryOutcome {
+  DELIVERY_OUTCOME_UNSPECIFIED = 0;
+  // The agent handed the frame to the runner executing this turn.
+  DELIVERY_OUTCOME_DELIVERED = 1;
+  // The agent answered, and said no runner is executing this turn: PROVEN
+  // that nobody was waiting for the frame.
+  DELIVERY_OUTCOME_NO_LISTENER = 2;
+  // No task / no workflow / the task is not in a state that runs turns.
+  DELIVERY_OUTCOME_TASK_GONE = 3;
+  // Council could not reach agent-gateway or the VM: it is UNKNOWN whether
+  // a runner is waiting.
+  DELIVERY_OUTCOME_UNREACHABLE = 4;
+}
+
+message AnswerPermissionResponse {
+  DeliveryOutcome outcome = 1;
+  // Human-readable cause, non-empty on every non-delivered outcome.  Rides to
+  // the person as the body of the error they read, so it must be a sentence,
+  // not a status code.
+  string detail = 2;
+}
+
+message AnswerQuestionRequest {
+  string task_id = 1;
+  string prompt_request_id = 2;
+  // Question id from the runner's earlier ``question_raised`` event.
+  string question_id = 3;
+  // Free-form user text.  Empty allowed.
+  string answer = 4;
+}
+
+message AnswerQuestionResponse {
+  DeliveryOutcome outcome = 1;
+  string detail = 2;
+}
+
+message CancelTurnRequest {
+  string task_id = 1;
+  string prompt_request_id = 2;
+}
+
+message CancelTurnResponse {
+  DeliveryOutcome outcome = 1;
+  string detail = 2;
+}
+
+// --- MR lifecycle (P8.5, T8.5) ---
+
+message SignalMrCreatedRequest {
+  // Task whose ``TaskLifecycleWorkflow`` should advance ``active → submitted``.
+  string task_id = 1;
+}
+
+message SignalMrCreatedResponse {
+  // True when the signal was accepted by Temporal.  False when the
+  // workflow had already terminated (best-effort — the persisted task
+  // row keeps ``status='submitted'`` regardless).
+  bool delivered = 1;
+}
+
+// --- Dev-server preview (T10.4.d) ---
+
+message StartDevServerRequest {
+  // Task whose dev-server should start.
+  string task_id = 1;
+  // VM the dev-server runs on.
+  string vm_id = 2;
+  // Command line (e.g. ``npm run dev``).  Subject to agent's
+  // whitelist (T10.4.a).
+  string command = 3;
+  // Optional environment variables for the subprocess.  C-2 contract
+  // (T10.4.c.2.a): if ``PORT`` is present it MUST equal the allocated
+  // port; otherwise omit and let Council own port allocation.
+  map<string, string> env = 4;
+}
+
+message StartDevServerResponse {
+  // Deterministic Temporal workflow id (``dev-server-start-<task_id>``).
+  // Caller can read execution status via Temporal UI / SDK; the
+  // user-visible state lives in ``state-service.GetDevServer``.
+  string workflow_id = 1;
+}
+
+message StopDevServerRequest {
+  string task_id = 1;
+  string vm_id = 2;
+}
+
+message StopDevServerResponse {
+  // Deterministic Temporal workflow id (``dev-server-stop-<task_id>``).
+  string workflow_id = 1;
+}
+
+// --- Toolkit update (T-VMU) ---
+
+message UpdateToolkitRequest {
+  // VM whose council-agent toolkit should be updated.
+  string vm_id = 1;
+  // Operator user id, threaded into the ``audit_log`` row so the update
+  // timeline shows who triggered it.  Mirrors SetDeveloperVMHost.
+  string actor_id = 2;
+  // The bundle id to update toward — the latest, as api-gateway read it
+  // from the manifest.  Stamped onto ``requested_bundle_id`` and used by
+  // the workflow to detect success (installed_bundle_id == target).  The
+  // root updater re-reads the manifest authoritatively; this is the
+  // workflow's success oracle + the agent's logging hint.
+  string target_bundle_id = 3;
+}
+
+message UpdateToolkitResponse {
+  // Deterministic Temporal workflow id (``toolkit-update-<vm_id>``).
+  // Caller correlates via Temporal; user-visible state lives in
+  // ``state-service.GetDeveloperVM.update_status``.
+  string workflow_id = 1;
+}
+
+// --- Task-local analysis (T11.5.c.2.c) ---
+
+message StartTaskAnalysisRequest {
+  // Task whose work-tree should be analysed.
+  string task_id = 1;
+  // Project the task belongs to (delta-vs-main reads this project's
+  // main-branch smells from the graph).
+  string project_id = 2;
+  // VM the task lives on — the agent there ships the work-tree snapshot.
+  string vm_id = 3;
+  // Languages to analyse (lowercased).  Empty → the pipeline auto-detects
+  // from file extensions.
+  repeated string languages = 4;
+  // The task's base commit (``task.base_commit`` from CloneRepo).  Carried
+  // into the cached report for provenance.
+  string base_commit = 5;
+}
+
+message StartTaskAnalysisResponse {
+  // Deterministic Temporal workflow id (``task-analysis-<task_id>``).
+  // Caller correlates with Temporal observability; the result lands in
+  // task-workspace-service's cache and is read via GetTaskAnalysisReport.
+  string workflow_id = 1;
+}
+
+message GetTaskAnalysisStatusRequest {
+  // Task whose analysis workflow state is queried.
+  string task_id = 1;
+}
+
+message GetTaskAnalysisStatusResponse {
+  // One of: ``running`` (in flight), ``completed`` (workflow finished OK),
+  // ``failed`` (failed / canceled / terminated / timed out), or
+  // ``not_found`` (no analysis workflow exists for this task — never run,
+  // or history already purged).
+  string status = 1;
+}
+
+// --- Branch graph (ADR-061, B1.5.b) ---
+
+message SyncProjectBranchesRequest {
+  // Project whose repositories should be re-read.
+  string project_id = 1;
+  // How long the server may wait for the sweep before answering
+  // ``still_running``. Zero means "server picks" — proto3 cannot tell an
+  // unset field from a literal 0, and a zero taken at face value would
+  // report every sweep as still running the instant it started.
+  int32 timeout_seconds = 2;
+  // Identity of the user who pressed the button. Same owner-token model as
+  // ``StartAnalysisRequest.user_id`` (ADR-024 §3): the project OWNER's forge
+  // token is used to list merge requests, and this is only the fallback when
+  // the owner has none. Empty for system callers.
+  string user_id = 3;
+  // Follow THIS run of the pass instead of starting or joining one (ADR-168). A caller told
+  // `still_running` asks again with the `run_id` it was given. Without it, asking again after
+  // the pass had died STARTED a new pass, and the screen went on saying "still running" about
+  // a run that no longer existed — it could never learn that the first one failed.
+  string follow_run_id = 4;
+}
+
+message SyncProjectBranchesResponse {
+  // Repositories the graph accepted a report for.
+  int32 repos_synced = 1;
+  int32 branches_upserted = 2;
+  int32 edges_written = 3;
+  int32 marked_deleted = 4;
+  // Repositories whose report the graph REFUSED (an empty report against a
+  // non-empty graph — an unreadable clone looks exactly like a repository
+  // with no branches, and acting on it would archive everything). Named, not
+  // logged: refusing silently is what makes a wrong picture look right.
+  repeated string refused = 5;
+  // Repositories that failed outright. One failure costs one repository.
+  repeated string errors = 6;
+  // The sweep outlived the budget and is still running. Not an error — the
+  // counters above are simply not final yet.
+  bool still_running = 7;
+  // Deterministic workflow id, for correlating with Temporal.
+  string workflow_id = 8;
+  // Branch overlays this sweep rebuilt, and what it did NOT take: held back by
+  // the per-sweep budget (deferred, the next sweep takes them) or outside the
+  // activity window with nobody asking (dormant). Reported because a sweep that
+  // refreshed 5 of 90 and says only "5" reads as "the project has 5 branches
+  // that lag" — the silent-cap failure this project has already paid for twice.
+  // ORDERED and FINISHED, not one number for both (audit AF-256): a rebuild that failed is
+  // in `errors` and is not subtracted from `overlays_ordered`, so the two together are the
+  // only way to see that a pass asked for ninety and completed five.
+  int32 overlays_ordered = 9;
+  int32 overlays_deferred = 10;
+  int32 overlays_dormant = 11;
+  int32 overlays_rebuilt = 12;
+  // Stale, but the branch is merged or was never seen in a clone: not work, never ordered.
+  int32 overlays_inactive = 14;
+  // Nothing to sweep — the project holds no repositories (audit AF-255). Not an error, and
+  // not the same as a clean sweep that found nothing.
+  bool nothing_to_sweep = 13;
+  // Branches the inference budget did not reach, and whether every repository was written.
+  // A repository with pending branches is deliberately NOT written: a map missing parents
+  // would overwrite real ones with nothing. Neither field is an error — they are what makes
+  // "too large for one pass, making progress" distinguishable from "fails every hour".
+  int32 branches_pending = 15;
+  bool converged = 16;
+  // The run this answer is about — started, joined or followed. Hand it back as
+  // `follow_run_id` to keep asking about the same pass (ADR-168).
+  string run_id = 17;
+  // The pass FAILED, and `failure` is the sentence its journal row carries. Apart from
+  // `still_running`, and apart from a pass that finished with per-repository `errors`: a failed
+  // pass counted nothing, so every counter above is zero because nothing reached it. Before this
+  // field a pass that died during the wait left the RPC as an unhandled error, which the screen
+  // could only read as having lost track of a pass that "goes on".
+  bool failed = 18;
+  string failure = 19;
+  // What the pass repaired and what it left for later, the same four counters its journal row
+  // carries (ADR-167, ADR-168): anchors re-admitted onto their branch's current incarnation,
+  // stale anchors it could not decide, deletions it deferred because the branch mirror could not
+  // vouch the branch was gone, and content-merge checks it left for the next pass. `optional`,
+  // because absent means NOT MEASURED — a still-running, failed or never-reached pass — and a 0
+  // would claim a pass checked and found nothing.
+  optional int32 anchors_readmitted = 20;
+  optional int32 anchors_undecided = 21;
+  optional int32 deletions_deferred = 22;
+  optional int32 content_merges_unchecked = 23;
+}
+
+// --- Seed the knowledge base from repository history (AM-11.3, audit AF-3) ---
+
+message PurgeProjectRequest {
+  string project_id = 1;
+  // "delete" | "clear"; anything else is refused.
+  string kind = 2;
+  // Who asked (user id), for the project's purge record and the archive.
+  string requested_by = 3;
+}
+
+message PurgeProjectResponse {
+  // Deterministic workflow id (`project-purge-<project_id>`).
+  string workflow_id = 1;
+  // False when a purge of this project was already running and this call attached to it.
+  bool started = 2;
+}
+
+message PurgeOrphanScopeRequest {
+  // The id the orphan sweep reported — a project that no longer exists.
+  string project_id = 1;
+  // Who decided (user id), for the archive.
+  string confirmed_by = 2;
+}
+
+message PurgeOrphanScopeResponse {
+  // Deterministic workflow id (`orphan-purge-<project_id>`).
+  string workflow_id = 1;
+  bool started = 2;
+}
+
+message SeedProjectKnowledgeRequest {
+  // Project whose repositories should be walked. Every forge repository of the project is
+  // covered: the project is a container of 0..N repositories (ADR-046), and the seed's
+  // first version took a single one, which is why re-running after adding a repository was
+  // the operator's problem rather than the product's.
+  string project_id = 1;
+  // Identity of the user who asked. Same owner-token model as StartAnalysisRequest.user_id
+  // (ADR-024 §3) — a fallback used only when the project owner has no forge credentials.
+  // Empty for the automatic sweep.
+  string user_id = 2;
+}
+
+message SeedProjectKnowledgeResponse {
+  // Deterministic workflow id, for correlating with Temporal and with the journal.
+  string workflow_id = 1;
+  // False when a run was already in flight and this call attached to it. The caller needs
+  // the difference: "already running" is not "started", and a button that reports both the
+  // same way teaches the operator to press it twice.
+  bool started = 2;
+  // How many forge repositories this run will walk. Zero with no error means the project
+  // has none — a local-only project has no history to seed, and that is an answer.
+  int32 repositories = 3;
+}
+
+
+// --- Suggest branch name (New Task dialog «suggest» button) ---
+
+message SuggestBranchNameRequest {
+  // The operator's task title from the New Task dialog — the only input
+  // the branch name is derived from. Empty / whitespace-only is rejected
+  // locally with INVALID_ARGUMENT.
+  string task_title = 1;
+  // How long the server may wait for the LLM before answering with an
+  // error. Zero means "server picks" (proto3 cannot tell an unset field
+  // from a literal 0).
+  int32 timeout_seconds = 2;
+  // Identity of the user who pressed the button. Audit only — the LLM
+  // run needs no owner token (it writes nothing, reads nothing). The
+  // servicer records it in its completed/timeout/failed log lines so the
+  // spend is attributable; the task title is never logged alongside it.
+  string user_id = 3;
+}
+
+message SuggestBranchNameResponse {
+  // The drafted branch name, exactly as the runner produced it (whitespace
+  // stripped, wrapping code fence removed, multi-line output reduced to the
+  // first non-empty line). The UI normalizes it into a valid git ref before
+  // filling the editable new-branch input — the operator can still edit it.
+  string branch_name = 1;
+}
+
+message CheckClaudeConnectionRequest {
+  // Who pressed the button. Audit only — the check writes nothing.
+  string user_id = 1;
+  // How long the server may wait for the check. Zero means "server picks"
+  // (the shared CONNECTION_CHECK_BUDGET_SECONDS).
+  int32 timeout_seconds = 2;
+}
+
+message CheckClaudeConnectionResponse {
+  // answered | not_answered | account_limit
+  // (ai_council_shared.agent_job_contract.CONNECTION_CHECK_VERDICTS).
+  string verdict = 1;
+  // The words that ended a run no model answered; empty when one did.
+  string reason = 2;
+  // The models the address said answered (message.model).
+  repeated string answered_by = 3;
+  // ANTHROPIC_BASE_URL the CLI was given, without userinfo and query;
+  // empty — Anthropic itself.
+  string base_url = 4;
+  // The first line `claude --version` printed; empty when it could not be read.
+  string cli_version = 5;
+  // Why the version could not be read; empty when it was.
+  string cli_version_problem = 6;
+  // How long the model call took.
+  double seconds = 7;
+  // The host process whose `claude` was asked: agent-job-worker.
+  string process = 8;
+}
+
+// Ask whether Council can resolve commits in the review clone of one repository.
+//
+// `project_id` and `repo_id` are SEGMENTS of a path the service composes, never
+// a directory: nothing a caller sends may name the analysis clone, and the
+// composition is what makes that unexpressible rather than forbidden.
+message ResolveReviewBasesRequest {
+  string project_id = 1;
+  string repo_id = 2;
+  // Retired 2026-09-22. The caller's own remote used to be the fetch address, so a
+  // local project whose checkout names a private forge asked that forge,
+  // anonymously, for a commit sitting in the mounted tree. Where a repository lives
+  // is the repository row Council keeps, read by the orchestrator itself.
+  reserved 3;
+  reserved "remote";
+  repeated string wanted = 4;
+}
+
+// Four states, and the middle two are the whole point.
+//
+// A base that is ABSENT from the remote and a base that is merely DEEPER than
+// the current fetch give `cat-file` the same emptiness, and only the second is
+// fixed by digging further. Collapsing them would report our shallow clone as
+// the developer's bad sha — correct-sounding and useless. The fourth is a
+// repository nobody could fetch at all, and its repair is in the project.
+message ResolveReviewBasesResponse {
+  // The subset of `wanted` git actually found. Empty with both reasons empty
+  // means the caller asked for nothing.
+  repeated string resolvable = 1;
+  // Non-empty when the clone was deepened to its limit and the commits still
+  // did not appear. The LIMIT is named in the text, because "not found" without
+  // it cannot be acted on.
+  string unresolved_reason = 2;
+  // Non-empty when git could not be asked at all. Distinct from the above: an
+  // empty string here means git ANSWERED, which is what separates "we looked"
+  // from "we could not look".
+  string unreadable_reason = 3;
+  // Whether the clone had to grow to answer. A cost signal, never a verdict.
+  bool deepened = 4;
+  // Non-empty when Council has no address to fetch this repository from — the
+  // project holds no repository under that id, a local one has no recorded path,
+  // a forge one has no clone URL, or the project has no owner to fetch as. Its
+  // OWN field rather than `unreadable_reason`: that one sends a reader to OUR
+  // clone, this one to the project's configuration, and git is never asked.
+  string unaddressable_reason = 5;
+}
+
+// --- Defect fix commits (DF-7.5) ---
+
+message FindDefectFixCommitsRequest {
+  string project_id = 1;
+  // The reader's measured branch; "*" reads every branch; empty when nothing was measured.
+  string branch = 2;
+  // `git merge-base HEAD <default branch>` measured by the reader's hook (ADR-233); read when the
+  // branch is not in Council's clone.
+  string base = 3;
+  // Short ids — the first 8 characters of each defect FQN's hash.
+  repeated string defect_ids = 4;
+}
+
+// One commit whose message says it fixes at least one of the defects asked about.
+message DefectFixCommit {
+  string repo_id = 1;
+  string sha = 2;
+  string subject = 3;
+  repeated string defect_ids = 4;
+}
+
+// What was searched in one repository of the project, or why nothing was.
+message DefectFixRepository {
+  string repo_id = 1;
+  string repo_name = 2;
+  // The revision read, said to a person: "branch X", "your base …", "the default branch …", "every branch".
+  string searched = 3;
+  // The clone carries truncated history: an absent commit may lie beyond its boundary.
+  bool shallow = 4;
+  // Empty means git answered.
+  string reason = 5;
+}
+
+message FindDefectFixCommitsResponse {
+  repeated DefectFixCommit commits = 1;
+  repeated DefectFixRepository repositories = 2;
+  // More commits matched than one answer names (`FIX_COMMITS_MAX`).
+  bool cut = 3;
+  // The project could not be read (gone, or its repositories carry no id).
+  string problem = 4;
+  // The search could not be asked at all: Temporal unreachable, or it outlived its budget.
+  string unreadable_reason = 5;
+}

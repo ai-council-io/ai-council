@@ -1,0 +1,23 @@
+[project]
+name = "ai-council-proto"
+version = "0.1.0"
+description = "Generated betterproto stubs for AI Council gRPC services"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+# RUNTIME ONLY: the generated stubs need the betterproto runtime to (de)serialize
+# messages — NOT the ``[compiler]`` extra (grpcio-tools / jinja2), which is only
+# for regenerating stubs via scripts/gen-proto.sh. Pulling the compiler at runtime
+# bloated every service bundle AND broke the offline toolkit-update venv build
+# (betterproto[compiler] is not in the manifest's wheel closure). The compiler
+# lives in the workspace dev-dependencies instead.
+dependencies = [
+    "betterproto>=2.0.0b7",
+    "grpclib>=0.4",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ai_council_proto"]

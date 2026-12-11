@@ -1,0 +1,22 @@
+{
+  "session_id": "01a21cb6-7d2a-7081-8c77-c18f0b6a0f38",
+  "turn_id": "01a21cb6-7d3a-7571-91c3-9b4088becbb0",
+  "transcript_path": "/work/home/.codex/sessions/2026/11/27/rollout-2026-11-27T14-14-11-01a21cb6-7d2a-7081-8c77-c18f0b6a0f38.jsonl",
+  "cwd": "/work/cwd",
+  "hook_event_name": "PostToolUse",
+  "model": "gpt-5.5",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "mcp__ai_council__list_knowledge",
+  "tool_input": {
+    "name_match": "services/graph-service"
+  },
+  "tool_response": {
+    "content": [
+      {
+        "type": "text",
+        "text": "PROBE-KB-ANSWER about {\"name_match\": \"services/graph-service\"}"
+      }
+    ]
+  },
+  "tool_use_id": "call_kb"
+}

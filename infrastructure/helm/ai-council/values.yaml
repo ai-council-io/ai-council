@@ -1,0 +1,145 @@
+global:
+  image:
+    registry: ghcr.io/ai-council
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
+
+api-gateway:
+  enabled: true
+  replicaCount: 2
+  image:
+    name: api-gateway
+  service:
+    port: 8000
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+graph-service:
+  enabled: true
+  replicaCount: 1
+  image:
+    name: graph-service
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+# Validates knowledge bodies on write against the same mermaid the UI renders with
+# (ADR-054). The only Node service in the stack, deliberately: mermaid's grammar is
+# JS, so any other validator would drift from the renderer and start lying.
+# Disable it and bodies are still stored — stamped `unvalidated`, never passed off
+# as checked.
+diagram-validator:
+  enabled: true
+  replicaCount: 1
+  image:
+    name: diagram-validator
+  service:
+    port: 8080
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      # jsdom + the mermaid bundle sit resident; below ~256Mi the parse OOMs.
+      memory: 512Mi
+
+vector-service:
+  enabled: true
+  replicaCount: 1
+  image:
+    name: vector-service
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+state-service:
+  enabled: true
+  replicaCount: 1
+  image:
+    name: state-service
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+orchestrator:
+  enabled: true
+  replicaCount: 1
+  image:
+    name: orchestrator
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+rag-service:
+  enabled: true
+  replicaCount: 1
+  image:
+    name: rag-service
+  resources:
+    requests:
+      cpu: 500m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+parser-service:
+  enabled: true
+  replicaCount: 1
+  image:
+    name: parser-service
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+analysis-worker:
+  enabled: true
+  replicaCount: 2
+  image:
+    name: analysis-worker
+  resources:
+    requests:
+      cpu: 500m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+mcp-server:
+  enabled: true
+  replicaCount: 1
+  image:
+    name: mcp-server
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi

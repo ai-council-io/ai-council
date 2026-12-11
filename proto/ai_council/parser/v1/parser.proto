@@ -1,0 +1,127 @@
+syntax = "proto3";
+
+package ai_council.parser.v1;
+
+import "ai_council/common/v1/types.proto";
+
+// Service that parses source code into AST nodes and edges.
+service ParserService {
+  // Parse a single file.
+  rpc ParseFile(ParseFileRequest) returns (ParseFileResponse);
+
+  // Parse a whole project, streaming progress.
+  rpc ParseProject(ParseProjectRequest) returns (stream ParseProjectResponse);
+
+  // Read a source-code snippet by its coordinates in a file.
+  rpc ReadSourceSnippet(ReadSourceSnippetRequest) returns (ReadSourceSnippetResponse);
+
+  // grep-like text search over the project's files.
+  rpc CodeSearch(CodeSearchRequest) returns (CodeSearchResponse);
+}
+
+message ParseFileRequest {
+  string file_path = 1;
+  string language = 2;
+  string project_id = 3;
+}
+
+message ParseFileResponse {
+  ai_council.common.v1.FQN fqn = 1;
+  repeated ASTNode nodes = 2;
+  repeated ASTEdge edges = 3;
+}
+
+// A node of the abstract syntax tree.
+message ASTNode {
+  ai_council.common.v1.FQN fqn = 1;
+  string kind = 2;
+  string name = 3;
+  string file_path = 4;
+  int32 start_line = 5;
+  int32 end_line = 6;
+  map<string, string> properties = 7;
+}
+
+// An edge between AST nodes.
+message ASTEdge {
+  ai_council.common.v1.FQN source_fqn = 1;
+  ai_council.common.v1.FQN target_fqn = 2;
+  string kind = 3;
+  map<string, string> properties = 4;
+}
+
+message ParseProjectRequest {
+  string project_path = 1;
+  string project_id = 2;
+  repeated string languages = 3;
+}
+
+// A project parsing progress event.
+message ParseProjectResponse {
+  string file_path = 1;
+  ParseStatus status = 2;
+  string error_message = 3;
+  int32 nodes_count = 4;
+}
+
+message ReadSourceSnippetRequest {
+  string project_path = 1;   // Absolute path to project root (e.g. /projects/huge-crm).
+  string file_path = 2;      // Relative path within project (e.g. src/foo/bar.php).
+  int32 start_line = 3;      // 1-based start line.
+  int32 loc = 4;             // Lines of code (entity size). 0 = read to end of file.
+  int32 max_lines = 5;       // Caller's hard cap. 0 = no cap beyond the entity itself.
+}
+
+message ReadSourceSnippetResponse {
+  string content = 1;        // Source code text.
+  int32 lines_returned = 2;  // Actual number of lines returned.
+  // Lines the entity spans in the file, before max_lines capping.
+  // lines_returned < total_lines means the snippet is truncated — surface
+  // that, never cut silently.
+  int32 total_lines = 3;
+}
+
+// Parse status of a file.
+enum ParseStatus {
+  PARSE_STATUS_UNSPECIFIED = 0;
+  PARSE_STATUS_PARSING = 1;
+  PARSE_STATUS_PARSED = 2;
+  PARSE_STATUS_FAILED = 3;
+}
+
+message CodeSearchRequest {
+  string project_path = 1;   // Absolute path to project root (e.g. /projects/foo).
+  // Literal text by default (escaped before compilation); Python regex when
+  // regex=true. Case sensitivity is governed by case_mode.
+  string pattern = 2;
+  string glob = 3;           // File glob (e.g. "*.py", "*"). Empty -> "*.py".
+  int32 limit = 4;           // Max matches; 0 -> default (50).
+  int32 context_lines = 5;   // Lines of context (0..5).
+  bool regex = 6;            // Treat pattern as a Python regex instead of literal text.
+  // "" | "smart" | "sensitive" | "insensitive". Empty -> "smart": all-lowercase
+  // pattern matches case-insensitively, any uppercase char makes it sensitive.
+  string case_mode = 7;
+  int32 max_matches_per_file = 8;  // Cap matches emitted per file; 0 -> no cap.
+}
+
+message CodeSearchMatch {
+  string file_path = 1;      // Path relative to project root.
+  int32 line_number = 2;     // 1-based.
+  string line_content = 3;
+  repeated string context = 4;
+}
+
+// A file whose matches were suppressed by max_matches_per_file.
+message CodeSearchFileCap {
+  string file_path = 1;      // Path relative to project root.
+  int32 total_matches = 2;   // All matches found in the file.
+  int32 shown_matches = 3;   // Matches actually returned.
+}
+
+message CodeSearchResponse {
+  repeated CodeSearchMatch matches = 1;
+  bool truncated = 2;
+  // One of "" (completed), "limit", "max_files", "max_bytes", "max_walltime".
+  string truncation_reason = 3;
+  repeated CodeSearchFileCap capped_files = 4;
+}

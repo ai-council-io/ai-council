@@ -1,0 +1,110 @@
+syntax = "proto3";
+
+package ai_council.common.v1;
+
+// Fully Qualified Name — the identifier shared by every store.
+message FQN {
+  string value = 1;
+}
+
+// A reference to a project.
+message ProjectRef {
+  string id = 1;
+  string name = 2;
+}
+
+// A reference to a file.
+message FileRef {
+  string path = 1;
+  string language = 2;
+  int64 size_bytes = 3;
+}
+
+// Pagination parameters of a request.
+message Pagination {
+  int32 page = 1;
+  int32 page_size = 2;
+}
+
+// Pagination metadata of a response.
+message PaginatedResponse {
+  int32 total = 1;
+  int32 page = 2;
+  int32 page_size = 3;
+}
+
+// The tenant lens of a read request (ADR-041, ADR-065).
+//
+// It exists precisely because "empty" and "every tenant" must be DIFFERENT
+// values. While the filter was a bare `string company_id`, the value a lost
+// variable produces BY ITSELF (the proto3 default, the result of `x or ""`, a
+// forgotten field) meant "show every company" on the wire — the default
+// contract handed out other tenants' data, and every check above it was
+// compensating for that.
+//
+// Exactly one of the two fields must be set. With neither, the reader REFUSES
+// (INVALID_ARGUMENT) rather than returning everything or nothing: an empty
+// answer would pass a failure off as the fact "this company has nothing".
+//
+// Read and build it only through `ai_council_shared.tenant_scope` —
+// `scope_for_company()` / `scope_every_company()` / `company_filter()`.
+message TenantScope {
+  // Read this company only.
+  string company_id = 1;
+  // A deliberate cross-tenant pass: a system sweep, or a platform admin who
+  // ASKED for it. Never a default.
+  bool all_companies = 2;
+}
+
+// Error details.
+message ErrorDetail {
+  int32 code = 1;
+  string message = 2;
+  map<string, string> metadata = 3;
+}
+
+// A timestamp (the google.protobuf.Timestamp shape without the external dependency).
+message Timestamp {
+  int64 seconds = 1;
+  int32 nanos = 2;
+}
+
+// --------------------------------------------------------------------------
+// Declared degradation (AM-1.6.b-1).
+//
+// Lives HERE rather than in rag/v1 because the rule it encodes is not one
+// service's: `brief_me_on`, `check_conventions_before_editing`,
+// `find_similar_implementations` and `EnrichTaskDiff` all answer in parts, all
+// degrade part by part, and a second copy of this message is how the two halves
+// of one contract start drifting. The renderer that turns markers into words is
+// likewise single (`mcp_server.tools.formatters.fmt_degraded`), and the producer
+// side is `ai_council_shared.degradation`.
+// --------------------------------------------------------------------------
+
+// A part of an answer that could not be read (ADR-054's `unvalidated` stamp,
+// applied to reads instead of writes).
+//
+// Every fetch behind `brief_me_on` and `check_conventions_before_editing` is
+// individually non-fatal: one unreachable section must not fail the whole
+// answer. The cost of that resilience was that a failed read looked exactly
+// like an empty result, so "no conventions apply to this file" was returned
+// when the truth was "the conventions could not be read". That is the inverse
+// of the project's own rule that an empty result is a fact — here the system
+// was presenting a failure AS a fact.
+//
+// A non-empty `degraded` therefore means: this answer is INCOMPLETE, and an
+// empty section named here is a failure, not a fact. Callers must surface it
+// rather than treating the answer as authoritative.
+message DegradedSource {
+  // Which section could not be read, named after the section itself —
+  // "conventions", "knowledge", "dependencies", "arch_group", "resolve" and so on.
+  // The set is OPEN and deliberately not enumerated here: every reader behind
+  // brief_me_on / check_conventions_before_editing mints its own name, and a list in
+  // this comment could only ever be a copy that goes stale. Readers must treat an
+  // unknown kind as "a section named this could not be read", never skip it.
+  string kind = 1;
+  // The fqn or path the read was for, when the failure was scoped to one.
+  string target = 2;
+  // Short reason. Message only — never a stack trace, and never a secret.
+  string detail = 3;
+}

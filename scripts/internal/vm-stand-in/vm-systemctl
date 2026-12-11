@@ -1,0 +1,55 @@
+#!/bin/bash
+# systemctl for a smoke leg's stand-in developer VM: a container runs no systemd.
+#
+# install-council-agent.sh ends with `systemctl enable --now council-agent` and `systemctl restart
+# council-agent`; here those start the agent from its INSTALLED unit through run_unit.py, the way
+# systemd reads it — user, environment files, ExecStartPre=+ (the boot guard), ExecStart. A leg
+# restarts it the same way after it edits the agent's config. Every other unit (the updater's .path)
+# and every other verb has nothing to do in a container that runs one agent, and succeeds.
+set -u
+
+# run_unit.py beside this file in the tree, mounted into the VM at /vm-stand-in.
+STAND_IN="${VM_STAND_IN:-/vm-stand-in}"
+PIDFILE=/run/council-agent.pid
+
+is_agent() { [ "${1%.service}" = "council-agent" ]; }
+
+running() { [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
+
+stop_agent() {
+    if running; then
+        kill "$(cat "$PIDFILE")" 2>/dev/null || true
+        for _ in $(seq 1 50); do running || break; sleep 0.1; done
+    fi
+    rm -f "$PIDFILE"
+}
+
+start_agent() {
+    stop_agent
+    setsid nohup python3 "$STAND_IN/run_unit.py" /etc/systemd/system/council-agent.service \
+        >> /var/log/council-agent.log 2>&1 < /dev/null &
+    echo $! > "$PIDFILE"
+}
+
+verb="${1:-}"
+shift || true
+now=0
+units=()
+for arg in "$@"; do
+    case "$arg" in
+        --now) now=1 ;;
+        -*) ;;
+        *) units+=("$arg") ;;
+    esac
+done
+
+for unit in "${units[@]:-}"; do
+    is_agent "$unit" || continue
+    case "$verb" in
+        enable) [ "$now" -eq 1 ] && start_agent ;;
+        start | restart) start_agent ;;
+        stop | disable) stop_agent ;;
+        is-active) running || exit 3 ;;
+    esac
+done
+exit 0

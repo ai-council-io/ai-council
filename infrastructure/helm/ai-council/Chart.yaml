@@ -1,0 +1,34 @@
+apiVersion: v2
+name: ai-council
+description: AI Council - Architecture Analysis Platform
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+dependencies:
+  - name: api-gateway
+    version: "0.1.0"
+    condition: api-gateway.enabled
+  - name: graph-service
+    version: "0.1.0"
+    condition: graph-service.enabled
+  - name: vector-service
+    version: "0.1.0"
+    condition: vector-service.enabled
+  - name: state-service
+    version: "0.1.0"
+    condition: state-service.enabled
+  - name: orchestrator
+    version: "0.1.0"
+    condition: orchestrator.enabled
+  - name: rag-service
+    version: "0.1.0"
+    condition: rag-service.enabled
+  - name: parser-service
+    version: "0.1.0"
+    condition: parser-service.enabled
+  - name: analysis-worker
+    version: "0.1.0"
+    condition: analysis-worker.enabled
+  - name: mcp-server
+    version: "0.1.0"
+    condition: mcp-server.enabled

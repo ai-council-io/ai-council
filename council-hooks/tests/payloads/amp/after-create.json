@@ -1,0 +1,21 @@
+{
+  "hook_event_name": "tool.result",
+  "session_id": "T-0f3a2b1c-4d5e-6f70-8192-a3b4c5d6e7f8",
+  "cwd": "/work",
+  "event": {
+    "thread": {
+      "id": "T-0f3a2b1c-4d5e-6f70-8192-a3b4c5d6e7f8"
+    },
+    "toolUseID": "toolu_02",
+    "tool": "create_file",
+    "input": {
+      "path": "/work/new.md",
+      "content": "hello\n"
+    },
+    "status": "done",
+    "output": "Successfully created file",
+    "files": [
+      "/work/new.md"
+    ]
+  }
+}

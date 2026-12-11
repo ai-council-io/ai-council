@@ -1,0 +1,13 @@
+[ok] Goose: <work>/home/.agents/plugins/ai-council/hooks/hooks.json: Council's hooks (self-update, agent-telemetry, cleanup-dedup, install-status, update-notice, session-link, reanalyze, completion-check, finish-analysis, knowledge-render-report) registered
+[ok] Goose: <work>/home/.config/goose/config.yaml: the ai-council server written
+[ok] Goose: <work>/home/.agents/skills/ai-council: the skill linked
+[ok] Goose: <work>/home/.config/goose/.goosehints: written
+  - Goose (directory <work>/home/.config/goose): Council installed hooks, mcp, skill, rules
+      hooks     <work>/home/.agents/plugins/ai-council/hooks/hooks.json (self-update, agent-telemetry, cleanup-dedup, install-status, update-notice, session-link, reanalyze, completion-check, finish-analysis, knowledge-render-report)
+      MCP       <work>/home/.config/goose/config.yaml (extensions.ai-council)
+      skill     <work>/home/.agents/skills/ai-council
+      rules     <work>/home/.config/goose/.goosehints (the AI Council block)
+      Council's functions here: 3 of 8 work
+      work partly: Session activity in Council
+      not in Goose — it has no way for them: Knowledge about files, Documentation reminder
+      not yet in Goose — Council has not established them there: Project rules, Knowledge base first

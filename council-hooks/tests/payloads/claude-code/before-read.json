@@ -1,0 +1,17 @@
+{
+  "session_id": "530bf75a-1138-4144-b9f5-98a5b68c0100",
+  "transcript_path": "/work/home/.claude/projects/-work-cwd/530bf75a-1138-4144-b9f5-98a5b68c0100.jsonl",
+  "cwd": "/work/cwd",
+  "scratchpad_dir": "/work/scratch",
+  "prompt_id": "8eb33f8e-f066-4efd-abac-20391a2722a8",
+  "permission_mode": "bypassPermissions",
+  "effort": {
+    "level": "xhigh"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Read",
+  "tool_input": {
+    "file_path": "/work/cwd/probe.txt"
+  },
+  "tool_use_id": "toolu_01X7zkpR9rgTmADePLLpL5Zy"
+}

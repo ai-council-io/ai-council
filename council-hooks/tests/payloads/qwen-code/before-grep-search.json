@@ -1,0 +1,16 @@
+{
+  "session_id": "2aa34461-0901-4a00-8d20-3a51b9e34413",
+  "transcript_path": "/work/home/.qwen/projects/-work-cwd/chats/2aa34461-0901-4a00-8d20-3a51b9e34413.jsonl",
+  "cwd": "/work/cwd",
+  "hook_event_name": "PreToolUse",
+  "timestamp": "2026-11-27T11:18:45.002Z",
+  "permission_mode": "yolo",
+  "prompt_id": "2aa34461-0901-4a00-8d20-3a51b9e34413########0",
+  "tool_name": "grep_search",
+  "tool_input": {
+    "pattern": "x",
+    "path": "sub"
+  },
+  "tool_use_id": "toolu_1795778325002_tkh7smzt3",
+  "tool_call_id": "call_4"
+}

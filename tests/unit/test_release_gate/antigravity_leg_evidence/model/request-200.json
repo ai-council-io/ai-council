@@ -1,0 +1,72 @@
+{
+ "contents": [
+  {
+   "parts": [
+    {
+     "text": "<USER_REQUEST>\nlist the projects, then write a file\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-01T12:51:27+03:00.\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from None to Gemini 3.1 Pro (Low). No need to comment on this change if the user doesn't ask about it. If reporting what model you are, please use a human readable name instead of the exact string.\n</USER_SETTINGS_CHANGE>"
+    }
+   ],
+   "role": "user"
+  },
+  {
+   "parts": [
+    {
+     "functionCall": {
+      "args": {
+       "Arguments": {},
+       "ServerName": "ai-council",
+       "ToolName": "list_projects"
+      },
+      "id": "00000000-0000-4000-8000-000000000006",
+      "name": "call_mcp_tool"
+     },
+     "thoughtSignature": "c2tpcF90aG91Z2h0X3NpZ25hdHVyZV92YWxpZGF0b3I="
+    }
+   ],
+   "role": "model"
+  },
+  {
+   "parts": [
+    {
+     "functionResponse": {
+      "id": "00000000-0000-4000-8000-000000000006",
+      "name": "call_mcp_tool",
+      "response": {
+       "output": "Created At: 2026-12-01T12:51:27+03:00\nCompleted At: 2026-12-01T12:51:27+03:00\nThe output was large and was saved to: file:///work/antigravity/home/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-000000000007/.system_generated/steps/2/output.txt"
+      }
+     }
+    }
+   ],
+   "role": "model"
+  },
+  {
+   "parts": [
+    {
+     "functionCall": {
+      "args": {
+       "Path": "/work/antigravity/home/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-000000000007/.system_generated/steps/2/output.txt"
+      },
+      "id": "00000000-0000-4000-8000-000000000008",
+      "name": "read_file"
+     },
+     "thoughtSignature": "c2tpcF90aG91Z2h0X3NpZ25hdHVyZV92YWxpZGF0b3I="
+    }
+   ],
+   "role": "model"
+  },
+  {
+   "parts": [
+    {
+     "functionResponse": {
+      "id": "00000000-0000-4000-8000-000000000008",
+      "name": "read_file",
+      "response": {
+       "output": "Created At: 2026-12-01T12:51:27+03:00\nCompleted At: 2026-12-01T12:51:27+03:00\nShowing lines 1-60 of 60\n1: <projects count=\"1\">\n  <project id=\"00000000-0000-4000-8000-000000000001\" name=\"smoke-project\" provider=\"local\"/>\n</projects>"
+      }
+     }
+    }
+   ],
+   "role": "model"
+  }
+ ]
+}

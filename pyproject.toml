@@ -1,0 +1,211 @@
+[project]
+name = "ai-council"
+version = "0.1.0"
+description = "Architecture analysis platform with knowledge graph"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+
+[tool.uv.workspace]
+members = ["packages/*", "services/*"]
+# diagram-validator is a Node service (ADR-054) — mermaid's grammar is JS, so the
+# only validator that cannot drift from the renderer is written in JS.
+exclude = ["services/diagram-validator"]
+
+[tool.uv.sources]
+ai-council-shared = { workspace = true }
+ai-council-proto = { workspace = true }
+ai-council-plugins = { workspace = true }
+resumable-turn-stream = { workspace = true }
+# Listed here so the dev-dep `claude-bridge[service]` resolves to the
+# workspace member instead of trying to fetch from PyPI. Worker images
+# don't need this source (they target the package directly via
+# `--package claude-bridge`).
+claude-bridge = { workspace = true }
+
+[tool.uv]
+# Security floors. Each entry is the lowest version that carries the fix for a
+# CVE found by the customer's Trivy scan of the 2026-07-23 release. They live
+# here rather than in the individual services because most are TRANSITIVE — no
+# service declares starlette or urllib3 directly, so a per-service `>=` bound
+# could not reach them. A constraint applies to the whole resolution graph.
+#
+# These are floors, not pins: `uv lock` still takes the newest compatible
+# release. The floor only guarantees a future re-lock cannot silently walk back
+# onto a vulnerable version. Drop an entry once the ecosystem has moved well
+# past it and the constraint stops doing any work.
+constraint-dependencies = [
+    "cryptography>=48.0.1",      # GHSA-537c-gmf6-5ccf
+    "pyjwt>=2.13.0",             # CVE-2026-32597, CVE-2026-48526
+    "urllib3>=2.7.0",            # CVE-2026-44431, CVE-2026-44432
+    "starlette>=1.3.1",          # CVE-2026-48818, CVE-2026-54283
+    # Not a CVE fix — a compatibility floor forced by the starlette bump above.
+    # Starlette 1.x is a major release, but FastAPI has never declared an upper
+    # bound on it (every version, old and new, asks only for `starlette>=0.46.0`),
+    # so the resolver would happily pair a pre-1.x FastAPI with starlette 1.6 and
+    # only fail at runtime. Pin the floor to a FastAPI released alongside
+    # starlette 1.x instead of trusting metadata that cannot express the conflict.
+    "fastapi>=0.141.0",
+    "python-multipart>=0.0.30",  # CVE-2026-42561, CVE-2026-53539
+    "mako>=1.3.12",              # CVE-2026-41205, CVE-2026-44307
+    "pillow>=12.2.0",            # CVE-2026-25990, CVE-2026-40192, CVE-2026-42311
+    # CVE-2026-52869 / -52870 / -59950 are fixed by 1.28.1; the 2.x line is where
+    # fixes land from here, so there is no upper bound any more. The migration
+    # off 1.x is recorded in the changelog entry for this branch — the headline
+    # is that `mcp.server.fastmcp` no longer exists at all. 2.2.0 is the floor: it is
+    # the first release that frees refused, DELETEd and idle streamable-HTTP sessions
+    # (mcp-server leaked one per session-less GET on 2.0.0).
+    "mcp>=2.2.0",
+    # Not a CVE fix: 1.31.0 is the first release to publish musllinux wheels,
+    # which the Alpine base images need. Without it every Temporal-using
+    # service would compile the Rust core bridge from source at build time.
+    "temporalio>=1.31.0",
+    # Held to the SAME MINOR as the SERVER pin in docker-compose
+    # (qdrant/qdrant:v1.17.0). qdrant-client refuses more than one minor of
+    # drift and says so at connect time:
+    #   "Qdrant client version 1.17.0 is incompatible with server version 1.19.0"
+    # The integration suite surfaced that against a real Qdrant; nothing in the
+    # unit tests could — so the agreement is now a GATE, not a note:
+    # tests/unit/test_infrastructure/test_qdrant_client_matches_server.py reads
+    # both files and fails the build on drift. The constraint is upper-bounded
+    # for the same reason: `>=1.17` alone resolves to the newest release and the
+    # skew comes back silently on the next `uv lock`.
+    #
+    # Do NOT solve a server/client mismatch by lowering this below 1.15:
+    # qdrant-client < 1.15 declares ``grpcio-tools`` as a RUNTIME dependency,
+    # which drags ``setuptools`` back into every runtime image and undoes part
+    # of the CVE remediation. Measured 2026-08-11 against a release image that
+    # had neither.
+    #
+    # Moving the SERVER pin is never a bare pin change, in either direction: an
+    # existing store must be carried across by the stack's own gate
+    # (qdrant-preflight / qdrant-restore, ADR-068). qdrant 1.18 changed the
+    # on-disk encoding of ``collections/*/shard_key_mapping.json`` (empty map
+    # ``{}`` → empty sequence ``[]``); 1.19 panics on the old form, and
+    # hand-editing that file makes it start and then silently drop almost every
+    # point.
+    "qdrant-client>=1.17.0,<1.18",
+]
+dev-dependencies = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=6.0",
+    # The release gate's unit stage runs in parallel (`run-tests.sh unit`, PYTEST_WORKERS), KC-2.25.
+    # Development runs stay serial and narrow: only the tests that read what changed.
+    "pytest-xdist>=3.6",
+    # Only tests import the stock FastAPI instrumentation: it is the control showing why
+    # `ai_council_shared.telemetry.instrument_fastapi` does not use it (URL values in spans,
+    # and, in the locked 0.60b1, a 500 for every wrong method on FastAPI 0.141). No service ships it.
+    "opentelemetry-instrumentation-fastapi>=0.49b",
+    "ruff>=0.8",
+    "pyright>=1.1",
+    # The betterproto CODE-GENERATION plugin (grpcio-tools / jinja2), used only by
+    # scripts/gen-proto.sh. Kept DEV-only so it never enters a service's runtime
+    # bundle closure — ai-council-proto declares the plain runtime ``betterproto``.
+    "betterproto[compiler]>=2.0.0b7",
+    # 4.15 moved every container to ``testcontainers.community.*`` with structured wait
+    # strategies; the old import paths are shims that warn on import (ADR-122).
+    "testcontainers>=4.15",
+    "pact-python>=2.2",
+    # In-process S3 mock for integration tests of ``upload_export_bundle``
+    # activity (ADR-023 durability layer 2). Exercises boto3 wire path —
+    # key formatting, content-type, versioning — without a real S3.
+    "moto[s3]>=5.0",
+    # claude-bridge `[service]` extra (websockets / pyjwt / httpx) so a
+    # plain `uv sync --all-packages` gives a fully-typed dev venv. Worker
+    # images (T7.5) install bridge with `--frozen --no-dev --package
+    # claude-bridge` and intentionally skip dev-deps + extras — keeps
+    # the runner-core split honest on developer VMs.
+    "claude-bridge[service]",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+extend-exclude = [
+    # Generated code — regenerated from .proto files, never hand-edited: the stubs of a tree of
+    # protos, packages/<name>/src/ai_council_proto* (scripts/gen-proto.sh), at the root or deeper.
+    "packages/*/src/ai_council_proto*/**",
+    "**/packages/*/src/ai_council_proto*/**",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP", "B", "SIM", "ANN"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests can skip public return/argument type annotations: pytest discovers them
+# by name and test functions always return None. Keeping ANN on these adds noise
+# without catching real bugs. ANN401 (Any) is fine in tests where we mock freely.
+"tests/**/*.py" = ["ANN001", "ANN201", "ANN202", "ANN206", "ANN401"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+# A passed test's tmp_path goes the moment it passes; a failed one's stays to be read. The hook
+# tests copy a ~65 MB build of council-hooks into each, and a kept basetemp filled the host's disk
+# three times (knowledge/note/3f51cfea2a024eb395052b62c135e820).
+tmp_path_retention_policy = "failed"
+markers = [
+    "integration: marks tests that require Docker (testcontainers)",
+    "expects_swallowed_step: the test drives a non-critical workflow step into failure on purpose, so the swallowed-step guard must not fire for it",
+    "expects_undeclared_gateway_call: the test provokes tests/unit/gateway_double's refusal on purpose, so the ledger check must not fire for it",
+    "hook_payload_without_session: the test runs a hook without a session_id on purpose — the nameless branch is its subject — so tests/hook_invocation_gate.py must not fail it for that",
+    "hook_reads_a_shared_default: the test asks the hook library for a shared place's DEFAULT on purpose and writes nothing there, so tests/hook_invocation_gate.py must not fail its library launches for that",
+    "requirement(*numbers): the specification requirements this test checks, by number (R-KR-NN) — the link KC-2.13 reads to show which requirements no test covers",
+    "beyond_bash_3_2(why): the test's expectation needs a bash newer than 3.2 on PATH, so `run-tests.sh hooks-bash32` (the hook tests under macOS's shell) leaves it out; `why` names what 3.2 lacks",
+]
+# Each is a warning a test can only earn by being written wrong, and each once sat in every
+# run unread (232 of them on 2026-09-21, ADR-122). An error is the only form that is read.
+# None of them touches RuntimeWarning or PytestUnraisableExceptionWarning: the never-awaited
+# gate arms those per directory (tests/unit/never_awaited_gate.py), and this list must not.
+filterwarnings = [
+    # A test signing with a key PyJWT itself calls insecure. Production generates its secret
+    # (api_gateway.config._generate_jwt_secret, .env.example: token_urlsafe(32)).
+    "error::jwt.warnings.InsecureKeyLengthWarning",
+    # A class pytest was about to collect and could not — usually a production `Test*`
+    # message imported without an alias, so the test module shadows its own tests.
+    "error::pytest.PytestCollectionWarning",
+    # Per-request cookies on httpx / Starlette's TestClient: set them on the client.
+    "error:Setting per-request cookies:DeprecationWarning",
+    # A testcontainers module imported by its pre-4.15 path: import it from
+    # testcontainers.community.* instead.
+    "error:testcontainers\\.[\\w.]+ is deprecated:DeprecationWarning",
+    # testcontainers' old waiting API: give the container a wait strategy instead
+    # (`.waiting_for(LogMessageWaitStrategy(...))`).
+    "error:The (@wait_container_is_ready decorator|wait_for function|wait_for_logs function with string or callable predicates) is deprecated:DeprecationWarning",
+]
+
+[tool.pyright]
+pythonVersion = "3.11"
+venvPath = "."
+venv = ".venv"
+# Auto-generated betterproto stubs are regenerated by
+# `bash scripts/gen-proto.sh [PROTO_DIR]` from a tree of protos, into
+# packages/<name>/src/ai_council_proto*. Editing the generated
+# files is futile; if a real typing issue surfaces in a stub, fix the
+# proto contract or the generator template, not the stubs.
+exclude = [
+    "**/.venv",
+    "**/__pycache__",
+    "**/node_modules",
+    "packages/*/src/ai_council_proto*",
+    "**/packages/*/src/ai_council_proto*",
+    # Build artifacts (offline-distribution kits, wheels) — nothing to type-check,
+    # and stray .py files inside a kit must not enter the analysis set.
+    "dist",
+    # Agent worktrees: `.claude/worktrees/<agent>/` is a FULL checkout of this repository at
+    # the commit the agent started from. Measured 2026-09-17: a whole-repo run reported
+    # 3 276 errors, every one of them inside two agents' worktrees, and 0 in the tree itself —
+    # a red gate about code nobody was changing. Held by
+    # tests/unit/test_typecheck_sees_no_nested_checkout.py, which asks git where the worktrees
+    # are rather than trusting this line to name the place they live.
+    ".claude",
+]
+
+# Per-rule severity. Default is "error" for everything; we down-grade
+# parameter-name overrides because the betterproto-generated base
+# classes use the proto field name (`project_request`), but service
+# implementations use the project convention (`request`). The signature
+# is type-compatible — only the bound name differs. Real type
+# incompatibilities still raise "error" via reportIncompatibleVariableOverride
+# and the standard signature-shape rules.
+reportIncompatibleMethodOverride = "warning"

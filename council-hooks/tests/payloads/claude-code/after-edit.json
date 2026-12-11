@@ -1,0 +1,24 @@
+{
+  "session_id": "45fbb8b8-b414-4819-8795-0ca65bf996ea",
+  "transcript_path": "/work/.claude/projects/-work/session.jsonl",
+  "cwd": "/work",
+  "scratchpad_dir": "/work/scratchpad",
+  "prompt_id": "bd12bcee-5040-401d-9bc3-cef651064dd8",
+  "permission_mode": "bypassPermissions",
+  "effort": {
+    "level": "xhigh"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Edit",
+  "tool_input": {
+    "file_path": "/work/src/app.py",
+    "old_string": "a = 1",
+    "new_string": "a = 2",
+    "replace_all": false
+  },
+  "tool_response": {
+    "filePath": "/work/src/app.py"
+  },
+  "tool_use_id": "toolu_01Fc9obBn1on9hsDK6o5mguM",
+  "duration_ms": 79
+}

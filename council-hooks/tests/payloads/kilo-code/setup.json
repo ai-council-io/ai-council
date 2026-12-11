@@ -1,0 +1,6 @@
+{
+  "hook_event_name": "plugin.setup",
+  "session_id": "",
+  "cwd": "/work",
+  "event": {}
+}

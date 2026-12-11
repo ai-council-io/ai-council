@@ -1,0 +1,32 @@
+{
+  "about": "How Claude Code registers Council's hooks: one row per hook per event, in the order the installer writes them. The hook program reads this file (council-hooks install claude-code hooks, built in) and so do the tests; why each row is as it is: knowledge base, knowledge/note/2d67ee6aed6e44c3a69333a4ae11d09e.",
+  "claude-code": [
+    {"event": "SessionStart", "matcher": "", "hook": "cleanup-dedup", "timeout": 5},
+    {"event": "SessionStart", "matcher": "", "hook": "session-marker", "timeout": 5},
+    {"event": "SessionStart", "matcher": "", "hook": "task-note", "timeout": 10},
+    {"event": "SessionStart", "matcher": "", "hook": "self-update", "timeout": 10, "async": true},
+    {"event": "SessionStart", "matcher": "", "hook": "install-status", "timeout": 5},
+    {"event": "UserPromptSubmit", "matcher": "", "hook": "project-conventions", "timeout": 35},
+    {"event": "UserPromptSubmit", "matcher": "", "hook": "doc-reminder", "timeout": 5},
+    {"event": "UserPromptSubmit", "matcher": "", "hook": "update-notice", "timeout": 5},
+    {"event": "Stop", "matcher": "", "hook": "completion-check", "timeout": 20},
+    {"event": "Stop", "matcher": "", "hook": "finish-analysis", "timeout": 10, "async": true},
+    {"event": "Stop", "matcher": "", "hook": "knowledge-render-report", "timeout": 10, "async": true},
+    {"event": "SessionEnd", "matcher": "", "hook": "cleanup-dedup", "timeout": 5},
+    {"event": "PostToolUse", "matcher": "Write|Edit|MultiEdit|Bash", "hook": "reanalyze", "timeout": 10, "async": true},
+    {"event": "PostToolUse", "matcher": "Bash", "hook": "workspace-env-urls", "timeout": 20},
+    {"event": "PostToolUse", "matcher": "mcp__ai-council__store_knowledge|mcp__ai-council__update_knowledge|mcp__ai-council__merge_knowledge|mcp__ai-council__store_knowledge_files", "hook": "knowledge-provenance", "timeout": 10, "async": true},
+    {"event": "PostToolUse", "matcher": "mcp__ai-council__store_knowledge|mcp__ai-council__update_knowledge|mcp__ai-council__batch_store_knowledge|mcp__ai-council__store_knowledge_files", "hook": "knowledge-tree", "timeout": 10, "async": true},
+    {"event": "PostToolUse", "matcher": "mcp__ai-council__list_knowledge|mcp__ai-council__get_knowledge|mcp__ai-council__brief_me_on|mcp__ai-council__list_conventions|mcp__ai-council__ask_question", "hook": "kb-marker", "timeout": 5},
+    {"event": "PostToolUse", "matcher": "mcp__ai-council__get_knowledge|mcp__ai-council__brief_me_on", "hook": "knowledge-read", "timeout": 5},
+    {"event": "PostToolUse", "matcher": "mcp__ai-council__list_knowledge|mcp__ai-council__get_knowledge|mcp__ai-council__brief_me_on|mcp__ai-council__list_conventions|mcp__ai-council__ask_question|mcp__ai-council__store_knowledge", "hook": "session-link", "timeout": 10, "async": true},
+    {"event": "PreToolUse", "matcher": "Read|Grep|Glob|Edit|Write|MultiEdit|NotebookEdit|Bash|Task|Agent", "hook": "kb-gate", "timeout": 10},
+    {"event": "PreToolUse", "matcher": "Write|Edit|MultiEdit|Bash|Read", "hook": "context", "timeout": 35},
+    {"event": "PreToolUse", "matcher": "Write|Edit|MultiEdit|Bash|Read", "hook": "deliver-to-agent", "timeout": 20},
+    {"event": "PreToolUse", "matcher": "Write|Edit|MultiEdit|Bash", "hook": "recall-trigger", "timeout": 10},
+    {"event": "PostToolUse", "matcher": "Read|Edit|Write|MultiEdit|Bash", "hook": "agent-telemetry", "timeout": 5, "async": true},
+    {"event": "SessionStart", "matcher": "", "hook": "agent-telemetry", "timeout": 5, "async": true},
+    {"event": "SessionEnd", "matcher": "", "hook": "agent-telemetry", "timeout": 5, "async": true},
+    {"event": "UserPromptSubmit", "matcher": "", "hook": "agent-telemetry", "timeout": 5, "async": true}
+  ]
+}

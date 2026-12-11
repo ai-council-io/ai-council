@@ -1,0 +1,175 @@
+{
+ "contents": [
+  {
+   "parts": [
+    {
+     "text": "<USER_REQUEST>\nlist the projects, then write a file\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-11-23T03:28:35+03:00.\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nThe user c"
+    }
+   ],
+   "role": "user"
+  },
+  {
+   "parts": [
+    {
+     "text": "The following system message was injected by a PreInvocation hook:\nHK66-NOTICE-PROBE"
+    }
+   ],
+   "role": "user"
+  },
+  {
+   "parts": [
+    {
+     "functionCall": {
+      "args": {
+       "Arguments": {},
+       "ServerName": "ai-council",
+       "ToolName": "list_projects"
+      },
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "call_mcp_tool"
+     },
+     "thoughtSignature": "c2tpcF90aG91Z2h0X3NpZ25hdHVyZV92YWxpZGF0b3I="
+    }
+   ],
+   "role": "model"
+  },
+  {
+   "parts": [
+    {
+     "functionResponse": {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "call_mcp_tool",
+      "response": {
+       "output": "Created At: 2026-11-23T03:28:35+03:00\nCompleted At: 2026-11-23T03:28:35+03:00\nThe output was large and was saved to: file:///home/person/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-000000000003/.system_generated/steps/3/output.txt"
+      }
+     }
+    }
+   ],
+   "role": "model"
+  },
+  {
+   "parts": [
+    {
+     "functionCall": {
+      "args": {
+       "Path": "/home/person/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-000000000003/.system_generated/steps/3/output.txt"
+      },
+      "id": "00000000-0000-4000-8000-000000000004",
+      "name": "read_file"
+     },
+     "thoughtSignature": "c2tpcF90aG91Z2h0X3NpZ25hdHVyZV92YWxpZGF0b3I="
+    }
+   ],
+   "role": "model"
+  },
+  {
+   "parts": [
+    {
+     "functionResponse": {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "name": "read_file",
+      "response": {
+       "output": "<projects count=\"1\">\n  <project id=\"00000000-0000-4000-8000-000000000001\" name=\"smoke-project\" provider=\"local\"/>\n</projects>"
+      }
+     }
+    }
+   ],
+   "role": "model"
+  },
+  {
+   "parts": [
+    {
+     "functionCall": {
+      "args": {
+       "CommandLine": "echo smoke-agy > smoke-agy.txt",
+       "WaitMsBeforeAsync": 1000,
+       "toolSummary": "smoke"
+      },
+      "id": "00000000-0000-4000-8000-000000000005",
+      "name": "run_command"
+     },
+     "thoughtSignature": "c2tpcF90aG91Z2h0X3NpZ25hdHVyZV92YWxpZGF0b3I="
+    }
+   ],
+   "role": "model"
+  },
+  {
+   "parts": [
+    {
+     "functionResponse": {
+      "id": "00000000-0000-4000-8000-000000000005",
+      "name": "run_command",
+      "response": {
+       "output": "Created At: 2026-11-23T03:28:35+03:00\nCompleted At: 2026-11-23T03:28:35+03:00\nCommand exited with code 0.\n\nNo output from the command."
+      }
+     }
+    }
+   ],
+   "role": "model"
+  }
+ ],
+ "generationConfig": {
+  "maxOutputTokens": 65535,
+  "thinkingConfig": {
+   "includeThoughts": true,
+   "thinkingBudget": 1024
+  }
+ },
+ "tools": [
+  {
+   "functionDeclarations": [
+    {
+     "name": "read_file"
+    },
+    {
+     "name": "run_command"
+    },
+    {
+     "name": "manage_task"
+    },
+    {
+     "name": "send_message"
+    },
+    {
+     "name": "schedule"
+    },
+    {
+     "name": "invoke_subagent"
+    },
+    {
+     "name": "define_subagent"
+    },
+    {
+     "name": "manage_subagents"
+    },
+    {
+     "name": "write_file"
+    },
+    {
+     "name": "edit_file"
+    },
+    {
+     "name": "search_web"
+    },
+    {
+     "name": "run_workflow"
+    },
+    {
+     "name": "swarm"
+    },
+    {
+     "name": "ask_question"
+    },
+    {
+     "name": "call_mcp_tool"
+    },
+    {
+     "name": "list_resources"
+    },
+    {
+     "name": "read_resource"
+    }
+   ]
+  }
+ ]
+}

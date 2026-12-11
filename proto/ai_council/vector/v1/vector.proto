@@ -1,0 +1,326 @@
+syntax = "proto3";
+
+package ai_council.vector.v1;
+
+import "ai_council/common/v1/types.proto";
+
+// Vector store service (Qdrant).
+service VectorService {
+  // Generate embeddings for texts.
+  rpc Embed(EmbedRequest) returns (EmbedResponse);
+
+  // Insert or update vector points.
+  rpc Upsert(UpsertRequest) returns (UpsertResponse);
+
+  // Semantic search over a collection.
+  rpc Search(SearchRequest) returns (SearchResponse);
+
+  // AM-13.2: search by identifier tokens through the text payload index
+  // (AM-13.1.b) — the road between literal `grep_code` and semantic `Search`.
+  //
+  // Separate RPC rather than a flag on `Search`: the token path has neither a vector nor a
+  // cosine, so `point_id` means nothing to it.
+  // A flag would make every reader work out which fields are ignored in
+  // which mode — exactly the kind of contract where a mistake stays silent.
+  rpc TextSearch(TextSearchRequest) returns (SearchResponse);
+
+  // Delete a collection.
+  rpc DeleteCollection(DeleteCollectionRequest) returns (DeleteCollectionResponse);
+
+  // Delete a project's data from every collection (by project_id in the payload).
+  rpc DeleteProjectData(DeleteProjectDataRequest) returns (DeleteProjectDataResponse);
+
+  // Delete specific points by ID from a collection.
+  rpc DeletePoints(DeletePointsRequest) returns (DeletePointsResponse);
+
+  // Bulk-fetch raw vectors by id. Used by rag-service curate to compute
+  // pairwise similarity client-side without re-running embeddings.
+  rpc BulkFetchVectors(BulkFetchVectorsRequest) returns (BulkFetchVectorsResponse);
+
+  // List the (id, content_hash) of every stored point for a project within a
+  // collection, optionally scoped to a set of node labels. Lets the analysis
+  // worker skip re-embedding unchanged nodes (content_hash match) and prune
+  // vectors of removed nodes (id no longer present) — embedding is the
+  // pipeline's slowest step, so this turns a no-op re-analysis near-instant.
+  rpc ListPointHashes(ListPointHashesRequest) returns (ListPointHashesResponse);
+
+  // One page of EVERY point of a collection — id, fqn, project and label, no vectors — for the
+  // reader that must hold each stored point against its source: the index reconcile (ADR-191).
+  // Paginated at the contract, like ListPointHashes: a collection holds hundreds of thousands of
+  // points and grows with every project.
+  rpc ScrollPoints(ScrollPointsRequest) returns (ScrollPointsResponse);
+
+  // Every logical collection's pointer (ADR-199): the generation serving it and its model, the
+  // model the registry names, the rollback point, and the move to another model in progress — the
+  // operator's view in System Health → Vector index.
+  rpc ListGenerations(ListGenerationsRequest) returns (ListGenerationsResponse);
+}
+
+message ListGenerationsRequest {}
+
+message ListGenerationsResponse {
+  repeated CollectionGeneration collections = 1;
+}
+
+message CollectionGeneration {
+  string collection = 1;
+  // The physical collection answering searches, and the model that built it.
+  string physical = 2;
+  string model = 3;
+  // The model the code registry names for this collection. Differs from `model` exactly while a
+  // move is on (or blocked).
+  string registered_model = 4;
+  // How many points the serving generation holds; -1 when the store could not be asked.
+  int64 points = 5;
+  // The generation the last switch retired — the rollback point; empty when there was none.
+  string previous_physical = 6;
+  string previous_model = 7;
+  // Present while a move is on.
+  GenerationMove building = 8;
+}
+
+message GenerationMove {
+  string physical = 1;
+  string model = 2;
+  // copying | verifying_old | verifying_new | blocked
+  string stage = 3;
+  int64 copied = 4;
+  int64 failed = 5;
+  // The first failures with their reasons; `failed` is the exact count.
+  repeated MoveFailure failures = 6;
+  // The cause of the last step that raised, retried since; empty when the last step went through.
+  string last_error = 7;
+  string started_at = 8;
+  string updated_at = 9;
+}
+
+message MoveFailure {
+  string point_id = 1;
+  string reason = 2;
+}
+
+message ScrollPointsRequest {
+  string collection_name = 1;
+  // At most this many points (0 = the server default); clamped to the server maximum.
+  uint32 page_size = 2;
+  // "" = the first page; otherwise the previous response's ``next_page_offset``, verbatim.
+  string page_offset = 3;
+}
+
+message ScrollPointsResponse {
+  // Once `repeated` point messages: betterproto parsed a page of 1 000 in 84.8 ms of the
+  // reader's event loop, a JSON document of the same points decodes in 0.8 ms (ADR-191).
+  reserved 1;
+  reserved "points";
+  // "" = the collection is exhausted. A collection that does not exist answers no points and "".
+  string next_page_offset = 2;
+  // The page's points as ONE JSON array of {"id", "fqn", "project_id", "label"} — every value a
+  // string, "" for a point that carries no FQN. Built and read only by
+  // `ai_council_shared.vector_scroll`; an empty page is "[]", never an empty field.
+  bytes rows = 3;
+}
+
+// The side an embedding is computed for. Models of this class are asymmetric:
+// the model card prescribes one prefix before a query and another — often empty —
+// before a document. Before the side existed, both paths went through one unnamed
+// `embed`, and every cosine in the system was a symmetric number from an asymmetric
+// model.
+//
+// The concrete prefixes are NOT named here, and that is not an omission: they are a
+// property of the model, and the model is declared per collection (ADR-081). For
+// `bge-small-en-v1.5` the document side is empty, for `multilingual-e5-*` it is
+// `passage: `. The contract names the axis; the values live in `ai_council_shared.embedding_model`.
+//
+// The field is required: `UNSPECIFIED` is rejected, not treated as a document.
+// A default would reproduce exactly this defect for the next caller — silently
+// and with the same result.
+//
+// Which surface counts as which side is a registry, not a guess from the name:
+//
+//   Upsert      → DOCUMENT. Stored text, embedded verbatim.
+//   Search      → QUERY. `query_text` is what the search is made WITH; when `point_id`
+//                 is set there is no embedder at all (the stored vector is used).
+//   Embed       → declared by the caller: it is the only one that may send both
+//                 sides (the intent check sends them in two calls).
+//   TextSearch  → NEITHER. It has no vector: it is a filter on the
+//                 token payload index, and it does not touch the embedder.
+enum EmbeddingSide {
+  EMBEDDING_SIDE_UNSPECIFIED = 0;
+  // Stored text. Embedded verbatim: a prefix on documents is a header shared
+  // by every vector, that is, defect AF-143 built on purpose.
+  EMBEDDING_SIDE_DOCUMENT = 1;
+  // The question/description being searched for. Gets the instruction prefix.
+  EMBEDDING_SIDE_QUERY = 2;
+}
+
+message EmbedRequest {
+  repeated string texts = 1;
+  EmbeddingSide side = 2;
+  // The collection the text belongs to: the character ceiling depends on it
+  // (`ai_council_shared.embedding_text.max_chars_for`). Empty means the text does not
+  // belong to any collection (the intent check does this: it compares two
+  // embeddings with each other and stores nothing); the default ceiling is then
+  // used. This is not "unknown" but "nowhere", and so it is allowed.
+  string collection_name = 3;
+}
+
+message EmbedResponse {
+  repeated Embedding embeddings = 1;
+}
+
+// An embedding vector.
+message Embedding {
+  repeated float values = 1;
+}
+
+message UpsertRequest {
+  string collection_name = 1;
+  repeated VectorPoint points = 2;
+  // The model whose space the points' `embedding` values are in, when the caller sends them — an
+  // exact copy of another project's points, read by BulkFetchVectors, whose `model` this repeats.
+  // The server stores given vectors only when this names the model of the generation serving the
+  // collection and no move is building a generation of another model (ADR-199); otherwise it
+  // refuses and writes nothing. Either every point carries a vector or none does. Empty when none
+  // does: the server then embeds `text` with the serving generation's model, as before.
+  string embedding_model = 3;
+}
+
+// A point in vector space.
+message VectorPoint {
+  string id = 1;
+  ai_council.common.v1.FQN fqn = 2;
+  string text = 3;
+  map<string, string> metadata = 4;
+  optional Embedding embedding = 5;
+}
+
+message UpsertResponse {}
+
+message SearchRequest {
+  string collection_name = 1;
+  string query_text = 2;
+  int32 limit = 3;
+  map<string, string> filter = 4;
+  // Field 5 was `score_threshold`, removed by ADR-199: a cosine bar is a number on ONE model's
+  // scale, and a caller sending it cannot know which model will answer — during a move between
+  // models the registry it reads and the generation serving the collection disagree. A caller
+  // applies its bar to the answer, by `SearchResponse.model`.
+  reserved 5;
+  reserved "score_threshold";
+  // Optional: nearest-by-id search. When set and non-empty, vector-service
+  // skips embedding and uses this Qdrant point id as the query vector.
+  // `query_text` is ignored in this mode.
+  string point_id = 6;
+}
+
+// AM-13.2: a query to the text index by identifier tokens.
+message TextSearchRequest {
+  string collection_name = 1;
+  // The query goes through the same `tokenize_identifier` the writer applied, so
+  // `getUserById` as a query lands in the same postings. A match requires ALL
+  // tokens (measured), so word order carries nothing.
+  string query = 2;
+  int32 limit = 3;
+  // Collections are shared between projects (`code_elements` holds four), so
+  // without this filter text search returns identifiers of another project.
+  string project_id = 4;
+}
+
+message SearchResponse {
+  repeated SearchResult results = 1;
+  // The embedding model of the collection generation that answered (ADR-199). A cosine means
+  // something only on the scale of the model that produced it, so every floor, band and page
+  // order a caller applies to `score` is resolved by this name, never by a registry the caller
+  // keeps: during a move between models the two would disagree. Empty from a server older than
+  // generations; the caller then falls back to the collection's registered model.
+  string model = 2;
+}
+
+// A semantic search result.
+message SearchResult {
+  string id = 1;
+  ai_council.common.v1.FQN fqn = 2;
+  string text = 3;
+  float score = 4;
+  map<string, string> metadata = 5;
+}
+
+message DeleteCollectionRequest {
+  string collection_name = 1;
+}
+
+message DeleteCollectionResponse {}
+
+message DeleteProjectDataRequest {
+  string project_id = 1;
+  repeated string collection_names = 2;
+}
+
+message DeleteProjectDataResponse {
+  int32 deleted_count = 1;
+}
+
+message DeletePointsRequest {
+  string collection_name = 1;
+  repeated string point_ids = 2;
+}
+
+message DeletePointsResponse {
+  int32 deleted_count = 1;
+}
+
+message BulkFetchVectorsRequest {
+  string collection_name = 1;
+  repeated string point_ids = 2;
+}
+
+message FetchedVector {
+  string id = 1;
+  ai_council.common.v1.FQN fqn = 2;
+  // Raw vector values from Qdrant. Empty if the point was missing.
+  repeated float vector = 3;
+  // Whatever was stored as the point payload — keeps callers from
+  // having to do a second RPC for title/type/etc.
+  map<string, string> metadata = 4;
+}
+
+message BulkFetchVectorsResponse {
+  // Only points that exist in the collection are returned. Caller
+  // matches against the requested ids to detect missing vectors.
+  repeated FetchedVector vectors = 1;
+  // The model of the generation the vectors were read from (ADR-199). A vector is a point in that
+  // model's space; a caller writing it back names it in `UpsertRequest.embedding_model`.
+  string model = 2;
+}
+
+message ListPointHashesRequest {
+  string collection_name = 1;
+  string project_id = 2;
+  // Optional: only points whose ``label`` payload is in this set. Empty = all
+  // labels for the project. Scopes the scan to the layer being stored so a
+  // shared collection (code_elements holds L1/L2/L3 nodes) isn't over-pruned.
+  repeated string labels = 3;
+  // Pagination: one call returns at most ``page_size`` points (0 = server
+  // default). An unbounded unary response carried EVERY point hash of a
+  // project and would hit gRPC message limits at ~500k+ points — the same
+  // truncation class as the 2026-07-08 vectorize-read incident.
+  uint32 page_size = 4;
+  // Opaque scroll cursor from the previous response's ``next_page_offset``.
+  // Empty = first page.
+  string page_offset = 5;
+}
+
+message ListPointHashesResponse {
+  // Retired: `points`, one `PointHash { id, content_hash }` message a point. betterproto decodes such a
+  // message in ~53 us, in the event loop of the writer reading the page: a 2 000-point page took 106 ms
+  // in analysis-worker's image, against 0.8 ms for the same page as one document (2026-10-24, ADR-219).
+  reserved 1;
+  reserved "points";
+  // Cursor for the next page; empty = no more points. Pass back verbatim as
+  // ``ListPointHashesRequest.page_offset``.
+  string next_page_offset = 2;
+  // The page's points as ONE JSON document: a list of `[point_id, content_hash]` pairs, written and read
+  // through `ai_council_shared.point_hashes`. A point that predates content-hash tracking carries an
+  // empty hash and is treated as changed. Empty bytes only from a vector-service older than ADR-219.
+  bytes hashes = 3;
+}

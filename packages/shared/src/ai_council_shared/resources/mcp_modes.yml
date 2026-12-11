@@ -1,0 +1,50 @@
+# MCP Modes and Contexts — runtime composable tool configuration, per MCP session (ADR-192).
+#
+# Contexts define the client environment (which base profile to use).
+# Modes are composable modifiers that add/remove tool categories, applied in order.
+# A session switches them for ITSELF with the switch_mode tool; other sessions are unaffected.
+#
+# Only this packaged file is read: unlike mcp_tool_profiles.yml, modes have no override.
+
+contexts:
+  standalone:
+    description: "Direct MCP access, all profile tools available"
+    default_profile: dev
+
+  claude-code:
+    description: "Running inside Claude Code"
+    default_profile: dev
+
+  cursor:
+    description: "Running inside Cursor IDE"
+    default_profile: dev
+
+  ide-assistant:
+    description: "Generic IDE assistant integration"
+    default_profile: review
+
+modes:
+  analyze:
+    description: "Focus on analysis and exploration, read-only"
+    add_markers: [ReadOnly]
+    remove_markers: [Write]
+
+  review:
+    description: "Code review mode — read and reflect, no writes"
+    add_markers: [ReadOnly, Reflection]
+    remove_markers: [Write]
+
+  onboarding:
+    description: "Project onboarding — broad read access for learning"
+    add_markers: [ReadOnly]
+    remove_markers: [Write, Ops]
+
+  refactor:
+    description: "Refactoring session — full read/write/reflect access"
+    add_markers: [ReadOnly, Write, Reflection]
+    remove_markers: []
+
+  write:
+    description: "Full development write mode"
+    add_markers: [ReadOnly, Write, Reflection]
+    remove_markers: []

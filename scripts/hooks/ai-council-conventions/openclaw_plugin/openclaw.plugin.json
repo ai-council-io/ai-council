@@ -1,0 +1,8 @@
+{
+  "id": "ai-council",
+  "name": "AI Council",
+  "description": "Hands OpenClaw's turn and tool events to the AI Council hook program installed on this machine.",
+  "activation": { "onStartup": true },
+  "contracts": { "conversationAccess": ["read"] },
+  "configSchema": { "type": "object", "additionalProperties": false }
+}

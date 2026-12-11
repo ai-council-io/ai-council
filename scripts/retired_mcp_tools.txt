@@ -1,0 +1,9 @@
+# MCP tool names that were registered once and are not registered now.
+# Written by scripts/gen_skill_sections.py from this repository's history; regenerate it, do not edit it.
+analyze_dependencies
+curate_knowledge
+get_process_flows
+get_summaries
+summarize_and_persist
+think_about_architectural_impact
+think_about_collected_context

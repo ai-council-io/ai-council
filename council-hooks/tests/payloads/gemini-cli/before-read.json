@@ -1,0 +1,1 @@
+{"session_id":"4fdf6ec8-2d7a-4e0d-b0cb-0d67543dfde9","transcript_path":"/home/.gemini/tmp/work1/chats/session-2026-11-23T00-11-4fdf6ec8.jsonl","cwd":"/work","hook_event_name":"BeforeTool","timestamp":"2026-11-23T00:11:24.354Z","tool_name":"read_file","tool_input":{"file_path":"probe.txt"}}

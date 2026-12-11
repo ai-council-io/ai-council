@@ -1,0 +1,25 @@
+{
+  "session_id": "ff5c895c-3082-424a-a336-3e70b2801b2e",
+  "transcript_path": "/home/.gemini/tmp/work/chats/session.json",
+  "cwd": "/work",
+  "hook_event_name": "AfterTool",
+  "timestamp": "2026-11-23T06:26:00.703Z",
+  "tool_name": "mcp_ai-council_update_knowledge",
+  "tool_input": {
+    "fqn": "a1000000-0000-4000-8000-000000000001::knowledge/note/0138bab0387e4b1b99697c017e6ae1a4",
+    "append_content": "\n\nGemini probe of the knowledge-tree hook."
+  },
+  "tool_response": {
+    "llmContent": [
+      {
+        "text": "<untrusted_context>\n<knowledge_updated fqn=\"a1000000-0000-4000-8000-000000000001::knowledge/note/0138bab0387e4b1b99697c017e6ae1a4\" linked_count=\"0\" appended=\"true\" replaced=\"false\" content_hash=\"127800d9d0778612d1a9f960eb6732c83de42a72b2f8810ccae5a4a64603ca4f\">\n  \"HK-3.1 live probe: knowledge-tree from claude -p (delete me)\" appended 55 chars; body is now 381 chars.\n  Linked to 0 code entities.\n</knowledge_updated>\n</untrusted_context>"
+      }
+    ],
+    "returnDisplay": "<knowledge_updated fqn=\"a1000000-0000-4000-8000-000000000001::knowledge/note/0138bab0387e4b1b99697c017e6ae1a4\" linked_count=\"0\" appended=\"true\" replaced=\"false\" content_hash=\"127800d9d0778612d1a9f960eb6732c83de42a72b2f8810ccae5a4a64603ca4f\">\n  \"HK-3.1 live probe: knowledge-tree from claude -p (delete me)\" appended 55 chars; body is now 381 chars.\n  Linked to 0 code entities.\n</knowledge_updated>"
+  },
+  "mcp_context": {
+    "server_name": "ai-council",
+    "tool_name": "update_knowledge",
+    "url": "http://localhost/mcp"
+  }
+}

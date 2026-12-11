@@ -1,0 +1,300 @@
+{
+ "contents": [
+  {
+   "parts": [
+    {
+     "text": "<session_context>\nThis is the Gemini CLI. We are setting up the context for our chat.\nToday's date is Monday, November 23, 2026 (formatted according to the user's locale).\nMy operating system is: linu"
+    },
+    {
+     "text": "list the projects, then write a file"
+    },
+    {
+     "text": "<hook_context>HK66-NOTICE-PROBE</hook_context>\n\nlist the projects, then write a file"
+    }
+   ],
+   "role": "user"
+  },
+  {
+   "parts": [
+    {
+     "functionCall": {
+      "id": "mcp_ai-council_list_projects_1795396707927_0",
+      "args": {},
+      "name": "mcp_ai-council_list_projects"
+     },
+     "thoughtSignature": "skip_thought_signature_validator"
+    }
+   ],
+   "role": "model"
+  },
+  {
+   "parts": [
+    {
+     "functionResponse": {
+      "id": "mcp_ai-council_list_projects_1795396707927_0",
+      "name": "mcp_ai-council_list_projects",
+      "response": {
+       "output": "<projects count=\"1\">\n  <project id=\"00000000-0000-4000-8000-000000000001\" name=\"smoke-project\" provider=\"local\"/>\n</projects>"
+      }
+     }
+    }
+   ],
+   "role": "user"
+  },
+  {
+   "parts": [
+    {
+     "functionCall": {
+      "id": "run_shell_command_1795396708197_0",
+      "args": {
+       "command": "echo smoke-gemini > smoke-gemini.txt",
+       "description": "smoke"
+      },
+      "name": "run_shell_command"
+     },
+     "thoughtSignature": "skip_thought_signature_validator"
+    }
+   ],
+   "role": "model"
+  },
+  {
+   "parts": [
+    {
+     "functionResponse": {
+      "id": "run_shell_command_1795396708197_0",
+      "name": "run_shell_command",
+      "response": {
+       "output": "<untrusted_context>\nOutput: (empty)\nProcess Group PGID: 1452252\n</untrusted_context>"
+      }
+     }
+    }
+   ],
+   "role": "user"
+  }
+ ],
+ "tools": [
+  {
+   "functionDeclarations": [
+    {
+     "name": "update_topic"
+    },
+    {
+     "name": "list_directory"
+    },
+    {
+     "name": "read_file"
+    },
+    {
+     "name": "grep_search"
+    },
+    {
+     "name": "glob"
+    },
+    {
+     "name": "replace"
+    },
+    {
+     "name": "write_file"
+    },
+    {
+     "name": "web_fetch"
+    },
+    {
+     "name": "run_shell_command"
+    },
+    {
+     "name": "list_background_processes"
+    },
+    {
+     "name": "read_background_output"
+    },
+    {
+     "name": "google_web_search"
+    },
+    {
+     "name": "enter_plan_mode"
+    },
+    {
+     "name": "invoke_agent"
+    },
+    {
+     "name": "mcp_ai-council_get_analysis_progress"
+    },
+    {
+     "name": "mcp_ai-council_create_convention"
+    },
+    {
+     "name": "mcp_ai-council_list_conventions"
+    },
+    {
+     "name": "mcp_ai-council_update_convention"
+    },
+    {
+     "name": "mcp_ai-council_delete_convention"
+    },
+    {
+     "name": "mcp_ai-council_report_impediment"
+    },
+    {
+     "name": "mcp_ai-council_review_local_changes"
+    },
+    {
+     "name": "mcp_ai-council_review_supplied_diff"
+    },
+    {
+     "name": "mcp_ai-council_brief_me_on"
+    },
+    {
+     "name": "mcp_ai-council_check_conventions_before_editing"
+    },
+    {
+     "name": "mcp_ai-council_find_similar_implementations"
+    },
+    {
+     "name": "mcp_ai-council_how_to_run_this_project"
+    },
+    {
+     "name": "mcp_ai-council_record_deployment_recipe"
+    },
+    {
+     "name": "mcp_ai-council_record_check_commands"
+    },
+    {
+     "name": "mcp_ai-council_record_deployment_secret_path"
+    },
+    {
+     "name": "mcp_ai-council_explore_entity"
+    },
+    {
+     "name": "mcp_ai-council_architecture_as_of"
+    },
+    {
+     "name": "mcp_ai-council_get_dependency_graph"
+    },
+    {
+     "name": "mcp_ai-council_find_usages"
+    },
+    {
+     "name": "mcp_ai-council_find_path"
+    },
+    {
+     "name": "mcp_ai-council_store_knowledge"
+    },
+    {
+     "name": "mcp_ai-council_batch_store_knowledge"
+    },
+    {
+     "name": "mcp_ai-council_update_knowledge"
+    },
+    {
+     "name": "mcp_ai-council_supersede_knowledge"
+    },
+    {
+     "name": "mcp_ai-council_delete_knowledge"
+    },
+    {
+     "name": "mcp_ai-council_get_knowledge"
+    },
+    {
+     "name": "mcp_ai-council_list_knowledge"
+    },
+    {
+     "name": "mcp_ai-council_merge_knowledge"
+    },
+    {
+     "name": "mcp_ai-council_why_was_chosen"
+    },
+    {
+     "name": "mcp_ai-council_read_task_note"
+    },
+    {
+     "name": "mcp_ai-council_write_task_note"
+    },
+    {
+     "name": "mcp_ai-council_store_knowledge_files"
+    },
+    {
+     "name": "mcp_ai-council_get_quality_dashboard"
+    },
+    {
+     "name": "mcp_ai-council_get_architecture_overview"
+    },
+    {
+     "name": "mcp_ai-council_list_problem_kinds"
+    },
+    {
+     "name": "mcp_ai-council_get_problems_of_kind"
+    },
+    {
+     "name": "mcp_ai-council_get_riskiest_problems"
+    },
+    {
+     "name": "mcp_ai-council_list_projects"
+    },
+    {
+     "name": "mcp_ai-council_get_project_overview"
+    },
+    {
+     "name": "mcp_ai-council_get_requirement_coverage"
+    },
+    {
+     "name": "mcp_ai-council_search_code"
+    },
+    {
+     "name": "mcp_ai-council_grep_code"
+    },
+    {
+     "name": "mcp_ai-council_ask_question"
+    },
+    {
+     "name": "mcp_ai-council_get_technology_stack"
+    },
+    {
+     "name": "mcp_ai-council_get_stack_guidance"
+    },
+    {
+     "name": "mcp_ai-council_get_task_diff"
+    },
+    {
+     "name": "mcp_ai-council_brief_me_on_diff"
+    },
+    {
+     "name": "mcp_ai-council_check_diff_conventions"
+    },
+    {
+     "name": "mcp_ai-council_run_task_analysis"
+    },
+    {
+     "name": "mcp_ai-council_get_task_analysis_report"
+    },
+    {
+     "name": "mcp_ai-council_list_tickets"
+    },
+    {
+     "name": "mcp_ai-council_get_ticket"
+    },
+    {
+     "name": "mcp_ai-council_find_tickets_for"
+    },
+    {
+     "name": "mcp_ai-council_recommend_for_ticket"
+    },
+    {
+     "name": "mcp_ai-council_switch_mode"
+    },
+    {
+     "name": "activate_skill"
+    }
+   ]
+  }
+ ],
+ "generationConfig": {
+  "temperature": 1,
+  "topP": 0.95,
+  "topK": 64,
+  "thinkingConfig": {
+   "includeThoughts": true,
+   "thinkingLevel": "HIGH"
+  }
+ }
+}

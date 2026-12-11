@@ -1,0 +1,5 @@
+[ok] Gemini CLI: /home/person/.gemini/settings.json: the update-notice hook registered (BeforeAgent)
+[ok] Gemini CLI: /home/person/.gemini/settings.json: the ai-council server written
+[ok] Gemini CLI: /home/person/.gemini/skills/ai-council: the skill linked
+[ok] Gemini CLI: /home/person/.gemini/GEMINI.md: written
+  - Gemini CLI (directory /home/person/.gemini): Council installed hooks, mcp, skill, rules

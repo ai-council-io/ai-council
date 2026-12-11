@@ -1,0 +1,26 @@
+{
+ "hookEventName": "pre_tool_use",
+ "sessionId": "01a2049c-86a3-7b61-97cd-df933e11d798",
+ "cwd": "/work",
+ "workspaceRoot": "/work",
+ "timestamp": "2026-11-22T18:54:56.948960889+00:00",
+ "transcriptPath": "/home/.grok/sessions/%2Fwork/01a2049c-86a3-7b61-97cd-df933e11d798/updates.jsonl",
+ "permissionMode": "bypassPermissions",
+ "toolName": "write",
+ "toolUseId": "toolu_0003",
+ "toolInput": {
+  "file_path": "notes.md",
+  "content": "first\n"
+ },
+ "toolInputTruncated": false,
+ "hook_event_name": "PreToolUse",
+ "session_id": "01a2049c-86a3-7b61-97cd-df933e11d798",
+ "transcript_path": "/home/.grok/sessions/%2Fwork/01a2049c-86a3-7b61-97cd-df933e11d798/updates.jsonl",
+ "permission_mode": "bypassPermissions",
+ "tool_name": "write",
+ "tool_input": {
+  "file_path": "notes.md",
+  "content": "first\n"
+ },
+ "tool_use_id": "toolu_0003"
+}

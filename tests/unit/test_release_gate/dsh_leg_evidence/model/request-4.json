@@ -1,0 +1,337 @@
+{
+ "model": "deepseek-flash",
+ "stream": true,
+ "system": "(trimmed: the agent's system prompt)",
+ "tools": [
+  {
+   "name": "bash"
+  },
+  {
+   "name": "create_goal"
+  },
+  {
+   "name": "edit"
+  },
+  {
+   "name": "get_goal"
+  },
+  {
+   "name": "glob"
+  },
+  {
+   "name": "grep"
+  },
+  {
+   "name": "job_kill"
+  },
+  {
+   "name": "job_list"
+  },
+  {
+   "name": "job_output"
+  },
+  {
+   "name": "list_agents"
+  },
+  {
+   "name": "list_mcp_resource_templates"
+  },
+  {
+   "name": "list_mcp_resources"
+  },
+  {
+   "name": "mcp__ai-council__architecture_as_of"
+  },
+  {
+   "name": "mcp__ai-council__ask_question"
+  },
+  {
+   "name": "mcp__ai-council__batch_store_knowledge"
+  },
+  {
+   "name": "mcp__ai-council__brief_me_on"
+  },
+  {
+   "name": "mcp__ai-council__brief_me_on_diff"
+  },
+  {
+   "name": "mcp__ai-council__check_conventions_before_editing"
+  },
+  {
+   "name": "mcp__ai-council__check_diff_conventions"
+  },
+  {
+   "name": "mcp__ai-council__create_convention"
+  },
+  {
+   "name": "mcp__ai-council__delete_convention"
+  },
+  {
+   "name": "mcp__ai-council__delete_knowledge"
+  },
+  {
+   "name": "mcp__ai-council__explore_entity"
+  },
+  {
+   "name": "mcp__ai-council__find_path"
+  },
+  {
+   "name": "mcp__ai-council__find_similar_implementations"
+  },
+  {
+   "name": "mcp__ai-council__find_tickets_for"
+  },
+  {
+   "name": "mcp__ai-council__find_usages"
+  },
+  {
+   "name": "mcp__ai-council__get_analysis_progress"
+  },
+  {
+   "name": "mcp__ai-council__get_architecture_overview"
+  },
+  {
+   "name": "mcp__ai-council__get_dependency_graph"
+  },
+  {
+   "name": "mcp__ai-council__get_knowledge"
+  },
+  {
+   "name": "mcp__ai-council__get_problems_of_kind"
+  },
+  {
+   "name": "mcp__ai-council__get_project_overview"
+  },
+  {
+   "name": "mcp__ai-council__get_quality_dashboard"
+  },
+  {
+   "name": "mcp__ai-council__get_requirement_coverage"
+  },
+  {
+   "name": "mcp__ai-council__get_riskiest_problems"
+  },
+  {
+   "name": "mcp__ai-council__get_stack_guidance"
+  },
+  {
+   "name": "mcp__ai-council__get_task_analysis_report"
+  },
+  {
+   "name": "mcp__ai-council__get_task_diff"
+  },
+  {
+   "name": "mcp__ai-council__get_technology_stack"
+  },
+  {
+   "name": "mcp__ai-council__get_ticket"
+  },
+  {
+   "name": "mcp__ai-council__grep_code"
+  },
+  {
+   "name": "mcp__ai-council__how_to_run_this_project"
+  },
+  {
+   "name": "mcp__ai-council__list_conventions"
+  },
+  {
+   "name": "mcp__ai-council__list_knowledge"
+  },
+  {
+   "name": "mcp__ai-council__list_problem_kinds"
+  },
+  {
+   "name": "mcp__ai-council__list_projects"
+  },
+  {
+   "name": "mcp__ai-council__list_tickets"
+  },
+  {
+   "name": "mcp__ai-council__merge_knowledge"
+  },
+  {
+   "name": "mcp__ai-council__read_task_note"
+  },
+  {
+   "name": "mcp__ai-council__recommend_for_ticket"
+  },
+  {
+   "name": "mcp__ai-council__record_check_commands"
+  },
+  {
+   "name": "mcp__ai-council__record_deployment_recipe"
+  },
+  {
+   "name": "mcp__ai-council__record_deployment_secret_path"
+  },
+  {
+   "name": "mcp__ai-council__report_impediment"
+  },
+  {
+   "name": "mcp__ai-council__review_local_changes"
+  },
+  {
+   "name": "mcp__ai-council__review_supplied_diff"
+  },
+  {
+   "name": "mcp__ai-council__run_task_analysis"
+  },
+  {
+   "name": "mcp__ai-council__search_code"
+  },
+  {
+   "name": "mcp__ai-council__store_knowledge"
+  },
+  {
+   "name": "mcp__ai-council__store_knowledge_files"
+  },
+  {
+   "name": "mcp__ai-council__supersede_knowledge"
+  },
+  {
+   "name": "mcp__ai-council__switch_mode"
+  },
+  {
+   "name": "mcp__ai-council__update_convention"
+  },
+  {
+   "name": "mcp__ai-council__update_knowledge"
+  },
+  {
+   "name": "mcp__ai-council__why_was_chosen"
+  },
+  {
+   "name": "mcp__ai-council__write_task_note"
+  },
+  {
+   "name": "read"
+  },
+  {
+   "name": "read_image"
+  },
+  {
+   "name": "read_mcp_resource"
+  },
+  {
+   "name": "send_message"
+  },
+  {
+   "name": "skill"
+  },
+  {
+   "name": "subagent"
+  },
+  {
+   "name": "subagent_fork"
+  },
+  {
+   "name": "todo_write"
+  },
+  {
+   "name": "update_goal"
+  },
+  {
+   "name": "wait_agent"
+  },
+  {
+   "name": "web_fetch"
+  },
+  {
+   "name": "web_search"
+  },
+  {
+   "name": "workflow"
+  },
+  {
+   "name": "working_directory"
+  },
+  {
+   "name": "write"
+  }
+ ],
+ "messages": [
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "list the projects, then write a file"
+    },
+    {
+     "type": "text",
+     "text": "<system-reminder>\nThe following workspace instructions may be relevant to your work. Use them as guidance when applicable. More specific instructions take precedence over broader ones. They do not override system, developer, or direct user instructions.\n\nInstructions from: ~/.dsh/AGENTS.md\n\n<!-- ai-council:begin (written by AI Council's hook installer; its --uninstall takes this block out) -->\nAI Council is connected to DeepSeek Harness on this machine: the MCP server `ai-council` and the skill `ai-council`. Before reading or changing the code of a project Council knows, ask it first — `brief_me_on` for the files you will touch, `list_conventions` for the project's rules, `list_knowledge` for what is already known — and record what you learn with `store_knowledge`.\n<!-- ai-council:end -->\n\n</system-reminder>"
+    },
+    {
+     "type": "text",
+     "text": "<system-reminder>\nThe following information describes your current session:\n\nCurrent working directory: \"/work/cwd\".\n\nCurrent DSH file policy: workspace-write. Any available operation enforced by the DSH file sandbox may modify files under the session workspace: \"/work/cwd\". Some platform temporary areas may also be writable.\n\nApproval prompts are enabled in this session: operations that require approval may ask through the configured answerers; without an available answerer, the request fails closed.\n\nYou are the root agent. Your name is \"lead\".\n\nTo message other agents, use send_message({ agent: \"<agent-name>\", message: \"...\" }).\nUse list_agents({}) to find your collaborator agents and their names.\n</system-reminder>"
+    },
+    {
+     "type": "text",
+     "text": "<system-reminder>\nA skill is a reusable set of task-specific instructions. The following skills are available in this session:\n\n<available_skills>\n- `ai-council`: Use the AI Council MCP tools to explore, understand, and analyze code projects. This skill teaches you how to effectively use AI Council's 59 MCP tools for project exploration, code navigation, architecture analysis, dependency tracking, quality assessment, and answering architectural questions. Trigger this skill whenever the user asks about a project's structure, architecture, code entities, dependencies, quality metrics, technology stack, or wants to find/understand code — even if they don...\n</available_skills>\n\nIf the user names a skill, or the task clearly matches a skill's description, call the `skill` tool with the exact skill name before taking task actions. Load all applicable skills, then follow their full instructions. This catalog contains summaries only; do not infer or follow a skill's instructions until it has been loaded.\nA user may also invoke a skill directly; its <skill_content> block then appears in this conversation. Follow it, and do not call the `skill` tool again for that skill.\n</system-reminder>"
+    },
+    {
+     "type": "text",
+     "text": "smoke-dsh-notice-7e744e0269d4"
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool_use",
+     "id": "toolu_0",
+     "name": "mcp__ai-council__list_projects",
+     "input": {}
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_0",
+     "content": [
+      {
+       "type": "text",
+       "text": "<projects count=\"1\">\n  <project id=\"00000000-0000-4000-8000-000000000003\" name=\"smoke-project\" provider=\"local\" canonical_url=\"local://00000000-0000-4000-8000-000000000003\" repos=\"smoke-project(local)\" />\n</projects>"
+      }
+     ],
+     "is_error": false
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool_use",
+     "id": "toolu_1",
+     "name": "bash",
+     "input": {
+      "description": "write a file",
+      "command": "echo smoke-dsh > smoke-dsh.txt"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_1",
+     "content": [
+      {
+       "type": "text",
+       "text": "[stderr]\nlandlock-run: partial enforcement (older Landlock ABI)\n"
+      }
+     ],
+     "is_error": false
+    }
+   ]
+  }
+ ]
+}

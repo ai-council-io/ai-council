@@ -1,0 +1,125 @@
+{
+  "name": "architecture-quality-label-retrieval-v1",
+  "project": "ai_council",
+  "_why_this_corpus_exists": [
+    "AF-378 asks whether the FIELD LABEL that `node_to_text` prints before every property",
+    "('name: ', 'description: ', 'smell_type: ', and the trailing '<Label>: ') behaves as CONTENT",
+    "for the embedder. No existing corpus can answer it: knowledge_retrieval_live.json holds",
+    "knowledge gold and no code gold, and the two clean-arch corpora stand over FIXTURE projects",
+    "and ask exact-name / cross-convention questions, i.e. they measure the IDENTIFIER path while",
+    "AF-378's subject is the cosine one. So this corpus is over the `architecture` and `quality`",
+    "collections of the live ai_council project, and it is the pool both arms are scored against."
+  ],
+  "_ids_are_fqn_suffixes": [
+    "Gold is the part of the FQN AFTER '::', not the whole FQN. The prefix is the project's UUID,",
+    "which differs on every installation, so a tracked corpus carrying it would be unusable",
+    "anywhere but the stand it was written on. The suffix is unique within a project."
+  ],
+  "_how_the_questions_were_written": [
+    "Each question paraphrases what the node IS, in the words a person would use, and DECLARES its",
+    "lexical overlap with the gold's stored text in `overlap`. Declaring it is the point: an",
+    "undeclared overlap lets a reader credit semantics for what was a shared token.",
+    "No question contains a FIELD LABEL ('name', 'description', 'type', 'status', 'attribute',",
+    "'sub_attribute', 'smell_type', 'evidence', 'file_path', 'message', 'rule_id', 'signature',",
+    "'style') or a node label. That is deliberate and it is what makes the arms comparable: the",
+    "labels are tokens no question asks for, so the measurement is whether carrying them costs",
+    "anything, not whether a query that names them is served differently (the item already",
+    "measured that half).",
+    "q-pattern-provider is the POSITIVE CONTROL — the one row with heavy overlap, which any",
+    "working retrieval must get right. If it fails, the instrument is broken, not the subject."
+  ],
+  "ks": [1, 5, 10],
+  "questions": [
+    {
+      "id": "q-arch-neo4j",
+      "kind": "service-by-job",
+      "question": "which component owns every read and write to Neo4j",
+      "gold": ["arch_group/graph_service"],
+      "overlap": "none — the gold's stored text is 'name: graph_service | style: microservices | ArchGroup: …' and shares no token with the question"
+    },
+    {
+      "id": "q-arch-temporal",
+      "kind": "service-by-job",
+      "question": "where do the Temporal workflows that drive the analysis pipeline live",
+      "gold": ["arch_group/orchestrator_service"],
+      "overlap": "none"
+    },
+    {
+      "id": "q-arch-treesitter",
+      "kind": "service-by-job",
+      "question": "the module that turns source files into syntax trees with tree-sitter",
+      "gold": ["arch_group/parser_service"],
+      "overlap": "none"
+    },
+    {
+      "id": "q-arch-assistant-tools",
+      "kind": "service-by-job",
+      "question": "the piece that exposes tools to an AI assistant over Model Context Protocol",
+      "gold": ["arch_group/mcp_server"],
+      "overlap": "none — 'mcp' and 'Model Context Protocol' share no token"
+    },
+    {
+      "id": "q-arch-qdrant",
+      "kind": "service-by-job",
+      "question": "which service writes and searches embeddings in Qdrant",
+      "gold": ["arch_group/vector_service"],
+      "overlap": "the generic word 'service', which 20 of this project's 28 arch groups carry — non-discriminating by construction"
+    },
+    {
+      "id": "q-arch-postgres",
+      "kind": "service-by-job",
+      "question": "the component that keeps application rows in PostgreSQL",
+      "gold": ["arch_group/state_service"],
+      "overlap": "none"
+    },
+    {
+      "id": "q-fit-circular",
+      "kind": "quality-rule",
+      "question": "is there a rule checking that packages do not import each other in a circle",
+      "gold": ["fitness/no_cyclic_dependencies"],
+      "overlap": "none — the gold reads 'No cyclic dependencies'; 'circle' and 'cyclic' are different tokens"
+    },
+    {
+      "id": "q-fit-annotations",
+      "kind": "quality-rule",
+      "question": "the check on how much of the code declares its annotations",
+      "gold": ["fitness/type_hint_coverage"],
+      "overlap": "none — the gold reads 'Type hint coverage >= 80%'"
+    },
+    {
+      "id": "q-fit-oversized",
+      "kind": "quality-rule",
+      "question": "the promise about classes that take on too much responsibility",
+      "gold": ["fitness/no_god_classes"],
+      "overlap": "'classes' — the gold reads 'No god classes'"
+    },
+    {
+      "id": "q-qa-readable",
+      "kind": "quality-verdict",
+      "question": "the verdict on how hard this code is to read and understand",
+      "gold": ["quality/maintainability.analysability"],
+      "overlap": "none"
+    },
+    {
+      "id": "q-qa-attackers",
+      "kind": "quality-verdict",
+      "question": "the judgement about this system's exposure to attackers",
+      "gold": ["quality/security"],
+      "overlap": "none"
+    },
+    {
+      "id": "q-smell-mutual",
+      "kind": "smell",
+      "question": "the single place where two packages depend on each other in both directions",
+      "gold": ["smell/cyclic_dependency:activities-workflows@b00dbe53cd82"],
+      "overlap": "'depend' against 'dependency'; the gold is the project's ONLY cyclic_dependency smell"
+    },
+    {
+      "id": "q-pattern-provider",
+      "kind": "pattern",
+      "question": "an abstract provider with two concrete implementations for running code analysis",
+      "gold": ["pattern/strategy:AnalysisProvider-NativeProvider-SonarQubeProvider@43d47e8d"],
+      "overlap": "HEAVY and deliberate — 'abstract', 'implementations', 'provider', 'analysis' all appear in the gold's evidence. This row is the POSITIVE CONTROL: retrieval that misses it is broken."
+    }
+  ]
+}

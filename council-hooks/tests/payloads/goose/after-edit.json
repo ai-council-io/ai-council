@@ -1,0 +1,1 @@
+{"event": "PostToolUse", "session_id": "20261202_1", "matcher_context": "edit", "tool_call_id": "call_2", "tool_name": "edit", "tool_input": {"path": "b.txt", "before": "hello", "after": "bye"}, "working_dir": "/work"}

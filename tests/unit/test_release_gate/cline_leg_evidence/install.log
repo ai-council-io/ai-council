@@ -1,0 +1,16 @@
+[ok] Cline: <work>/home/Documents/Cline/Hooks: Council's hook files put in (PostToolUse, SessionShutdown, TaskComplete, TaskStart)
+[ok] Cline: <work>/home/.cline/data/settings/cline_mcp_settings.json: the ai-council server written
+[ok] Cline: <work>/home/.cline/skills/ai-council: the skill linked
+[ok] Cline: <work>/home/Documents/Cline/Rules/ai-council.md: written
+
+Agents on this machine (found by the hook program from its registry of agents):
+  - Cline (binary <cline>/bin/cline): Council installed hooks, mcp, skill, rules
+      hooks     <work>/home/Documents/Cline/Hooks (a file per event: PostToolUse, SessionShutdown, TaskComplete, TaskStart)
+      MCP       <work>/home/.cline/data/settings/cline_mcp_settings.json (mcpServers.ai-council, through the hook program's MCP bridge)
+      skill     <work>/home/.cline/skills/ai-council
+      rules     <work>/home/Documents/Cline/Rules/ai-council.md
+      Cline loads its MCP servers when a session starts: start a new Cline session to load the server.
+      Council's functions here: 3 of 8 work
+      work partly: Session activity in Council
+      not in Cline — it has no way for them: Project rules, End-of-turn checklist
+      not yet in Cline — Council has not established them there: Knowledge about files, Knowledge base first

@@ -1,0 +1,7 @@
+[ok] Crush: /work/home/.config/crush/crush.json: Council's hooks (update-notice, doc-reminder, knowledge-tree, knowledge-provenance, session-link, reanalyze, agent-telemetry, finish-analysis, knowledge-render-report, self-update, cleanup-dedup) registered
+[ok] Crush: /work/home/.config/crush/crush.json: the ai-council server written
+[ok] Crush: /work/home/.config/crush/skills/ai-council: the skill linked
+[ok] Crush: /work/home/.config/crush/CRUSH.md: written
+  - Crush (directory /work/home/.config/crush): Council installed hooks, mcp, skill, rules
+      not in Crush — it has no way for them: End-of-turn checklist
+      not yet in Crush — Council has not established them there: Project rules, Knowledge about files, Knowledge base first

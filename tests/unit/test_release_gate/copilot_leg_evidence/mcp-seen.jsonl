@@ -1,0 +1,5 @@
+{"method": "server/discover", "session": "", "source": "none"}
+{"method": "initialize", "session": "", "source": "none"}
+{"method": "notifications/initialized", "session": "", "source": "none"}
+{"method": "tools/list", "session": "", "source": "none"}
+{"method": "tools/call", "session": "00000000-0000-4000-8000-000000000002", "source": "hook"}

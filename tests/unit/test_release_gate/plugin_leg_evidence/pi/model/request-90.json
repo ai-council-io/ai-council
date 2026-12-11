@@ -1,0 +1,16 @@
+{
+ "messages": [
+  {
+   "role": "system",
+   "content": "Resolve relative paths against the skill's directory (parent of SKILL.md). Use absolute paths in tool calls.\n\n<available_skills>\n  <skill>\n    <name>ai-council</name>\n    <description>Use the AI Council MCP tools to explore, understand, and analyze code projects. This skill teaches you how to effectively use AI Council&apos;s 59 MCP tools for project exploration, code navigation, architecture analysis, dependency tracking, quality assessment, and answering architectural questions. Trigger this skill whenever the user asks about a project&apos;s structure, architecture, code entities, dependencies, quality metrics, technology stack, or wants to find/understand code — even if they don&apos;t mention &quot;AI Council&quot; explicitly. Also trigger when the user wants to start or check a code analysis, ask architectural questions, or explore how parts of a codebase relate to each other. If the user has AI Council MCP connected, this skill applies to any &quot;how does X work&quot;, &quot;where is X defined&quot;, &quot;what depends on X&quot;, &quot;show me the architecture&quot;, or &quot;analyze this project&quot; request.\n</description>\n    <location>/home/smoke/.pi/agent/skills/ai-council/SKILL.md</location>\n...\n<project_instructions path=\"/home/smoke/.pi/agent/AGENTS.md\">\n<!-- ai-council:begin (written by AI Council's hook installer; its --uninstall takes this block out) -->\nAI Council is connected to pi on this machine: the MCP server `ai-council` and the skill `ai-council`. Before reading or changing the code of a project Council knows, ask it first — `brief_me_on` for the files you will touch, `list_conventions` for the project's rules, `list_knowledge` for what is already known — and record what you learn with `store_knowledge`."
+  }
+ ],
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "shell"
+   }
+  }
+ ]
+}

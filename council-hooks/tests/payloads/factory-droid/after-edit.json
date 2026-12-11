@@ -1,0 +1,14 @@
+{
+  "session_id": "c8ef5a1c-329e-4c4e-9587-767bf9337289",
+  "transcript_path": "/work/home/.factory/sessions/-work-cwd/c8ef5a1c-329e-4c4e-9587-767bf9337289.jsonl",
+  "cwd": "/work/cwd",
+  "permission_mode": "auto-high",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Edit",
+  "tool_input": {
+    "file_path": "/work/cwd/hello.txt",
+    "old_str": "hello",
+    "new_str": "bye"
+  },
+  "tool_response": "{\"success\":true,\"file_path\":\"/work/cwd/hello.txt\",\"diffLines\":[{\"type\":\"removed\",\"content\":\"hello\",\"lineNumber\":{\"old\":1}},{\"type\":\"added\",\"content\":\"bye\",\"lineNumber\":{\"new\":1}}],\"linesAdded\":1,\"linesRemoved\":1}"
+}

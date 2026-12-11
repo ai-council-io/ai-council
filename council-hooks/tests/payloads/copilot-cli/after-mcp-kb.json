@@ -1,0 +1,15 @@
+{
+  "hook_event_name": "PostToolUse",
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "timestamp": "2026-12-03T17:27:08.648Z",
+  "cwd": "/work/cwd",
+  "tool_use_id": "call_1",
+  "tool_name": "ai-council-brief_me_on",
+  "tool_input": {
+    "target": "services/graph-service"
+  },
+  "tool_result": {
+    "result_type": "success",
+    "text_result_for_llm": "KB-ANSWER {\"_meta\": {\"com.github.copilot/toolCallId\": \"call_1\", \"progressToken\": 1}, \"arguments\": {\"target\": \"services/graph-service\"}, \"name\": \"brief_me_on\"}"
+  }
+}

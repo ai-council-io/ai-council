@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "about": "Agents Council once installed into and no longer supports (HK-D19). Each record is the agent's record as the registry last held it, with retired: when, by which owner decision, and why in the person's words. The program never installs into these agents; it only takes out what an earlier install left for them — at the next install or self-update of a machine whose last install named the agent, and on install --uninstall.",
+  "agents": [
+    {
+      "id": "roo-code",
+      "name": "Roo Code",
+      "retired": {"on": "2026-12-01", "decision": "HK-D19", "why": "the project was archived on 2026-05-15"},
+      "kind": "extension",
+      "detect": {"binaries": [], "dirs": ["~/.roo"]},
+      "platforms": "unknown",
+      "min_version": null,
+      "headless": null,
+      "levels": {
+        "hooks": {"status": "absent", "why": "Roo Code has no hooks, and the project is archived (2026-05-15, v3.54.0)"},
+        "mcp": {"status": "supported", "place": {"linux": "${XDG_CONFIG_HOME:-~/.config}/Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json", "macos": "~/Library/Application Support/Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json", "windows": "${APPDATA}/Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json"}, "format": "json", "key": "mcpServers", "transports": ["stdio", "sse", "http"]},
+        "skill": {"status": "supported", "place": "~/.roo/skills", "note": "also reads ~/.agents/skills"},
+        "rules": {"status": "supported", "place": "~/.roo/rules", "note": "a directory; every file in it is read"}
+      },
+      "install": {"target": "roo-code", "levels": ["skill", "rules"], "rules": {"own_file": "ai-council.md"}, "withheld": {"mcp": "documented (research 2026-12-01); Council does not install it yet — HK-7.35"}},
+      "sources": ["https://roocodeinc.github.io/Roo-Code/features/skills (read 2026-11-20)", "https://roocodeinc.github.io/Roo-Code/features/custom-instructions (read 2026-11-20)", "https://roocodeinc.github.io/Roo-Code/features/mcp/using-mcp-in-roo (read 2026-11-20: global servers in mcp_settings.json in VS Code's storage, no path given)", "research of 2026-12-01 from the vendors' docs, source and packages (knowledge/note/731e11359c0741f9ba1757f1e0b85328)"]
+    },
+    {
+      "id": "aider",
+      "name": "Aider",
+      "retired": {"on": "2026-12-01", "decision": "HK-D19", "why": "its development has stood still since May 2026"},
+      "kind": "cli",
+      "detect": {"binaries": ["aider"], "dirs": ["~/.aider"]},
+      "platforms": "unknown",
+      "min_version": null,
+      "headless": null,
+      "levels": {
+        "hooks": {"status": "absent", "why": "Aider has no lifecycle hooks (aider/args.py; issue #2045 closed unimplemented)"},
+        "mcp": {"status": "absent", "why": "Aider has no MCP client (no mention in aider/; issue #3314 open, pull requests closed unmerged)"},
+        "skill": {"status": "absent", "why": "Aider has no skills; Council reaches it through its rules file listed in read:"},
+        "rules": {"status": "supported", "place": "~/.aider.conf.yml", "format": "yaml", "key": "read", "note": "a list of read-only files loaded into every chat; Council's own file is ~/.aider/ai-council.md; the home config is read after the current directory's and the git root's"}
+      },
+      "install": {"target": "aider", "levels": ["rules"], "rules": {"file": "~/.aider/ai-council.md"}},
+      "sources": ["https://aider.chat/docs/usage/conventions.html (read 2026-11-20)", "https://aider.chat/docs/config/aider_conf.html (read 2026-11-20)", "Aider-AI/aider 5dc9490bb35f aider/main.py (config files, ~/.aider), aider/args.py (--read append), aider/analytics.py (~/.aider) (read 2026-11-20)", "research of 2026-12-01 from the vendors' docs, source and packages (knowledge/note/731e11359c0741f9ba1757f1e0b85328)"]
+    },
+    {
+      "id": "kimi",
+      "name": "Kimi CLI",
+      "retired": {"on": "2026-12-01", "decision": "HK-D19", "why": "the project was archived and replaced by Kimi Code CLI, which keeps its files in ~/.kimi-code"},
+      "kind": "cli",
+      "detect": {"binaries": ["kimi"], "dirs": ["~/.kimi"]},
+      "platforms": "unknown",
+      "min_version": null,
+      "headless": null,
+      "levels": {
+        "hooks": {"status": "unknown", "look_in": "research 2026-12-01: MoonshotAI/kimi-cli (~/.kimi) is archived and replaced by Kimi Code (@moonshot-ai/kimi-code, ~/.kimi-code) with [[hooks]] in config.toml; this record describes the archived CLI — see the defect entry"},
+        "mcp": {"status": "supported", "place": "~/.kimi/mcp.json", "format": "json", "key": "mcpServers"},
+        "skill": {"status": "supported", "place": "~/.kimi/skills", "note": "graphify's path; Kimi's own documentation was not read"},
+        "rules": {"status": "unknown", "look_in": "research 2026-12-01: the archived CLI reads no user-level AGENTS.md; Kimi Code reads ~/.kimi-code/AGENTS.md"}
+      },
+      "install": {"target": "kimi", "levels": ["mcp", "skill"], "mcp": {"form": "http"}},
+      "sources": ["https://moonshotai.github.io/kimi-cli/ (MCP page example ~/.kimi/mcp.json, found 2026-11-17)", "graphify graphify/install.py _PLATFORM_CONFIG kimi", "research of 2026-12-01 from the vendors' docs, source and packages (knowledge/note/731e11359c0741f9ba1757f1e0b85328)"]
+    }
+  ]
+}

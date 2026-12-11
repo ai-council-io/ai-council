@@ -1,0 +1,70 @@
+# Local ACME DNS-01 verification rig (T10.2). Self-contained — NOT part of
+# the main stack. Proves Caddy obtains a wildcard cert via the real ACME
+# DNS-01 protocol, fully offline:
+#
+#   caddy-acme-test  --ACME--> pebble        (asks for *.preview.test)
+#   caddy-acme-test  --RFC2136 TXT--> bind9   (writes _acme-challenge TXT)
+#   pebble           --DNS query--> bind9     (reads the TXT, validates)
+#   pebble           --issues--> caddy        (wildcard cert from Pebble CA)
+#
+# Run via ./run.sh (extracts Pebble's endpoint CA first). Tear down with
+# `docker compose -f docker-compose.yml down -v`.
+name: acme-dns01-rig
+
+services:
+  bind9:
+    image: internetsystemsconsortium/bind9:9.20
+    # The Ubuntu host's AppArmor ``usr.sbin.named`` profile confines named
+    # even inside the container → "permission denied" parsing the config's
+    # ``directory``. Unconfine this throwaway test container.
+    security_opt:
+      - apparmor=unconfined
+    # Seed the zone into the writable /var/lib/bind (so BIND keeps the
+    # dynamic-update journal next to it), then exec named AS THE bind USER
+    # (``-u bind``) + ``-g`` (foreground, log to stderr). named must run as
+    # bind — the image's dirs/perms are set up for it; running as root
+    # trips "permission denied". The shell seed step runs as root so the
+    # cp + chown succeed.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "cp /seed/preview.test.zone /var/lib/bind/preview.test.zone &&
+         chown bind:bind /var/lib/bind/preview.test.zone &&
+         exec /usr/sbin/named -u bind -g -c /etc/bind/named.conf"
+    volumes:
+      - ./bind/named.conf:/etc/bind/named.conf:ro
+      - ./bind/preview.test.zone:/seed/preview.test.zone:ro
+    # Published only for ad-hoc debugging (dig @localhost -p 5354 ...).
+    ports:
+      - "5354:53/udp"
+      - "5354:53/tcp"
+
+  pebble:
+    image: ghcr.io/letsencrypt/pebble:latest
+    # Resolve DNS-01 challenges via our BIND, not the public internet.
+    command: ["-config", "/test/config/pebble-config.json", "-dnsserver", "bind9:53"]
+    environment:
+      # Skip Pebble's random validation sleeps → fast, deterministic runs.
+      PEBBLE_VA_NOSLEEP: "1"
+    ports:
+      - "14000:14000"   # ACME directory (https)
+      - "15000:15000"   # management (fetch issued-cert chain)
+    depends_on:
+      - bind9
+
+  caddy-acme-test:
+    build:
+      context: .
+      dockerfile: Dockerfile.caddy-rfc2136
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./pebble.minica.pem:/pebble/pebble.minica.pem:ro
+      - caddy-acme-data:/data
+    ports:
+      # 8444 (not 8443) — the main stack's caddy-preview owns host :8443.
+      - "8444:443"
+    depends_on:
+      - pebble
+      - bind9
+
+volumes:
+  caddy-acme-data:

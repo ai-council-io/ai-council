@@ -1,0 +1,1 @@
+{"event": "PostToolUse", "hook_event_name": "PostToolUse", "session_id": "2b6bf2c4-c977-4c3d-ae8d-66b4d8a194cc", "cwd": "/work/cwd", "tool_name": "view", "tool_input": {"file_path": "probe.txt"}, "tool_use_id": "call_3", "tool_response": "<file>\n     1|two\n     2|\n</file>\n"}

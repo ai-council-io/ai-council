@@ -1,0 +1,64 @@
+{
+  "hookEventName": "post_tool_use",
+  "sessionId": "01a2071f-af33-7fd1-8058-4fb2e1d7af89",
+  "cwd": "/work",
+  "workspaceRoot": "/work",
+  "timestamp": "2026-11-23T06:37:27.336454621+00:00",
+  "transcriptPath": "/home/.grok/sessions/%2Fwork/session/updates.jsonl",
+  "permissionMode": "bypassPermissions",
+  "toolName": "ai-council__update_knowledge",
+  "toolUseId": "toolu_1",
+  "toolInput": {
+    "tool_name": "ai-council__update_knowledge",
+    "tool_input": {
+      "fqn": "a1000000-0000-4000-8000-000000000001::knowledge/note/0138bab0387e4b1b99697c017e6ae1a4",
+      "append_content": "\n\nGrok probe of the knowledge-tree hook."
+    }
+  },
+  "toolResult": {
+    "type": "MCP",
+    "tool_name": "update_knowledge",
+    "server_name": "ai-council",
+    "output": {
+      "OkayOutput": "<knowledge_updated fqn=\"a1000000-0000-4000-8000-000000000001::knowledge/note/0138bab0387e4b1b99697c017e6ae1a4\" linked_count=\"0\" appended=\"true\" replaced=\"false\" content_hash=\"17eaa031da32f22dfc7ed39b8d50f8ee3e38bc4c406a10e1cf55e50d9207019d\">\n  \"HK-3.1 live probe: knowledge-tree from claude -p (delete me)\" appended 53 chars; body is now 493 chars.\n  Linked to 0 code entities.\n</knowledge_updated>\n\n<unattributed_client>Recorded UNATTRIBUTED (AF-347): this MCP client sends no session id, so nothing downstream can tell its calls from any other unnamed client's. A knowledge write still lands: since 2026-08-26 the branch is measured from the working tree and cannot be stated, and with no session it is answered by the PROJECT rather than by your own tree — the same answer while the project has one tree. This is NOT a header anyone can set by hand — an interactive client has no session id to expand at registration time. The fix is to re-run install-hooks.sh, which registers a local stdio bridge that carries the id, and then START A NEW SESSION: a running client keeps the registration it started with, so nothing you do inside this one will change it.</unattributed_client>"
+    },
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "ai-council",
+        "version": ""
+      }
+    }
+  },
+  "toolInputTruncated": false,
+  "toolResultTruncated": false,
+  "durationMs": 398,
+  "isBackgrounded": false,
+  "hook_event_name": "PostToolUse",
+  "session_id": "01a2071f-af33-7fd1-8058-4fb2e1d7af89",
+  "transcript_path": "/home/.grok/sessions/%2Fwork/session/updates.jsonl",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "ai-council__update_knowledge",
+  "tool_input": {
+    "tool_name": "ai-council__update_knowledge",
+    "tool_input": {
+      "fqn": "a1000000-0000-4000-8000-000000000001::knowledge/note/0138bab0387e4b1b99697c017e6ae1a4",
+      "append_content": "\n\nGrok probe of the knowledge-tree hook."
+    }
+  },
+  "tool_response": {
+    "type": "MCP",
+    "tool_name": "update_knowledge",
+    "server_name": "ai-council",
+    "output": {
+      "OkayOutput": "<knowledge_updated fqn=\"a1000000-0000-4000-8000-000000000001::knowledge/note/0138bab0387e4b1b99697c017e6ae1a4\" linked_count=\"0\" appended=\"true\" replaced=\"false\" content_hash=\"17eaa031da32f22dfc7ed39b8d50f8ee3e38bc4c406a10e1cf55e50d9207019d\">\n  \"HK-3.1 live probe: knowledge-tree from claude -p (delete me)\" appended 53 chars; body is now 493 chars.\n  Linked to 0 code entities.\n</knowledge_updated>\n\n<unattributed_client>Recorded UNATTRIBUTED (AF-347): this MCP client sends no session id, so nothing downstream can tell its calls from any other unnamed client's. A knowledge write still lands: since 2026-08-26 the branch is measured from the working tree and cannot be stated, and with no session it is answered by the PROJECT rather than by your own tree — the same answer while the project has one tree. This is NOT a header anyone can set by hand — an interactive client has no session id to expand at registration time. The fix is to re-run install-hooks.sh, which registers a local stdio bridge that carries the id, and then START A NEW SESSION: a running client keeps the registration it started with, so nothing you do inside this one will change it.</unattributed_client>"
+    },
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "ai-council",
+        "version": ""
+      }
+    }
+  },
+  "tool_use_id": "toolu_1",
+  "duration_ms": 398
+}

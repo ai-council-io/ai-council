@@ -1,0 +1,443 @@
+{
+ "model": "smoke-model",
+ "messages": [
+  {
+   "role": "user",
+   "content": "list the projects, then write a file"
+  },
+  {
+   "role": "assistant",
+   "content": null,
+   "tool_calls": [
+    {
+     "id": "call_0",
+     "type": "function",
+     "function": {
+      "name": "ai-council_list_projects",
+      "arguments": "{}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_0",
+   "content": "<projects count=\"1\">\n  <project id=\"00000000-0000-4000-8000-000000000001\" name=\"smoke-project\" provider=\"local\"/>\n</projects>"
+  }
+ ],
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_architecture_as_of"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_ask_question"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_batch_store_knowledge"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_brief_me_on"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_brief_me_on_diff"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_check_conventions_before_editing"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_check_diff_conventions"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_create_convention"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_delete_convention"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_delete_knowledge"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_explore_entity"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_find_path"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_find_similar_implementations"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_find_tickets_for"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_find_usages"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_get_analysis_progress"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_get_architecture_overview"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_get_dependency_graph"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_get_knowledge"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_get_problems_of_kind"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_get_project_overview"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_get_quality_dashboard"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_get_requirement_coverage"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_get_riskiest_problems"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_get_stack_guidance"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_get_task_analysis_report"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_get_task_diff"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_get_technology_stack"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_get_ticket"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_grep_code"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_how_to_run_this_project"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_list_conventions"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_list_knowledge"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_list_problem_kinds"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_list_projects"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_list_tickets"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_merge_knowledge"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_read_task_note"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_recommend_for_ticket"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_record_check_commands"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_record_deployment_recipe"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_record_deployment_secret_path"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_report_impediment"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_review_local_changes"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_review_supplied_diff"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_run_task_analysis"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_search_code"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_store_knowledge"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_store_knowledge_files"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_supersede_knowledge"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_switch_mode"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_update_convention"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_update_knowledge"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_why_was_chosen"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ai-council_write_task_note"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "edit"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "experimental_image_generate"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "glob"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "grep"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "question"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "read"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "shell"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "skill"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "subagent"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "webfetch"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "websearch"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "write"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "execute"
+   }
+  }
+ ],
+ "stream": true,
+ "stream_options": {
+  "include_usage": true
+ },
+ "max_completion_tokens": 32000
+}

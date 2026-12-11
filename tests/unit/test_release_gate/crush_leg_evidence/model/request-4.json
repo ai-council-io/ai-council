@@ -1,0 +1,577 @@
+{
+ "model": "smoke-model",
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "agent_dispatch"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "agent_send"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "agent_status"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "agent_stop"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "agentic_fetch"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "bash"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "crush_info"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "crush_logs"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "download"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "edit"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "fetch"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "glob"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "grep"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "job_kill"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "job_output"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "list_mcp_resources"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ls"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "lsp_call_hierarchy"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "lsp_definition"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "lsp_diagnostics"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "lsp_references"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "lsp_rename"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "lsp_replace_symbol"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "lsp_restart"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "lsp_symbols"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_architecture_as_of"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_ask_question"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_batch_store_knowledge"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_brief_me_on"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_brief_me_on_diff"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_check_conventions_before_editing"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_check_diff_conventions"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_create_convention"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_delete_convention"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_delete_knowledge"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_explore_entity"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_find_path"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_find_similar_implementations"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_find_tickets_for"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_find_usages"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_get_analysis_progress"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_get_architecture_overview"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_get_dependency_graph"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_get_knowledge"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_get_problems_of_kind"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_get_project_overview"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_get_quality_dashboard"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_get_requirement_coverage"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_get_riskiest_problems"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_get_stack_guidance"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_get_task_analysis_report"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_get_task_diff"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_get_technology_stack"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_get_ticket"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_grep_code"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_how_to_run_this_project"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_list_conventions"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_list_knowledge"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_list_problem_kinds"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_list_projects"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_list_tickets"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_merge_knowledge"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_read_task_note"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_recommend_for_ticket"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_record_check_commands"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_record_deployment_recipe"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_record_deployment_secret_path"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_report_impediment"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_review_local_changes"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_review_supplied_diff"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_run_task_analysis"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_search_code"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_store_knowledge"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_store_knowledge_files"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_supersede_knowledge"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_switch_mode"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_update_convention"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_update_knowledge"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_why_was_chosen"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "mcp_ai-council_write_task_note"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "multiedit"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "question"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "read_mcp_resource"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "sourcegraph"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "todos"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "view"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "write"
+   }
+  }
+ ],
+ "messages": [
+  {
+   "role": "system",
+   "content": "<available_skills>\n<skill>\n    <name>ai-council</name>\n    <description>Use the AI Council MCP tools to explore, understand, and analyze code projects. This skill teaches you how to effectively use AI Council&apos;s 59 MCP tools for project exploration, code navigation, architecture analysis, dependency tracking, quality assessment, and answering architectural questions. Trigger this skill whenever the user asks about a project&apos;s structure, architecture, code entities, dependencies, quality metrics, technology stack, or wants to find/understand code — even if they don&apos;t mention &quot;AI Council&quot; explicitly. Also trigger when the user wants to start or check a code analysis, ask architectural questions, or explore how parts of a codebase relate to each other. If the user has AI Council MCP connected, this skill applies to any &quot;how does X work&quot;, &quot;where is X defined&quot;, &quot;what depends on X&quot;, &quot;show me the architecture&quot;, or &quot;analyze this project&quot; request.</description>\n    <location>/work/home/.config/crush/skills/ai-council/SKILL.md</location>\n  </skill>\n</available_skills>\n…\nAI Council is connected to Crush on this machine: the MCP server `ai-council` and the skill `ai-council`. Before reading or changing the code of a project Council knows, ask it first — `brief_me_on` for the files you will touch, `list_conventions` for the project's rules, `list_knowledge` for what is already known — and record what you learn with `store_knowledge`.\n<!-- ai-council:end -->\n\n</file>"
+  },
+  {
+   "content": "<system_reminder>This is a reminder that your todo list is currently empty. DO NOT mention this to the user explicitly because they are already aware.\nIf you are working on tasks that would benefit from a todo list please use the \"todos\" tool to create one.\nIf not, please feel free to ignore. Again do not mention this message to the user.</system_reminder>",
+   "role": "user"
+  },
+  {
+   "content": "list the projects, then write a file",
+   "role": "user"
+  },
+  {
+   "tool_calls": [
+    {
+     "id": "call_0",
+     "function": {
+      "arguments": "{}",
+      "name": "mcp_ai-council_list_projects"
+     },
+     "type": "function"
+    }
+   ],
+   "role": "assistant"
+  },
+  {
+   "content": "<projects count=\"1\">\n  <project id=\"00000000-0000-0000-0000-000000000001\" name=\"smoke\" provider=\"local\" />\n</projects>\nsmoke-crush-notice-26cedfcceee8",
+   "tool_call_id": "call_0",
+   "role": "tool"
+  },
+  {
+   "tool_calls": [
+    {
+     "id": "call_1",
+     "function": {
+      "arguments": "{\"command\": \"echo smoke-crush > smoke-crush.txt\", \"description\": \"smoke\"}",
+      "name": "bash"
+     },
+     "type": "function"
+    }
+   ],
+   "role": "assistant"
+  },
+  {
+   "content": "no output",
+   "tool_call_id": "call_1",
+   "role": "tool"
+  }
+ ]
+}

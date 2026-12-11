@@ -1,0 +1,31 @@
+{
+ "hook_event_name": "pre_llm_call",
+ "tool_name": null,
+ "tool_input": null,
+ "session_id": "local-e6447d91bbcdd4b898ec6b3ea002ac417a6d4afae0cc9a3f31943eae7fe7f158",
+ "cwd": "/opt/hermes-agent",
+ "profile": "default",
+ "extra": {
+  "task_id": "local-e6447d91bbcdd4b898ec6b3ea002ac417a6d4afae0cc9a3f31943eae7fe7f158",
+  "turn_id": "local-e6447d91bbcdd4b898ec6b3ea002ac417a6d4afae0cc9a3f31943eae7fe7f158:local-e6447d91bbcdd4b898ec6b3ea002ac417a6d4afae0cc9a3f31943eae7fe7f158:408e5b07",
+  "user_message": "make the probe files",
+  "conversation_history": [
+   {
+    "role": "user",
+    "content": "make the probe files",
+    "timestamp": 1795377979.835753,
+    "display_metadata": {
+     "gateway_input_owner": "602f084f-92b3-569b-9572-519a8ad0a7fe",
+     "submission_id": "232ec5f40cea497483c8be44751b9d51"
+    },
+    "platform_message_id": "705802cf7834458a8c41adf1ea73dcb8"
+   }
+  ],
+  "is_first_turn": true,
+  "model": "fake-model",
+  "platform": "cli",
+  "sender_id": "uid:1000",
+  "telemetry_schema_version": "hermes.observer.v1",
+  "kanban_task_id": ""
+ }
+}

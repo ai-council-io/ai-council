@@ -1,0 +1,16 @@
+{
+ "hook_event_name": "PostToolUseFailure",
+ "session_id": "session_04587f49-0cb1-4933-97f5-6053c092f3aa",
+ "cwd": "/work/cwd",
+ "client_type": "kimi_code_cli",
+ "tool_name": "Bash",
+ "tool_input": {
+  "command": "echo smoke > s.txt"
+ },
+ "tool_call_id": "call_0",
+ "error": {
+  "code": "internal",
+  "message": "REFUSAL-REASON",
+  "retryable": false
+ }
+}

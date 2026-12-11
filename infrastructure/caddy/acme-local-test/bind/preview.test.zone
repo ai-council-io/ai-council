@@ -1,0 +1,12 @@
+$TTL 60
+@   IN  SOA ns.preview.test. admin.preview.test. (
+        1          ; serial
+        3600       ; refresh
+        600        ; retry
+        86400      ; expire
+        60 )       ; minimum
+@   IN  NS  ns.preview.test.
+ns  IN  A   127.0.0.1
+; Wildcard A so *.preview.test resolves (cosmetic for the rig — the cert
+; flow only needs the _acme-challenge TXT, written dynamically by Caddy).
+*   IN  A   127.0.0.1

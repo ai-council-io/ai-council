@@ -1,0 +1,73 @@
+[package]
+name = "council-hooks"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "AI Council hooks for coding agents: one program, a subcommand per hook"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "council_hooks"
+path = "src/lib.rs"
+
+[[bin]]
+name = "council-hooks"
+path = "src/main.rs"
+
+# Direct dependencies are pinned exactly, each to a release at least two weeks old when it was
+# chosen; Cargo.lock pins the rest and every build runs with --locked.
+[dependencies]
+serde_json = { version = "=1.0.154", features = ["preserve_order"] }
+time = { version = "=0.3.55", features = ["formatting", "local-offset", "macros"] }
+ureq = { version = "=3.5.0", default-features = false, features = ["rustls"] }
+# SHA-256 for the line's fingerprint of a working copy (src/fingerprint.rs); the ring rustls already
+# builds, at the version Cargo.lock already pins.
+ring = "=0.17.14"
+# The hooks' path exclusions (`exclude_patterns` in config.json, an ERE) for the hooks that judge a
+# path (reanalyze): no Unicode tables, a small binary.
+regex-lite = "=0.1.9"
+
+# The hooks archive, unpacked by the program itself (`install tree`): the loaders that start it on
+# Windows (`irm | iex`) and in a bare container have no tar of their own. Pure Rust (miniz_oxide),
+# no xattr; HK-D16.
+flate2 = { version = "=1.1.10", default-features = false, features = ["rust_backend"] }
+tar = { version = "=0.4.46", default-features = false }
+
+# Council's table in a Codex or Grok config.toml is read back by a real TOML reader before the file is
+# written (src/install/toml_table.rs): parsing only, no serde.
+toml = { version = "=1.2.1", default-features = false, features = ["std", "parse"] }
+
+# The system trust store, read the way curl reads it. Not on macOS: there it links the Security
+# framework, which a build on Linux cannot link (HK-2 plan, step 0); see src/tls.rs.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+rustls-native-certs = "=0.8.5"
+
+# build.rs writes the part of agents.json a hook reads on every call as a static table; the same
+# pinned serde_json, already in Cargo.lock.
+[build-dependencies]
+serde_json = "=1.0.154"
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
+
+[dev-dependencies]
+regex = "=1.13.1"
+tempfile = "=3.27.0"
+
+[lints.clippy]
+# The analyzer's size limits (L8), the same numbers the Python and TypeScript size ratchet uses;
+# the thresholds are in clippy.toml.
+too_many_lines = "deny"
+cognitive_complexity = "deny"
+too_many_arguments = "deny"
+
+[profile.release]
+strip = true
+
+# The tests drive the debug build at ten times the largest measured volume (a 5.5 MB file through the
+# bridge's secret scan and JSON encoding): unoptimised, regex-lite and serde_json took 9.4 s where the
+# release build takes 0.8 s, past the 5 s the bridge waits for its calls once the client is gone.
+# Dependencies are built optimised; this crate stays a debug build.
+[profile.dev.package."*"]
+opt-level = 2

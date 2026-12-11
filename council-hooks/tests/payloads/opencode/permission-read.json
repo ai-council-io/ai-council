@@ -1,0 +1,1 @@
+{"hook_event_name":"permission.evaluate","session_id":"ses_dfa737811ffeJN1cVkLhPgOUFc","cwd":"/work","event":{"sessionID":"ses_dfa737811ffeJN1cVkLhPgOUFc","agent":"build","action":"read","resources":["probe.txt"],"source":{"type":"tool","messageID":"msg_2058c8b3f001D0ICl4ESc4G4JY","id":"call_5"},"effect":"allow"}}

@@ -1,0 +1,121 @@
+# Run the AI Council images from a registry instead of building them from this checkout.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.images.yml up -d
+#
+# scripts/quickstart.sh lists this file in stack-compose-files, so scripts/deploy-stack.sh
+# deploys with it too. Every service docker-compose.yml builds from source or runs from an
+# image of its own (ai-council/...) is named here once, and tests/unit/test_infrastructure/
+# test_the_images_overlay_names_every_image_this_project_builds.py holds that list complete.
+#
+# `build: !reset null` is what makes this overlay pull-only: with `build:` beside `image:`,
+# `docker compose up` builds from source whenever the image cannot be pulled, and says nothing
+# about it. Without it, a missing image fails the deploy instead.
+#
+# Required env (no default until the images are published):
+#   AI_COUNCIL_IMAGE_REGISTRY  — where the images live, e.g. registry.example.com/ai-council
+#   AI_COUNCIL_IMAGE_TAG       — the release to run, the same tag on every image
+services:
+  qdrant-preflight:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/qdrant-migrator:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  qdrant-restore:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/qdrant-migrator:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  postgres-preflight:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/pg-migrator:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  postgres-restore:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/pg-migrator:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  temporal-db-preflight:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/pg-migrator:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  temporal-db-restore:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/pg-migrator:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  api-gateway:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/api-gateway:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  graph-service:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/graph-service:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  diagram-validator:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/diagram-validator:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  vector-base:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/vector-base:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  vector-service:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/vector-service:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  state-service:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/state-service:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  forge-service:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/forge-service:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  review-service:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/review-service:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  ticketing-service:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/ticketing-service:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  telemetry-service:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/telemetry-service:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  authz-service:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/authz-service:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  task-workspace-service:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/task-workspace-service:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  orchestrator:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/orchestrator:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  rag-service:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/rag-service:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  parser-service:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/parser-service:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  analysis-worker:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/analysis-worker:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  agent-gateway:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/agent-gateway:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  mcp-server:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/mcp-server:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  caddy-preview:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/caddy-preview:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null
+  ui:
+    image: ${AI_COUNCIL_IMAGE_REGISTRY}/ui:${AI_COUNCIL_IMAGE_TAG}
+    pull_policy: missing
+    build: !reset null

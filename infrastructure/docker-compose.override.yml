@@ -1,0 +1,232 @@
+# Development overrides — volume mounts for hot-reload and debug settings.
+# Automatically picked up by `docker compose` when placed next to docker-compose.yml.
+
+name: ai-council
+
+services:
+  api-gateway:
+    volumes:
+      - ../services/api-gateway/src:/app/services/api-gateway/src
+      - ../packages/shared/src:/app/packages/shared/src
+      - ../packages/proto-gen/src:/app/packages/proto-gen/src
+    environment:
+      AI_COUNCIL_DEBUG: "true"
+      AI_COUNCIL_LOG_LEVEL: debug
+
+  graph-service:
+    volumes:
+      - ../services/graph-service/src:/app/services/graph-service/src
+      - ../packages/shared/src:/app/packages/shared/src
+      - ../packages/proto-gen/src:/app/packages/proto-gen/src
+    environment:
+      AI_COUNCIL_DEBUG: "true"
+      AI_COUNCIL_LOG_LEVEL: debug
+
+  vector-service:
+    volumes:
+      - ../services/vector-service/src:/app/services/vector-service/src
+      - ../packages/shared/src:/app/packages/shared/src
+      - ../packages/proto-gen/src:/app/packages/proto-gen/src
+    environment:
+      AI_COUNCIL_DEBUG: "true"
+      AI_COUNCIL_LOG_LEVEL: debug
+
+  state-service:
+    volumes:
+      - ../services/state-service/src:/app/services/state-service/src
+      - ../packages/shared/src:/app/packages/shared/src
+      - ../packages/proto-gen/src:/app/packages/proto-gen/src
+    environment:
+      AI_COUNCIL_DEBUG: "true"
+      AI_COUNCIL_LOG_LEVEL: debug
+
+  orchestrator:
+    volumes:
+      - ../services/orchestrator/src:/app/services/orchestrator/src
+      - ../packages/shared/src:/app/packages/shared/src
+      - ../packages/proto-gen/src:/app/packages/proto-gen/src
+    environment:
+      AI_COUNCIL_DEBUG: "true"
+      AI_COUNCIL_LOG_LEVEL: debug
+
+  rag-service:
+    volumes:
+      - ../services/rag-service/src:/app/services/rag-service/src
+      - ../packages/shared/src:/app/packages/shared/src
+      - ../packages/proto-gen/src:/app/packages/proto-gen/src
+      - ../packages/analysis-plugins/src:/app/packages/analysis-plugins/src
+    environment:
+      AI_COUNCIL_DEBUG: "true"
+      AI_COUNCIL_LOG_LEVEL: debug
+
+  parser-service:
+    volumes:
+      - ../services/parser-service/src:/app/services/parser-service/src
+      - ../packages/shared/src:/app/packages/shared/src
+      - ../packages/proto-gen/src:/app/packages/proto-gen/src
+    environment:
+      AI_COUNCIL_DEBUG: "true"
+      AI_COUNCIL_LOG_LEVEL: debug
+
+  analysis-worker:
+    volumes:
+      - ../services/analysis-worker/src:/app/services/analysis-worker/src
+      - ../packages/shared/src:/app/packages/shared/src
+      - ../packages/proto-gen/src:/app/packages/proto-gen/src
+      - ../packages/analysis-plugins/src:/app/packages/analysis-plugins/src
+    environment:
+      AI_COUNCIL_DEBUG: "true"
+      AI_COUNCIL_LOG_LEVEL: debug
+
+  telemetry-service:
+    volumes:
+      - ../services/telemetry-service/src:/app/services/telemetry-service/src
+      - ../packages/shared/src:/app/packages/shared/src
+      - ../packages/proto-gen/src:/app/packages/proto-gen/src
+    environment:
+      AI_COUNCIL_DEBUG: "true"
+      AI_COUNCIL_LOG_LEVEL: debug
+
+  authz-service:
+    volumes:
+      - ../services/authz-service/src:/app/services/authz-service/src
+      - ../packages/shared/src:/app/packages/shared/src
+      - ../packages/proto-gen/src:/app/packages/proto-gen/src
+    environment:
+      AI_COUNCIL_DEBUG: "true"
+      AI_COUNCIL_LOG_LEVEL: debug
+
+  # review-service was the only service in the stack with no dev entry here, so a
+  # one-line change to it cost a full image rebuild — and the mount's absence is
+  # invisible from the outside: a `restart` reports success and runs the old code.
+  review-service:
+    volumes:
+      - ../services/review-service/src:/app/services/review-service/src
+      - ../packages/shared/src:/app/packages/shared/src
+      - ../packages/proto-gen/src:/app/packages/proto-gen/src
+    environment:
+      AI_COUNCIL_DEBUG: "true"
+      AI_COUNCIL_LOG_LEVEL: debug
+
+  mcp-server:
+    volumes:
+      - ../services/mcp-server/src:/app/services/mcp-server/src
+      - ../packages/shared/src:/app/packages/shared/src
+      - ../packages/proto-gen/src:/app/packages/proto-gen/src
+    environment:
+      AI_COUNCIL_DEBUG: "true"
+      AI_COUNCIL_LOG_LEVEL: debug
+
+  # One-shot service that publishes what a developer VM installs from Council —
+  # the host-runtime archive and its manifest, the root-side council-agent-*
+  # machinery, the hooks — into the host's ``infrastructure/agent-artifacts/``
+  # directory. Pinned to the same ``agent-files`` stage as ``ui/Dockerfile`` so the
+  # dev files match the production-baked ones byte-for-byte.
+  #
+  # Why this exists: the ``ui`` service below bind-mounts ``./agent-artifacts``
+  # over the image-baked ``/usr/share/nginx/html/agent/`` to enable fast iteration
+  # (``bash scripts/stage-agent-files.sh`` and they appear instantly, no UI image
+  # rebuild). Without this service that bind-mount would silently shadow the files
+  # that ``docker compose up -d --build`` rebuilds inside the UI image — the exact
+  # bug that wedged the workspace push channel on 2026-05-02 (operators kept
+  # curling a stale agent from the host dir).
+  #
+  # On ``docker compose up -d --build``: image hash changes when its inputs change
+  # ⇒ container is recreated ⇒ ``publish-agent-files`` CMD runs and repopulates the
+  # host dir. On plain ``up`` with no change: container stays in ``exited 0``,
+  # dependency satisfied, no rebuild.
+  #
+  # In production this service is absent (the release strips this override file),
+  # and the production UI image's baked files are authoritative.
+  agent-files:
+    build:
+      context: ..
+      dockerfile: ui/Dockerfile
+      target: agent-files
+      additional_contexts:
+        agent-runtime: ${AI_COUNCIL_AGENT_RUNTIME_DIR:-./agent-runtime}
+    image: ai-council/agent-files:dev
+    volumes:
+      - ./agent-artifacts:/out:rw
+    restart: "no"
+
+  ui:
+    # Dev-only bind mounts so iterations on the bootstrap script and
+    # agent files don't require a UI image rebuild. ``infrastructure/
+    # scripts/`` is checked into git; ``infrastructure/agent-artifacts/``
+    # is the output dir of ``scripts/stage-agent-files.sh`` and the
+    # ``agent-files`` service above. Both shadow the matching paths
+    # baked into the image (see ui/Dockerfile stages).
+    #
+    # ``depends_on: agent-files`` ensures ``docker compose up -d
+    # --build`` rebuilds and republishes the agent files into the
+    # bind-mounted host dir BEFORE nginx starts serving from it.
+    #
+    # In production these mounts are absent (the release strips this
+    # override file from the release branch), so the image's baked
+    # files are authoritative.
+    depends_on:
+      agent-files:
+        condition: service_completed_successfully
+    volumes:
+      - ./scripts:/usr/share/nginx/html/_bootstrap:ro
+      # The hooks loaders (install-hooks.sh, install-hooks.ps1) live in the
+      # top-level scripts/. infrastructure/scripts/install-hooks.* are relative
+      # symlinks ../../scripts/<name>, which resolve in the container through
+      # this DIRECTORY mount (outside the html root, so nginx serves nothing
+      # else from it). Never mount a loader as a single file: a replaced file
+      # (mv, an editor, git checkout) keeps the old inode in the container
+      # until it is recreated — tests/unit/test_infrastructure/
+      # test_the_dev_stand_mounts_directories_not_files.py.
+      - ../scripts:/usr/share/nginx/scripts:ro
+      - ./agent-artifacts:/usr/share/nginx/html/agent:ro
+
+  # ---------------------------------------------------------------------------
+  # Development-only services — deliberately NOT in the distribution
+  # ---------------------------------------------------------------------------
+  # `temporalio/ui` and `natsio/prometheus-nats-exporter` are outside the set of
+  # third-party images the customer's deployment is allowed to run, so they were
+  # taken out of docker-compose.yml, out of the release build's image list and out of
+  # every downstream image list. They stay HERE because this file never reaches a
+  # customer: the bundle ships only docker-compose.yml and its overlays, and the
+  # release strips this file from the release branch.
+  #
+  # Consequence to know before reaching for them in production: on a customer
+  # install the Temporal web UI does not exist. The same information is available
+  # through the `temporal` CLI in the temporal-admin-tools image, e.g.
+  #   docker compose run --rm temporal-init sh -c \
+  #     'temporal workflow list --address temporal:7233'
+  temporal-ui:
+    restart: unless-stopped
+    image: temporalio/ui:2.53.1
+    ports:
+      - "8080:8080"
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_CORS_ORIGINS: http://localhost:3000
+    depends_on:
+      - temporal
+    networks:
+      - ai-council
+
+  nats-exporter:
+    restart: unless-stopped
+    image: natsio/prometheus-nats-exporter:0.20.1
+    command: -varz http://nats:8222
+    depends_on:
+      nats:
+        condition: service_healthy
+    networks:
+      - ai-council
+
+  prometheus:
+    volumes:
+      # REPLACES the empty scrape-configs directory the base compose mounts —
+      # compose merges `volumes` by target path, so same target wins. A single
+      # file mounted INSIDE the base directory would be tidier but does not
+      # work: runc cannot create the mountpoint inside a read-only bind, and
+      # the container fails to start. Measured, not assumed.
+      #
+      # Keeps the shipped prometheus.yml free of a job whose exporter the
+      # customer never gets.
+      - ./configs/prometheus-scrape-configs-dev:/etc/prometheus/scrape-configs:ro

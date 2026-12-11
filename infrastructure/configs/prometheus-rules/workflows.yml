@@ -1,0 +1,187 @@
+# "A job was handed to a worker outside the stack, nobody took it, and nothing said so."
+#
+# Measured 2026-09-15: the host agent-job-worker had not polled `ai-council-agent-jobs` since
+# 2026-09-11 ~07:00 UTC. Every ticket sweep dispatched `run_ticket_distill`, waited the one-minute
+# pickup budget and marked its source FAILED — 325 lost distills in seven days — while System
+# Health read "Nothing is firing" the whole time. The same week lost 6 contradiction judgements,
+# 1 review group and 5 probes of another out-of-band worker the same way, and `SyncBranchesWorkflow` failed 174
+# times on two projects whose sweep outgrew its budget. None of it reached a screen.
+#
+# The signal was already scraped. Temporal's history service counts activity timeouts and
+# workflow outcomes by queue, activity and workflow type, so the ABSENCE of a worker we never
+# scrape is visible from the server side. Probe, with the control that makes it a measurement:
+#
+#   sum by (taskqueue, activityType) (increase(activity_timeout{timeout_type="ScheduleToStart"}[1h]))
+#     2026-09-08 22:00 .. 2026-09-11 07:00 UTC   0 in every hour     <- the worker was polling
+#     2026-09-11 08:00 .. 2026-09-15 20:00 UTC   4-11 in every hour  <- it was not
+#
+# Only work sent through `execute_out_of_band_activity` carries a schedule-to-start bound — the
+# in-stack queues deliberately wait instead (orchestrator_service/workflows/out_of_band.py) — so a
+# ScheduleToStart timeout is by construction a job that reached no worker. That is why the first
+# rule needs no threshold and no list of queues.
+#
+# WHAT THESE RULES DO NOT SEE, first, because a quiet page will be read as a healthy one:
+#   * a worker that IS running and fails the job it took — that job's own record says why;
+#   * work that was never dispatched at all (a schedule that stopped firing: schedules.yml);
+#   * a Prometheus holding less than a day of history reports every lost-job series it has as new;
+#   * the CAUSE of a failed workflow run — the metric carries a type and a count, not a reason.
+groups:
+  - name: workflow-outcomes
+    interval: 1m
+    rules:
+      # 24 hours, not the few minutes the other rules use: a job lost once a day must stay
+      # on the page for the day, or an admin who looks in the afternoon never sees it. The cost is
+      # that the alert outlives its fix by up to a day, and the description says so.
+      #
+      # The `unless` half is the first loss after a Temporal restart. Temporal creates a counter
+      # series on its first increment, so the series is born at 1 and `increase` has no earlier
+      # sample to measure that 1 from (case 4 in ../prometheus-rules-tests/workflows_test.yml).
+      - alert: JobNotPickedUp
+        expr: >-
+          (
+            sum by (taskqueue, activityType, workflowType) (
+              increase(activity_timeout{timeout_type="ScheduleToStart"}[24h])
+            ) > 0
+          )
+          or
+          (
+            sum by (taskqueue, activityType, workflowType) (
+              activity_timeout{timeout_type="ScheduleToStart"}
+            )
+            unless
+            sum by (taskqueue, activityType, workflowType) (
+              count_over_time(activity_timeout{timeout_type="ScheduleToStart"}[1h] offset 24h)
+            )
+          )
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.activityType }} was sent to {{ reReplaceAll "_" "-" $labels.taskqueue }} and no worker took it'
+          # Which worker a queue belongs to, and what to do about it, is said by whoever owns the
+          # queue. This file names only the open host worker's queue. For any other queue the text
+          # comes from `ai_council_job_pickup_remedy{taskqueue=…}`, which analysis-worker publishes
+          # for every queue an external source of its build dispatches to
+          # (`ExternalSource.unpolled_queues`); a queue nobody published a remedy for gets the
+          # generic last branch, so a queue added later still fires with a true sentence. The same
+          # sentences reach job records through the dispatch's own remedy (`unreached_reason` in
+          # out_of_band.py).
+          #
+          # WHAT THE LOOKUP DOES NOT SEE: in the first minute after Prometheus starts, and while
+          # every analysis-worker replica is down, the remedy series is absent and the text falls
+          # back to the generic branch.
+          #
+          # The TEXT spells a queue the way the code, the docs and that job record do
+          # (`ai-council-agent-jobs`); the LABEL keeps the reporter's `ai_council_agent_jobs`.
+          # Temporal's reporter writes every `-` as `_`, and every queue this project declares
+          # is dashed, so turning them back is exact here: a queue named with a real underscore
+          # would be misprinted, and none exists. Seen live 2026-09-16 before this line: the page
+          # printed the reporter's underscored name for a dashed queue.
+          description: >-
+            {{ $value | printf "%.0f" }} job(s) in the last 24 hours waited the whole pickup budget
+            with no worker polling {{ reReplaceAll "_" "-" $labels.taskqueue }} and were dropped, so
+            {{ $labels.workflowType }} never got that work done.
+            {{ if eq $labels.taskqueue "ai_council_agent_jobs" }}That queue belongs to the host
+            agent-job-worker, which runs outside the compose stack: it is not running on the Council
+            host. Start it — docs/agent-job-worker-deploy.md; on a development machine
+            scripts/start-agent-job-worker.sh.{{ else }}{{ with query (printf
+            "ai_council_job_pickup_remedy{taskqueue=%q}" $labels.taskqueue) }}{{ . | first | label
+            "remedy" }}{{ else }}Nothing is polling that queue.{{ end }}{{ end }} The alert stays
+            for 24 hours after the last lost job, so a worker you have just started does not clear it
+            at once; that the count stops growing is the sign it is back.
+
+      # Three SEPARATE hours of a day, not three failures. A restart of a service a per-minute
+      # sweep calls fails it several times inside ONE hour and says nothing about the next one.
+      # Measured over 7 days (sum by (workflowType) (increase(workflow_failed[1h])) > 0):
+      #
+      #   SyncBranchesWorkflow                   106 hours with failures   -> reported
+      #   DevServerReconciliationSweepWorkflow     2 hours, 7 failures each (restarts) -> not
+      #   ResolveReviewBasesWorkflow               2 hours                  -> not
+      #   TaskMrPollSweepWorkflow                  1 hour                   -> not
+      #   AnalyzeProjectWorkflow (timed out)       2 hours, days apart      -> not
+      #
+      # Temporal's own namespace is excluded: its system workflows are restarted by Temporal.
+      # `terminate` is not counted — that is a person's decision, not a failure.
+      - alert: WorkflowKeepsFailing
+        expr: >-
+          count_over_time(
+            (
+              sum by (workflowType, outcome) (
+                  label_replace(
+                    increase(workflow_failed{namespace!="temporal_system"}[1h]),
+                    "outcome", "failed", "", ""
+                  )
+                or
+                  label_replace(
+                    increase(workflow_timeout{namespace!="temporal_system"}[1h]),
+                    "outcome", "timed out", "", ""
+                  )
+              ) > 0
+            )[24h:1h]
+          ) >= 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.workflowType }} {{ $labels.outcome }} in {{ $value }} separate hours of the last 24"
+          description: >-
+            Failures that come back hour after hour are a workflow that is broken, not a blip:
+            a burst inside a single hour — a service it calls restarting — is deliberately not
+            reported. Each failed run's cause is in the record that workflow writes; for a
+            branch sweep that is Admin → Branch Sweeps.
+
+      # "Temporal keeps cancelling an activity mid-work, and nothing said so."
+      #
+      # The cause of the 2026-09-20 outage, visible thirteen days early and read by nobody. The
+      # counter was already scraped; no rule looked at it. Probe (production Prometheus,
+      # 2026-09-21), worst 24-hour window of the last fortnight, in hours with a timeout:
+      #
+      #   max_over_time(count_over_time((sum by (activityType, workflowType, timeout_type) (
+      #     increase(activity_timeout{timeout_type!="ScheduleToStart"}[1h])) > 0.5)[24h:1h])[14d:1h])
+      #
+      #   sync_project_branches  Heartbeat + StartToClose   24   (ADR-107, not yet deployed)
+      #   sync_ticket_source     StartToClose               24   (2026-09-10 .. 09-14)
+      #   rebind_knowledge       StartToClose               14   (2026-09-19)
+      #   rebind_conventions     StartToClose               13
+      #   refresh_branch_refs    StartToClose               10   <- the outage: first >= 3 on
+      #                                                             2026-09-07 22:00 UTC
+      #   poll_repository_commits, compute_smell_delta        1   <- blips, must stay quiet
+      #
+      # Why WorkflowKeepsFailing did not cover it: a retry that succeeds leaves the workflow
+      # green, and a workflow that tolerates the activity's failure stays green anyway. The work
+      # was paid for twice, a git fetch was cut mid-download each time, and only this counter
+      # knew.
+      #
+      # WHAT THIS DOES NOT SEE: an activity that stops its OWN work before Temporal does — since
+      # ADR-115 every git wait inside an orchestrator activity ends inside the attempt's
+      # allowance, so the branch mirror now returns with work deferred instead of timing out.
+      # That is BranchMirrorKeepsFallingBehind's (clones.yml). ScheduleToStart is JobNotPickedUp's.
+      # Like its neighbours, the first timeout after a Temporal restart is not counted: the
+      # counter series is born at 1 and `increase` has nothing earlier to measure it from.
+      - alert: ActivityKeepsTimingOut
+        expr: >-
+          count_over_time(
+            (
+              sum by (activityType, workflowType, timeout_type) (
+                increase(
+                  activity_timeout{timeout_type!="ScheduleToStart", namespace!="temporal_system"}[1h]
+                )
+              ) > 0
+            )[24h:1h]
+          ) >= 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.activityType }} hit its {{ $labels.timeout_type }} timeout in {{ $value }} separate hours of the last 24"
+          description: >-
+            {{ if eq $labels.timeout_type "Heartbeat" }}It stopped reporting progress for longer
+            than its heartbeat_timeout, so Temporal presumed it dead and cancelled the
+            attempt{{ else if eq $labels.timeout_type "StartToClose" }}It ran longer than its
+            start_to_close_timeout, and Temporal cancelled the attempt{{ else }}It did not finish
+            within its {{ $labels.timeout_type }} timeout, and Temporal cancelled the
+            attempt{{ end }} wherever it was — in the middle of a git fetch, a graph write, a
+            batch. A retry starts again from the beginning, so the work is paid for twice and may
+            never finish; and when a retry does succeed, {{ $labels.workflowType }}'s own record
+            shows nothing at all. The limit is the timeout on this activity's execute_activity in
+            orchestrator_service/workflows: the work has outgrown it, or something it waits on is
+            stuck. On 2026-09-20 this was refresh_branch_refs: every cancelled attempt left a
+            half-downloaded git pack behind, and thirteen days after this pattern began the host's
+            disk was full. The alert stays for up to 24 hours after the last timeout.

@@ -1,0 +1,30 @@
+
+Running 1 test using 1 worker
+
+[1A[2K[1/1] [knowledge-search] › e2e/knowledge-search.spec.ts:361:3 › The knowledge page: the server answers the search, and an entry is a link › a branch name wider than the window cannot widen the picker (control)
+[1A[2K[knowledge-search] › e2e/knowledge-search.spec.ts:361:3 › The knowledge page: the server answers the search, and an entry is a link › a branch name wider than the window cannot widen the picker (control)
+subject: {"projectId":"667ed7ca-ab23-4373-bb79-530691767269","term":"cfg","beyondSubstring":"Knowledge search probe 2935094-1792933808: the config loader reads the environment first","entryFqn":"667ed7ca-ab23-4373-bb79-530691767269::knowledge/note/52bbbd57cc72478b94b6bd74b7332f03","entryTitle":"Knowledge search probe 2935094-1792933808: the config loader reads the environment first","vanishes":"Knowledge search probe 2935094-1792933808: a long branch list keeps the header on screen","explained":"disk cleanup","hasBranchPicker":false}
+
+[1A[2K  1) [knowledge-search] › e2e/knowledge-search.spec.ts:361:3 › The knowledge page: the server answers the search, and an entry is a link › a branch name wider than the window cannot widen the picker (control) 
+
+    Error: the picker must not take its width from a branch name: unbounded the same options render 2604px wide in a 1600px window
+
+    [2mexpect([22m[31mreceived[39m[2m).[22mtoBeLessThan[2m([22m[32mexpected[39m[2m)[22m
+
+    Expected: < [32m800[39m
+    Received:   [31m2604[39m
+
+      429 |       'the picker must not take its width from a branch name: unbounded the same ' +
+      430 |         `options render ${probe.intrinsic}px wide in a ${probe.window}px window`,
+    > 431 |     ).toBeLessThan(probe.window / 2)
+          |       ^
+      432 |
+      433 |     // And the whole page with that name on it, because a bounded picker in a row
+      434 |     // that still cannot wrap would strand a button all the same.
+        at <repo>/ui/e2e/knowledge-search.spec.ts:431:7
+
+    Error Context: test-results/knowledge-search-The-knowl-0cdf5-t-widen-the-picker-control--knowledge-search/error-context.md
+
+
+[1A[2K  1 failed
+    [knowledge-search] › e2e/knowledge-search.spec.ts:361:3 › The knowledge page: the server answers the search, and an entry is a link › a branch name wider than the window cannot widen the picker (control) 

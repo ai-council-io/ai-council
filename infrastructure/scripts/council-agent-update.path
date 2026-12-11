@@ -1,0 +1,20 @@
+# council-agent-update.path (T-VMU) — root-owned trigger for the updater.
+#
+# The unprivileged council-agent drops /var/lib/council-agent/update/
+# request.json when Council dispatches an UpdateToolkit op.  This path
+# unit (running as root) notices the file and launches the privileged
+# updater oneshot.  The agent gains ZERO new privileges — it only writes
+# a file it is already allowed to write under its ReadWritePaths.
+#
+# PathExists (not PathChanged): fires when the file appears and re-arms
+# once the updater deletes it on completion, so the next request fires
+# again without an inotify modify event.
+[Unit]
+Description=Watch for council-agent toolkit update requests (T-VMU)
+
+[Path]
+PathExists=/var/lib/council-agent/update/request.json
+Unit=council-agent-update.service
+
+[Install]
+WantedBy=multi-user.target

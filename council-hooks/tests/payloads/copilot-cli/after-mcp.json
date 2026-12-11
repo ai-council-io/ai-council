@@ -1,0 +1,13 @@
+{
+  "hook_event_name": "PostToolUse",
+  "session_id": "00000000-0000-4000-8000-000000000210",
+  "timestamp": "2026-12-02T06:13:24.820Z",
+  "cwd": "/work/cwd",
+  "tool_use_id": "call_1",
+  "tool_name": "ai-council-list_projects",
+  "tool_input": {},
+  "tool_result": {
+    "result_type": "success",
+    "text_result_for_llm": "PROJECTS-ANSWER"
+  }
+}

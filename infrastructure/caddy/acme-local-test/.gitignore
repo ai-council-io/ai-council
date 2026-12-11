@@ -1,0 +1,3 @@
+# Pebble's static endpoint CA — extracted from the image by run.sh at run
+# time (public test material, not a secret, no need to commit).
+pebble.minica.pem

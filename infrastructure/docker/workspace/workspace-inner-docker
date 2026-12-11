@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# Configure the stand's OWN dockerd before it starts: path MTU, and a pull-through
+# cache so a task does not re-download the internet.
+#
+# ---------------------------------------------------------------------------
+# Part 2 — registry mirror (a task stand is a cold cache, every single time)
+# ---------------------------------------------------------------------------
+# `/var/lib/docker` inside a stand lives in the CONTAINER's writable layer, not a
+# volume: measured 24 GB on a live stand, and `docker rm -f` takes all of it. So
+# every task re-pulls postgres, neo4j, qdrant, temporal, python, node, caddy… from
+# the internet before it can do anything, over the same VPN link that fails under
+# load (see the MTU note below). The user's verdict on that: "a full re-download
+# for every task is not great."
+#
+# The fix is a pull-through cache on the VM (install-council-agent.sh runs a
+# `registry:2` in proxy mode with a persistent volume) that every stand points at.
+# Layers are fetched once per VM and served over the bridge afterwards.
+#
+# Deliberately NOT done: bind-mounting a shared `/var/lib/docker` into stands.
+# Two dockerds writing one image store corrupts its metadata, and stands run
+# concurrently. A mirror shares the BYTES without sharing mutable daemon state.
+#
+# Configured only when the mirror actually answers. An unreachable mirror is worse
+# than none: dockerd retries it before falling back, so every pull pays for it.
+#
+# ---------------------------------------------------------------------------
+# Part 1 — match the inner docker bridge MTU to the path the stand actually has.
+#
+# This is the project's existing MTU decision applied one nesting level deeper.
+# Council already knows this bug twice over:
+#   * "Docker network MTU=1370 to avoid PMTU blackhole on flaky upstreams" —
+#     the signature is a TLS handshake that hangs while TCP connects fine,
+#     because ServerHello spans several segments and the oversized ones are
+#     dropped without an ICMP "fragmentation needed".
+#   * "Model B sysbox worker: root-cause fixes" — install-council-agent.sh
+#     aligns the VM's dockerd to the interface MTU, "run unconditionally".
+#
+# What neither covers is that a task stand runs a SECOND dockerd inside itself.
+# The VM's daemon.json says 1370; the stand's inner one has no daemon.json at
+# all and brings docker0 up at the 1500 default, so everything that daemon
+# starts — every `docker build` step, every pulled image — is back on a
+# blackholed path. Measured 2026-07-29 inside a stand, same URL, same minute:
+#
+#   default bridge (mtu 1500): ReadTimeoutError, retries, build failed
+#   network with mtu 1370:     downloaded cleanly, first try
+#
+# That number is the cause of everything that looked like a flaky link that
+# day: "Docker Hub unreachable, TLS handshake timeout" that blocked a worker's
+# container verification, a HuggingFace fetch that died mid-file, and `uv sync`
+# timing out on four consecutive attempts while `curl` from the same shell
+# answered in 0.9 s — the shell sits on the stand's own interface, which has
+# the right MTU. Anything dockerd started did not.
+#
+# Derived, not hardcoded: the VPN may be absent, or use a different MTU, on
+# another host. If anything looks wrong we leave dockerd alone — a stand that
+# boots with a suboptimal MTU beats one that does not boot.
+set -uo pipefail
+
+CONF=/etc/docker/daemon.json
+
+uplink_mtu() {
+    local dev
+    dev="$(ip -o route show default 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="dev") {print $(i+1); exit}}')"
+    [ -n "${dev:-}" ] || return 1
+    cat "/sys/class/net/${dev}/mtu" 2>/dev/null
+}
+
+# --- what to configure -----------------------------------------------------
+mtu="$(uplink_mtu)"
+case "${mtu:-}" in
+    ''|*[!0-9]*) mtu="" ;;
+esac
+# Below 576 is not a real path; at or above 1500 dockerd's default was already right.
+if [ -n "$mtu" ] && { [ "$mtu" -lt 576 ] || [ "$mtu" -ge 1500 ]; }; then
+    echo "workspace-inner-docker: uplink MTU ${mtu} needs no override" >&2
+    mtu=""
+fi
+
+# The VM hosting this stand is the default gateway. It runs the pull-through cache
+# (install-council-agent.sh). Probe before configuring: dockerd retries an
+# unreachable mirror on every pull, so a dead one costs more than none.
+mirror=""
+gw="$(ip -o route show default 2>/dev/null | awk '{print $3; exit}')"
+if [ -n "${gw:-}" ]; then
+    candidate="http://${gw}:${COUNCIL_REGISTRY_PORT:-5000}"
+    if curl -fsS --max-time 4 "${candidate}/v2/" >/dev/null 2>&1; then
+        mirror="$candidate"
+    else
+        echo "workspace-inner-docker: no registry cache at ${candidate} — pulling upstream" >&2
+    fi
+fi
+
+if [ -z "$mtu" ] && [ -z "$mirror" ]; then
+    echo "workspace-inner-docker: nothing to configure" >&2
+    exit 0
+fi
+
+mkdir -p /etc/docker
+# Merge rather than overwrite: daemon.json is not ours alone.
+python3 - "$CONF" "${mtu}" "${mirror}" <<'PY'
+import json, sys, pathlib
+path = pathlib.Path(sys.argv[1])
+mtu, mirror = sys.argv[2], sys.argv[3]
+try:
+    conf = json.loads(path.read_text()) if path.is_file() else {}
+    if not isinstance(conf, dict):
+        conf = {}
+except ValueError:
+    conf = {}
+
+applied = []
+if mtu:
+    conf["mtu"] = int(mtu)
+    # Engines from 25 on let user-defined networks (everything compose creates)
+    # inherit this; on older ones it still fixes the default bridge, which is
+    # where `docker build` runs — the step that was failing.
+    conf.setdefault("default-network-opts", {}).setdefault("bridge", {})[
+        "com.docker.network.driver.mtu"
+    ] = mtu
+    applied.append(f"MTU {mtu}")
+if mirror:
+    # Protocol-level, so it covers every docker.io image any project needs —
+    # present or future — without a list of images to keep in sync.
+    conf["registry-mirrors"] = [mirror]
+    # Plain HTTP on a private bridge: the cache is on the VM that already holds
+    # the stand, so TLS would only protect the hop from itself.
+    insecure = [r for r in conf.get("insecure-registries", []) if isinstance(r, str)]
+    bare = mirror.split("://", 1)[-1]
+    if bare not in insecure:
+        insecure.append(bare)
+    conf["insecure-registries"] = insecure
+    applied.append(f"registry cache {mirror}")
+
+path.write_text(json.dumps(conf, indent=2) + "\n")
+print("workspace-inner-docker: applied " + ", ".join(applied))
+PY

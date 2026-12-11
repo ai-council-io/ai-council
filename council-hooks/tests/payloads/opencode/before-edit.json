@@ -1,0 +1,1 @@
+{"hook_event_name":"tool.execute.before","session_id":"ses_dfa737811ffeJN1cVkLhPgOUFc","cwd":"/work","event":{"tool":"edit","sessionID":"ses_dfa737811ffeJN1cVkLhPgOUFc","agent":"build","messageID":"msg_2058c8b11001U8zHbv3MtdgVzZ","id":"call_4","input":{"path":"notes.md","oldString":"one","newString":"two"}}}

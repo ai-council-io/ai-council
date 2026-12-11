@@ -1,0 +1,149 @@
+# Executable gate for the one alert whose job is to notice that the detector
+# itself stopped. Run every case file in this directory with:
+#
+#   bash scripts/run-tests.sh e2e      (the alert leg runs first, offline)
+#   uv run pytest tests/unit/test_infrastructure/test_alert_rules_pass_promtool.py
+#
+# Both callers read THIS directory and invoke promtool the same way, which is
+# the point: on 2026-09-10 a second copy of these cases lived under
+# ../prometheus-rules/tests, the pytest caller read that one and the e2e leg
+# read this one, and the suite stayed green while the gate was red. Cases live
+# outside ../prometheus-rules because Prometheus loads that directory with a
+# glob and would try to parse a test file as a rule file.
+#
+# WHY IT EXISTS, measured 2026-09-10. `AnalysisReconciliationNotRunning` was
+# written as `absent(ai_council_analysis_jobs_open_beyond_floor)`. The comment
+# above it says what was meant — "a gauge that is never refreshed" — but
+# `absent()` asks whether the SERIES is missing, and a Gauge that a live process
+# exports keeps its last value on every scrape forever. The reconciliation
+# schedule was dead from 2026-08-22 to 2026-09-10 and the series carried
+# thousands of samples a day throughout:
+#
+#   count_over_time(ai_council_analysis_jobs_open_beyond_floor[1d])
+#     2026-08-27  5750     2026-09-04  2935     2026-09-10  5759
+#
+# The alert was structurally incapable of firing for nineteen days.
+#
+# The first test therefore feeds exactly that state: the backlog gauge PRESENT
+# and unchanging. The second is its control — without it, an alert that fires
+# unconditionally would pass the first.
+rule_files:
+  - ../prometheus-rules/analysis.yml
+
+evaluation_interval: 1m
+
+tests:
+  # 1. THE 2026-08-22 STATE. The orchestrator is alive and scraped, so every
+  #    gauge it owns is present; the sweep behind them has not run for an hour.
+  - interval: 1m
+    input_series:
+      - series: 'ai_council_analysis_jobs_open_beyond_floor'
+        values: '3+0x60'
+      - series: 'ai_council_analysis_jobs_reconcile_last_success_timestamp_seconds'
+        values: '600+0x60'
+    # Stale from 41m (2460 s - 600 s > 1800 s); `for: 15m` has held by 56m.
+    alert_rule_test:
+      - eval_time: 58m
+        alertname: AnalysisReconciliationNotRunning
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "The analysis reconciliation sweep has not reported in 30m"
+              description: >-
+                No sweep has published a successful result for over 30 minutes.
+                Either the schedule (analysis-job-reconciliation) has stopped
+                firing, or the orchestrator is not running it — in both cases a
+                stuck analysis is invisible again. A present-but-frozen gauge is
+                what this looks like from outside, so do not read the other
+                analysis panels as healthy.
+
+  # 2. THE CONTROL. The same gauges, but the sweep IS reporting: its timestamp
+  #    tracks wall clock. Nothing may fire. This is the half that makes test 1
+  #    a measurement instead of a formality.
+  - interval: 1m
+    input_series:
+      - series: 'ai_council_analysis_jobs_open_beyond_floor'
+        values: '3+0x60'
+      - series: 'ai_council_analysis_jobs_reconcile_last_success_timestamp_seconds'
+        values: '0+60x60'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: AnalysisReconciliationNotRunning
+        exp_alerts: []
+
+  # 4. THE SHAPE PRODUCTION ACTUALLY SCRAPES, measured 2026-09-15. The gauge was
+  #    declared in `ai_council_shared.metrics`, so every service importing that
+  #    module exported it at its initial 0 — ten series of zero beside the one the
+  #    orchestrator stamps. A per-series staleness predicate fired on every zero:
+  #    ten warnings while the sweep reported 238 s earlier. Cases 1-3 fed a single
+  #    series and could not see it. Nothing may fire while ANY sweep is fresh.
+  - interval: 1m
+    input_series:
+      - series: 'ai_council_analysis_jobs_reconcile_last_success_timestamp_seconds{job="orchestrator",instance="orchestrator:8005"}'
+        values: '0+60x60'
+      - series: 'ai_council_analysis_jobs_reconcile_last_success_timestamp_seconds{job="api-gateway",instance="api-gateway:8000"}'
+        values: '0x60'
+      - series: 'ai_council_analysis_jobs_reconcile_last_success_timestamp_seconds{job="graph-service",instance="graph-service:8002"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: AnalysisReconciliationNotRunning
+        exp_alerts: []
+
+  # 5. TWO ORCHESTRATOR REPLICAS. Temporal hands the sweep activity to ONE worker,
+  #    so the replica that did not run it keeps its gauge at 0 for its whole life.
+  #    The question is "did a sweep finish", not "did every process sweep".
+  - interval: 1m
+    input_series:
+      - series: 'ai_council_analysis_jobs_reconcile_last_success_timestamp_seconds{job="orchestrator",instance="10.0.0.1:8005"}'
+        values: '0+60x60'
+      - series: 'ai_council_analysis_jobs_reconcile_last_success_timestamp_seconds{job="orchestrator",instance="10.0.0.2:8005"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: AnalysisReconciliationNotRunning
+        exp_alerts: []
+
+  # 6. A RESTART RIGHT AFTER A PASS, measured on the local stand 2026-09-15. The
+  #    orchestrator was recreated at 14:41:26Z, 86 s after the 14:40 slot; its fresh
+  #    gauge read 0 and the alert went pending at 14:42:30. The 14:50 pass cleared it
+  #    2.5 min before `for: 10m` would have fired. With `for` equal to the sweep
+  #    interval, a restart closer to a pass plus a pass that takes a minute to finish
+  #    and be scraped fires for real — after an ordinary deploy. Here passes every
+  #    10 min stamp 0..3000 s, the restart lands right after the 3000 s pass, and the
+  #    new process's first stamp is visible only at minute 62. Nothing may fire.
+  - interval: 1m
+    input_series:
+      - series: 'ai_council_analysis_jobs_reconcile_last_success_timestamp_seconds{job="orchestrator",instance="orchestrator:8005"}'
+        values: '0x9 600x9 1200x9 1800x9 2400x9 3000 0x10 3600x5'
+    alert_rule_test:
+      - eval_time: 61m
+        alertname: AnalysisReconciliationNotRunning
+        exp_alerts: []
+      - eval_time: 62m
+        alertname: AnalysisReconciliationNotRunning
+        exp_alerts: []
+
+  # 3. THE ORCHESTRATOR IS GONE ENTIRELY. `absent()` is the right predicate for
+  #    this one case, and it must survive the rewrite rather than be replaced by
+  #    it: a scrape target that disappears exports no timestamp to be stale.
+  - interval: 1m
+    input_series:
+      - series: 'ai_council_analysis_jobs_open_beyond_floor'
+        values: '_x60'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: AnalysisReconciliationNotRunning
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "The analysis reconciliation sweep has not reported in 30m"
+              description: >-
+                No sweep has published a successful result for over 30 minutes.
+                Either the schedule (analysis-job-reconciliation) has stopped
+                firing, or the orchestrator is not running it — in both cases a
+                stuck analysis is invisible again. A present-but-frozen gauge is
+                what this looks like from outside, so do not read the other
+                analysis panels as healthy.

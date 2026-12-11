@@ -1,0 +1,170 @@
+# Executable gate for the developer-VM agent-drift alerts. Run with:
+#
+#   bash scripts/run-tests.sh alerts
+#
+# Series are exported by api-gateway (api_gateway/vm_toolkit_health.py), one per JUDGEABLE
+# VM. The cases below lean on what is deliberately ABSENT as much as on what is present —
+# an unjudgeable VM has no series, and both rules are built around that.
+rule_files:
+  - ../prometheus-rules/vm_agents.yml
+
+evaluation_interval: 1m
+
+tests:
+  # 1. THE MEASURED STATE. One VM behind for more than a day, which is the six-day case
+  #    from 2026-09-14 caught on its first morning.
+  - interval: 5m
+    input_series:
+      - series: 'ai_council_vm_agent_outdated{job="api-gateway",vm_id="fbd7a836",vm_name="laptop"}'
+        values: '1x360'
+      - series: 'ai_council_vm_agent_check_timestamp_seconds{job="api-gateway"}'
+        values: '0+300x360'
+    alert_rule_test:
+      - eval_time: 23h
+        alertname: VmAgentOutdated
+        exp_alerts: []
+      - eval_time: 25h
+        alertname: VmAgentOutdated
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              vm_id: fbd7a836
+              vm_name: laptop
+            exp_annotations:
+              summary: "Developer VM laptop has run an outdated agent for a day"
+              description: >-
+                The agent toolkit on laptop (fbd7a836) is older than the bundle this Council
+                serves, and has been for 24 hours. Tasks still run, but they run last week's
+                agent — every fix shipped since then is absent on that VM, and nothing else
+                reports this. Press Update in Settings → Developer VMs on that VM's row. If the
+                update has been attempted and failed, the same row shows the updater's own
+                status and error.
+
+  # 2. THE CONTROL, and the reason the healthy series exists at all. A VM reported as
+  #    CURRENT for two days must never page — if this fired, the metric would be measuring
+  #    "a VM exists" rather than "a VM is behind".
+  - interval: 5m
+    input_series:
+      - series: 'ai_council_vm_agent_outdated{job="api-gateway",vm_id="fbd7a836",vm_name="laptop"}'
+        values: '0x576'
+      - series: 'ai_council_vm_agent_check_timestamp_seconds{job="api-gateway"}'
+        values: '0+300x576'
+    alert_rule_test:
+      - eval_time: 47h
+        alertname: VmAgentOutdated
+        exp_alerts: []
+      - eval_time: 47h
+        alertname: VmAgentFleetNotChecked
+        exp_alerts: []
+
+  # 3. THE OPERATOR ACTS. Behind for a day, then updated — the series flips to 0 and the
+  #    page must clear on its own, within one refresh interval rather than at the next
+  #    page load.
+  - interval: 5m
+    input_series:
+      - series: 'ai_council_vm_agent_outdated{job="api-gateway",vm_id="fbd7a836",vm_name="laptop"}'
+        values: '1x312 0x120'
+      - series: 'ai_council_vm_agent_check_timestamp_seconds{job="api-gateway"}'
+        values: '0+300x440'
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: VmAgentOutdated
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              vm_id: fbd7a836
+              vm_name: laptop
+            exp_annotations:
+              summary: "Developer VM laptop has run an outdated agent for a day"
+              description: >-
+                The agent toolkit on laptop (fbd7a836) is older than the bundle this Council
+                serves, and has been for 24 hours. Tasks still run, but they run last week's
+                agent — every fix shipped since then is absent on that VM, and nothing else
+                reports this. Press Update in Settings → Developer VMs on that VM's row. If the
+                update has been attempted and failed, the same row shows the updater's own
+                status and error.
+      - eval_time: 30h
+        alertname: VmAgentOutdated
+        exp_alerts: []
+
+  # 4. TWO GATEWAY REPLICAS, one of them restarting so it carries no series for this VM.
+  #    `max by` must still page: one replica that CAN see the VM is enough, and requiring
+  #    both would silence the alert on every rolling deploy.
+  - interval: 5m
+    input_series:
+      - series: 'ai_council_vm_agent_outdated{job="api-gateway",instance="10.0.0.5:8000",vm_id="fbd7a836",vm_name="laptop"}'
+        values: '1x360'
+      - series: 'ai_council_vm_agent_check_timestamp_seconds{job="api-gateway",instance="10.0.0.5:8000"}'
+        values: '0+300x360'
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: VmAgentOutdated
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              vm_id: fbd7a836
+              vm_name: laptop
+            exp_annotations:
+              summary: "Developer VM laptop has run an outdated agent for a day"
+              description: >-
+                The agent toolkit on laptop (fbd7a836) is older than the bundle this Council
+                serves, and has been for 24 hours. Tasks still run, but they run last week's
+                agent — every fix shipped since then is absent on that VM, and nothing else
+                reports this. Press Update in Settings → Developer VMs on that VM's row. If the
+                update has been attempted and failed, the same row shows the updater's own
+                status and error.
+
+  # 5. NOTHING WAS EVER MEASURED. No series at all — a gateway whose manifest fetch has
+  #    been broken since it started. VmAgentOutdated is structurally silent here, which is
+  #    exactly why the second rule exists.
+  - interval: 1h
+    input_series: []
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: VmAgentFleetNotChecked
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: VmAgentFleetNotChecked
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Nobody has compared the developer VMs against the served agent bundle"
+              description: >-
+                api-gateway re-compares the developer-VM fleet against /agent/manifest.json every
+                ten minutes, and the last pass to reach a verdict is now more than an hour old (or
+                there has never been one). Until it resumes, VmAgentOutdated cannot fire: an
+                outdated VM and a healthy one look identical. The usual cause is that
+                /agent/manifest.json is unreadable — the ui container serves it, and it is baked
+                into that image, so a ui that failed to start or an image built without the
+                agent runtime (no host-runtime.tar.zst in its agent-runtime build context) both
+                produce this.
+
+  # 6. THE PASSES STOPPED. The timestamp exists but has frozen — the manifest became
+  #    unreadable after a working start, so the per-VM series are stale and say nothing.
+  - interval: 5m
+    input_series:
+      - series: 'ai_council_vm_agent_check_timestamp_seconds{job="api-gateway"}'
+        values: '0+300x12 3600x100'
+      - series: 'ai_council_vm_agent_outdated{job="api-gateway",vm_id="fbd7a836",vm_name="laptop"}'
+        values: '0x112'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: VmAgentFleetNotChecked
+        exp_alerts: []
+      - eval_time: 3h10m
+        alertname: VmAgentFleetNotChecked
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Nobody has compared the developer VMs against the served agent bundle"
+              description: >-
+                api-gateway re-compares the developer-VM fleet against /agent/manifest.json every
+                ten minutes, and the last pass to reach a verdict is now more than an hour old (or
+                there has never been one). Until it resumes, VmAgentOutdated cannot fire: an
+                outdated VM and a healthy one look identical. The usual cause is that
+                /agent/manifest.json is unreadable — the ui container serves it, and it is baked
+                into that image, so a ui that failed to start or an image built without the
+                agent runtime (no host-runtime.tar.zst in its agent-runtime build context) both
+                produce this.

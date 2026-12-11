@@ -1,0 +1,17 @@
+# The platforms the hook program is built for, one per line — the ONE list of them:
+#   - the build recipe builds every line (ui/Dockerfile stage council-hooks-build, build-platforms.sh);
+#   - the archive carries this file beside the builds (ai-council-builds/platforms.txt), and both
+#     installers pick their build by it (scripts/install-hooks.sh, council_agent/hooks_package.py):
+#     of the lines matching the machine, in this order, the first build that answers `version` —
+#     so the glibc build where glibc is, the static musl one where it is not (Alpine, NixOS);
+#   - the release check requires a build for every line.
+# What a musl build does not do: consult /etc/nsswitch.conf — it resolves names from /etc/hosts and
+# /etc/resolv.conf only, as every musl program on that machine does.
+#
+# name             cargo-zigbuild target            uname -s globs          uname -m globs
+linux-x86_64       x86_64-unknown-linux-gnu.2.17    Linux                   x86_64,amd64
+linux-aarch64      aarch64-unknown-linux-gnu.2.17   Linux                   aarch64,arm64
+linux-x86_64-musl  x86_64-unknown-linux-musl        Linux                   x86_64,amd64
+linux-aarch64-musl aarch64-unknown-linux-musl       Linux                   aarch64,arm64
+macos-universal    universal2-apple-darwin          Darwin                  *
+windows-x86_64     x86_64-pc-windows-gnu            MINGW*,MSYS*,CYGWIN*,Windows_NT x86_64,amd64,arm64,aarch64

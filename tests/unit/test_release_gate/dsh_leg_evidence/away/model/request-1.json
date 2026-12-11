@@ -1,0 +1,89 @@
+{
+ "model": "deepseek-flash",
+ "tools": [
+  {
+   "name": "bash"
+  },
+  {
+   "name": "create_goal"
+  },
+  {
+   "name": "edit"
+  },
+  {
+   "name": "get_goal"
+  },
+  {
+   "name": "glob"
+  },
+  {
+   "name": "grep"
+  },
+  {
+   "name": "job_kill"
+  },
+  {
+   "name": "job_list"
+  },
+  {
+   "name": "job_output"
+  },
+  {
+   "name": "list_agents"
+  },
+  {
+   "name": "list_mcp_resource_templates"
+  },
+  {
+   "name": "list_mcp_resources"
+  },
+  {
+   "name": "mcp__ai-council__council_unreachable"
+  },
+  {
+   "name": "read"
+  },
+  {
+   "name": "read_image"
+  },
+  {
+   "name": "read_mcp_resource"
+  },
+  {
+   "name": "send_message"
+  },
+  {
+   "name": "skill"
+  },
+  {
+   "name": "subagent"
+  },
+  {
+   "name": "subagent_fork"
+  },
+  {
+   "name": "todo_write"
+  },
+  {
+   "name": "update_goal"
+  },
+  {
+   "name": "wait_agent"
+  },
+  {
+   "name": "web_fetch"
+  },
+  {
+   "name": "web_search"
+  },
+  {
+   "name": "workflow"
+  },
+  {
+   "name": "working_directory"
+  },
+  {
+   "name": "write"
+  }
+ ]
+}

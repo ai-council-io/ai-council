@@ -1,0 +1,18 @@
+{
+  "session_id": "01a23682-190d-786c-a801-d0bd16a9179f",
+  "transcript_path": "/work/home/.codebuddy/projects/work-cwd/01a23682-190d-786c-a801-d0bd16a9179f.jsonl",
+  "cwd": "/work/cwd",
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "stop_reason": "completed",
+  "is_truncation_recovery": false,
+  "agent_type": "cli",
+  "last_assistant_message": "done",
+  "background_tasks": [],
+  "session_crons": [],
+  "permission_mode": "bypassPermissions",
+  "client": "CLI",
+  "version": "2.188.1",
+  "generation_id": "01a2368219d77ed59315fbc10341d574",
+  "model": "custom-local:smoke"
+}

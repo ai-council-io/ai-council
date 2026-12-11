@@ -1,0 +1,100 @@
+# ============================================================================
+# AI Council — Preview reverse proxy Caddyfile TEMPLATE (T10.1 + T10.2)
+# ============================================================================
+# This is a TEMPLATE. ``docker-entrypoint.sh`` renders it to
+# ``/etc/caddy/Caddyfile`` at container start, substituting three
+# placeholders based on ``AI_COUNCIL_PREVIEW_TLS_MODE`` (named without the
+# ``$`` sigil here so envsubst does not expand them inside this comment):
+#
+#   GLOBAL_AUTO_HTTPS  — "auto_https off" (mode=off) or empty (TLS on)
+#   SITE_ADDR          — the wildcard site address (scheme + port vary)
+#   TLS_DIRECTIVE      — empty (off) | "tls internal" | DNS-01 tls block
+#
+# Runtime per-task routes are still patched in by T10.4 (StartDevServer /
+# StopDevServer) via the admin API on :2019 — ABOVE the catch-all below.
+#
+# TLS modes (AI_COUNCIL_PREVIEW_TLS_MODE):
+#   off       — plain HTTP on :80. ``*.preview.localhost`` is a loopback
+#               secure-context (RFC 6761) so cookies + the T10.3 gate work
+#               without a cert, AND it renders in the T10.5 iframe (no
+#               untrusted-cert block). The right LOCAL default.
+#   internal  — Caddy's local CA issues ``*.preview.<domain>`` certs. For
+#               verifying the TLS plumbing via curl. NOT for the iframe:
+#               the local CA is untrusted, and browsers silently block an
+#               untrusted cert in an iframe (ADR-036 in the knowledge base:
+#               "Never a self-signed cert in an iframe").
+#   acme      — Let's Encrypt DNS-01 wildcard cert (trusted → works in the
+#               iframe) + auto-renewal. The production path. Needs a real
+#               public domain + a DNS-provider token.
+# ----------------------------------------------------------------------------
+{
+	# Persist certs + ACME account in the named volume at /data.
+	storage file_system {
+		root /data
+	}
+
+	# Admin API — cluster-private (compose does NOT publish :2019 to host).
+	# Orchestrator POSTs per-task route patches here (T10.4). Trust boundary
+	# is the ``ai-council`` docker network (see the T10.1 hardening notes).
+	admin 0.0.0.0:2019
+
+	# Rendered per mode: ``auto_https off`` for plain-HTTP local dev, or
+	# empty (Caddy's default full automatic HTTPS) for internal/acme.
+	${GLOBAL_AUTO_HTTPS}
+
+	log {
+		output stdout
+		format json
+	}
+}
+
+# ---------------------------------------------------------------------------
+# Wildcard host: any subdomain of the preview domain.
+#   off      → ``http://*.<domain>:80``  (no TLS directive)
+#   internal → ``*.<domain>``            (tls internal)
+#   acme     → ``*.<domain>``            (tls { dns <provider> ... })
+# ---------------------------------------------------------------------------
+${SITE_ADDR} {
+	${TLS_DIRECTIVE}
+
+	# Default catch-all: no dev server registered for this task_id yet.
+	# T10.4 installs per-task routes ABOVE this matcher via the admin API,
+	# so this only fires for unknown task ids. A 503 with an explanatory
+	# body is the correct semantic response, not a placeholder.
+	respond <<EOF
+		AI Council preview
+		==================
+
+		No dev server registered for this task.
+
+		The Caddy reverse proxy is up, but the requested host
+		({host}) has no route configured.  This means:
+
+		  * the task does not exist, OR
+		  * the dev server was never started (operator clicks
+		    "Start Dev Server" in the workspace UI), OR
+		  * the dev server crashed and was unregistered.
+
+		Open the workspace, navigate to the task, and check the
+		Dev Server tab.
+
+		Request id: {http.request.uuid}
+	EOF 503
+
+	log {
+		output stdout
+		format json
+	}
+}
+
+# ---------------------------------------------------------------------------
+# Health endpoint — compose healthcheck hits this on plain :80 without
+# depending on the preview-domain hostname resolving inside the container.
+# Explicit ``http://`` scheme keeps it HTTP-only even when auto_https is on
+# for the wildcard site (Caddy dispatches by host header).
+# ---------------------------------------------------------------------------
+http://:80 {
+	@health path /healthz
+	respond @health "ok" 200
+	respond "AI Council preview proxy — use the wildcard host" 404
+}

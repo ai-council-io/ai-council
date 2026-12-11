@@ -1,0 +1,27 @@
+[project]
+name = "ai-council-plugins"
+version = "0.1.0"
+description = "Analysis layer plugins for AI Council (L1-L10)"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = [
+    "pluggy>=1.5",
+    "ai-council-shared",
+    "httpx>=0.27",
+    "pydantic>=2.0",
+    "radon>=6.0",
+    "tree-sitter>=0.22.0",
+    "tree-sitter-language-pack>=0.1.0",
+    # Graph analytics (ADR-008): Leiden community detection (graspologic-native, MIT) and
+    # betweenness centrality (rustworkx, Apache-2.0), computed Python-side (no Neo4j GDS).
+    # Both are permissive on purpose: the paid build loads closed code into this process (OC-6.17).
+    "graspologic-native>=1.3",
+    "rustworkx>=0.17",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ai_council_plugins"]

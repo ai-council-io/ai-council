@@ -1,0 +1,199 @@
+syntax = "proto3";
+
+package ai_council.agent_gateway.v1;
+
+import "ai_council/agent/v1/council_agent.proto";
+
+// agent-gateway internal contract (T3.6.d, ADR-025 Ingress topology).
+//
+// This service is cluster-private — it listens on agent-gateway's
+// internal gRPC port (50101 by default) and is NOT published to the
+// outside network.  The network boundary IS the trust boundary:
+// callers inside the Council cluster (orchestrator Temporal activities)
+// do not send a JWT; agent-gateway terminates agent JWTs separately on
+// its public port.  Exposing this service externally would let anyone
+// dispatch ops to any agent, bypassing the public-port gate — the
+// config-level port-collision check on agent-gateway startup enforces
+// the split.
+//
+// Semantics:
+//
+//   * ``DispatchToAgent`` is a unary RPC that rides the agent's
+//     long-lived reverse-connect stream (``ControlChannel``).  The
+//     caller provides an ``RpcRequest`` and a timeout; agent-gateway
+//     looks up the live ``StreamSession`` for ``vm_id``, registers a
+//     pending future under a freshly-minted ``request_id``, pushes the
+//     framed ``CouncilMessage(rpc_request=...)`` onto the session's
+//     outbound queue, and awaits the matching ``RpcResponse`` the
+//     agent eventually returns on the reverse stream.
+//
+//   * ``StreamExecLogs`` is a server-streaming RPC that opens a
+//     subscription for a specific in-flight ``Exec`` op.  Agents may
+//     emit many ``ExecLogLine`` frames before the terminal
+//     ``RpcResponse``; this RPC drains them to the caller in order.
+//     The stream terminates when the op completes (agent-gateway
+//     closes the log queue on terminal ``RpcResponse``) or when the
+//     caller cancels.
+//
+// Correlation:
+//
+//   * The caller mints ``request_id`` and embeds it into the
+//     ``RpcRequest.request_id`` field.  This is deliberate: for
+//     long-running Exec ops the caller must attach ``StreamExecLogs``
+//     BEFORE ``DispatchToAgent`` unblocks (the terminal
+//     ``RpcResponse`` that completes the Dispatch future only arrives
+//     at op end — too late to start tailing logs).  Server-minting
+//     would make concurrent log tailing impossible.  agent-gateway
+//     validates non-empty and rejects duplicates for the same
+//     ``(vm_id, request_id)`` pair (``ALREADY_EXISTS``).
+service AgentGatewayService {
+  // Send a single op to an agent and wait for its terminal response.
+  // Fails with ``FAILED_PRECONDITION`` when no agent is currently
+  // registered for ``vm_id`` (disconnected / never connected /
+  // revoked).  Fails with ``DEADLINE_EXCEEDED`` when the agent does
+  // not reply within ``timeout_seconds``.  Any error surfaced by the
+  // agent itself rides in the ``RpcResponse.error`` field — it is NOT
+  // translated into a gRPC status, so callers can distinguish
+  // transport failures from agent-side failures.
+  rpc DispatchToAgent(DispatchToAgentRequest) returns (DispatchToAgentResponse);
+
+  // Subscribe to ``ExecLogLine`` frames for a specific in-flight Exec
+  // op.  The caller is expected to invoke this immediately after a
+  // successful ``DispatchToAgent`` whose payload is an
+  // ``ExecRequest`` — races are tolerated up to a small buffer because
+  // the session's log queue is created on the first ``push_log`` and
+  // drained lazily.  Returns empty stream (no frames, clean EOF) when
+  // ``vm_id`` is unknown or the request has already completed.
+  rpc StreamExecLogs(StreamExecLogsRequest) returns (stream ai_council.agent.v1.ExecLogLine);
+
+  // Subscribe to ``PromptEvent`` frames for a specific in-flight
+  // RunPrompt op (P6.5, T6.10.c).  Mirrors ``StreamExecLogs`` semantics:
+  // caller invokes this immediately after a successful ``DispatchToAgent``
+  // whose payload is a ``RunPromptRequest``; races tolerated up to the
+  // session's prompt_event_buffer high-water mark.  Stream terminates on
+  // terminal ``RpcResponse.run_prompt`` (clean EOF) or caller cancel.
+  // Returns empty stream when ``vm_id`` is unknown or the prompt has
+  // already completed.
+  rpc StreamPromptEvents(StreamPromptEventsRequest) returns (stream ai_council.agent.v1.PromptEvent);
+
+  // Client-streaming variant of ``DispatchToAgent`` for ops that need
+  // to push bulk bytes to the agent alongside the ``RpcRequest`` —
+  // currently ``FetchLocalBundle`` (ADR-033).  Wire contract:
+  //
+  //   1. First inbound frame MUST set ``request`` (``vm_id``,
+  //      ``rpc_request``, ``timeout_seconds``).  Servicer registers a
+  //      pending future under ``rpc_request.request_id`` and pushes
+  //      ``CouncilMessage(rpc_request=...)`` onto the agent's outbound
+  //      queue.
+  //   2. Subsequent frames carry ``chunk`` (zero or more ``data``
+  //      payloads, terminating either with ``eof=true`` or a non-empty
+  //      ``error``).  Servicer wraps each as
+  //      ``CouncilMessage(bundle_chunk=...)`` with the same
+  //      ``request_id`` and pushes onto the same outbound queue, in
+  //      order.
+  //   3. After the EOF/error chunk arrives, the servicer awaits the
+  //      agent's terminal ``RpcResponse`` (matched on ``request_id``)
+  //      and returns it.
+  //
+  // Same error semantics as ``DispatchToAgent``: agent-side failures
+  // ride in ``RpcResponse.error``; transport failures surface as gRPC
+  // status (``FAILED_PRECONDITION``, ``DEADLINE_EXCEEDED``, etc.).
+  rpc DispatchStreamingToAgent(stream DispatchStreamingFrame) returns (DispatchToAgentResponse);
+}
+
+// Input envelope for ``DispatchToAgent``.  The caller fills
+// ``rpc_request`` with the op-specific oneof branch populated AND
+// with a unique ``request_id`` (see service-level docstring).
+message DispatchToAgentRequest {
+  // Agent identifier — matches the ``vm_id`` claim in the agent's
+  // JWT at stream-open time.  Resolved through agent-gateway's
+  // in-memory ``InFlightRegistry``; no state-service lookup here.
+  string vm_id = 1;
+
+  // The op to dispatch.  ``rpc_request.request_id`` MUST be non-empty
+  // and unique within the ``(vm_id, request_id)`` namespace — the
+  // caller owns uniqueness (uuid4 is the expected shape).  Empty or
+  // duplicate ids are rejected with ``INVALID_ARGUMENT`` /
+  // ``ALREADY_EXISTS`` respectively.
+  ai_council.agent.v1.RpcRequest rpc_request = 2;
+
+  // Timeout for the agent's terminal response.  Semantics depend on the
+  // op:
+  //
+  // * Armed worker turns (RunPrompt WITHOUT system_prompt_override): this
+  //   is the MAX SILENCE the gateway tolerates — every event the turn
+  //   emits refreshes the deadline, and waiting for a human (permission
+  //   request / question) suspends the clock entirely.  A live turn is
+  //   never killed for being long, only for going silent.  0 = service
+  //   default (currently 60s; the orchestrator passes 3600).
+  // * Every other op: an ABSOLUTE timeout on the terminal response.
+  //   0 = service default (currently 60s).
+  //
+  // Does NOT cap per-log-line latency during an Exec op — StreamExecLogs
+  // has its own cancellation window.
+  uint32 timeout_seconds = 3;
+}
+
+// Output envelope for ``DispatchToAgent``.  Carries the agent's full
+// terminal ``RpcResponse``; the caller switches on its oneof branch
+// to reach the op-specific response.
+message DispatchToAgentResponse {
+  // Verbatim terminal response from the agent.  Its ``request_id``
+  // matches the one the caller supplied in the request; its
+  // ``error`` field carries agent-side failure messages (filesystem
+  // error, subprocess spawn failure, timeout at the agent, etc.).
+  ai_council.agent.v1.RpcResponse rpc_response = 1;
+}
+
+// Input for ``StreamExecLogs``.  Both fields are required and must
+// match the ``(vm_id, request_id)`` used for the corresponding
+// ``DispatchToAgent`` call.
+message StreamExecLogsRequest {
+  string vm_id = 1;
+  // The ``request_id`` the caller set on the original ``RpcRequest``.
+  // Must be non-empty.
+  string request_id = 2;
+}
+
+// Input for ``StreamPromptEvents``.  Same shape as
+// ``StreamExecLogsRequest`` — the request_id namespace is shared.
+message StreamPromptEventsRequest {
+  string vm_id = 1;
+  // The ``request_id`` of the original ``RunPromptRequest``.  Must be
+  // non-empty.
+  string request_id = 2;
+}
+
+// One frame of the ``DispatchStreamingToAgent`` client-stream.  The
+// caller emits exactly one ``request`` (the leading frame) followed
+// by zero or more ``chunk`` frames terminating in ``chunk{eof=true}``
+// or ``chunk{error=...}``.
+message DispatchStreamingFrame {
+  oneof payload {
+    DispatchStreamingRequest request = 1;
+    DispatchStreamingChunk chunk = 2;
+  }
+}
+
+// Leading frame for ``DispatchStreamingToAgent``.  Same fields as the
+// unary ``DispatchToAgentRequest`` so the servicer can reuse the
+// existing in-flight-registry plumbing.
+message DispatchStreamingRequest {
+  string vm_id = 1;
+  ai_council.agent.v1.RpcRequest rpc_request = 2;
+  uint32 timeout_seconds = 3;
+}
+
+// Trailing data frame for ``DispatchStreamingToAgent``.  ``request_id``
+// is implicit (the servicer correlates by leading frame's
+// ``rpc_request.request_id``); it is NOT echoed here to avoid mismatch
+// bugs between the two id sources.  ``data`` carries up to ~1 MiB of
+// bytes per frame.  ``eof`` true on the last data-bearing frame OR on
+// an empty terminator.  ``error`` non-empty signals the caller aborted
+// mid-stream — the servicer forwards it as ``BundleChunk.error`` so the
+// agent can fail its handler with the original message.
+message DispatchStreamingChunk {
+  bytes data = 1;
+  bool eof = 2;
+  string error = 3;
+}

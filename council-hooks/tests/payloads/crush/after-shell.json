@@ -1,0 +1,1 @@
+{"event": "PostToolUse", "hook_event_name": "PostToolUse", "session_id": "2b6bf2c4-c977-4c3d-ae8d-66b4d8a194cc", "cwd": "/work/cwd", "tool_name": "bash", "tool_input": {"command": "echo hello-from-bash", "description": "say hello"}, "tool_use_id": "call_0", "tool_response": "hello-from-bash\n\n\n<cwd>/work/cwd</cwd>"}

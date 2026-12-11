@@ -1,0 +1,20 @@
+{
+ "hook_event_name": "on_session_end",
+ "tool_name": null,
+ "tool_input": null,
+ "session_id": "local-e6447d91bbcdd4b898ec6b3ea002ac417a6d4afae0cc9a3f31943eae7fe7f158",
+ "cwd": "/opt/hermes-agent",
+ "profile": "default",
+ "extra": {
+  "task_id": "local-e6447d91bbcdd4b898ec6b3ea002ac417a6d4afae0cc9a3f31943eae7fe7f158",
+  "turn_id": "local-e6447d91bbcdd4b898ec6b3ea002ac417a6d4afae0cc9a3f31943eae7fe7f158:local-e6447d91bbcdd4b898ec6b3ea002ac417a6d4afae0cc9a3f31943eae7fe7f158:408e5b07",
+  "completed": true,
+  "failed": false,
+  "interrupted": false,
+  "turn_exit_reason": "text_response(finish_reason=stop)",
+  "model": "fake-model",
+  "platform": "cli",
+  "telemetry_schema_version": "hermes.observer.v1",
+  "kanban_task_id": ""
+ }
+}

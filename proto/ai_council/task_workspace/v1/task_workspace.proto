@@ -1,0 +1,443 @@
+syntax = "proto3";
+
+package ai_council.task_workspace.v1;
+
+import "ai_council/common/v1/types.proto";
+
+// task-workspace-service contract (ADR-034).
+//
+// Council-side intelligence layer over per-task git diff. Owns the
+// "current working state" of each workspace task: HEAD, working-tree
+// hash, raw diff (cached in Redis under content-hash keys), and
+// derived enrichment (file → FQN, applicable conventions, etc.).
+//
+// Hard boundaries:
+//   * state-service owns canonical task identity + ``task.base_commit``.
+//     This service NEVER writes there.
+//   * council-agent owns raw git/exec on the developer VM. This service
+//     NEVER touches the VM directly — it dispatches through
+//     agent-gateway's ``DispatchToAgent`` like every other Council
+//     consumer of the agent.
+//   * graph-service owns Neo4j. This service is a pure consumer
+//     (notably ``MapPathsToFqn``, ``GetConventionsForPath``).
+service TaskWorkspaceService {
+  // Fetch the current diff for a task. On cache miss, dispatches
+  // ``council_agent.GetDiff`` via agent-gateway and stores the result
+  // under cache key ``task_workspace:{task_id}:{head_sha}:{wt_hash}``
+  // with a 1h TTL. Supports If-None-Match: when the supplied etag
+  // matches the current cache key, the response sets ``not_modified=true``
+  // and omits ``raw_diff``.
+  rpc GetTaskDiff(GetTaskDiffRequest) returns (GetTaskDiffResponse);
+
+  // Compute (or fetch from cache) the enrichment payload for the
+  // current diff: file → FQN bindings (proven via ``MapPathsToFqn``
+  // and provisional via path-heuristic synthesis for untracked files)
+  // plus the union of applicable conventions across all touched
+  // entities. v1 ships file_to_fqn + applicable_conventions; the
+  // smells-delta / impact / similar-impls fields are reserved for v2
+  // and remain unset on the response until then.
+  rpc EnrichTaskDiff(EnrichTaskDiffRequest) returns (EnrichTaskDiffResponse);
+
+  // Server-streaming subscription to diff/enrichment events for a
+  // single task. Backed by the NATS ``task.workspace.enrichment_ready``
+  // subject (which the service publishes after receiving a
+  // ``task.diff_changed`` from agent-gateway and re-warming its cache).
+  rpc WatchTaskDiff(WatchTaskDiffRequest) returns (stream TaskDiffEvent);
+
+  // Force-evict the cache entry for a task. Mostly for tests and
+  // admin tooling; production invalidation rides on the
+  // ``task.diff_changed`` NATS subject.
+  rpc InvalidateTaskDiff(InvalidateTaskDiffRequest) returns (InvalidateTaskDiffResponse);
+
+  // Store a task-local analysis report (T11.5.c.2.b, ADR-027 amended).
+  // The orchestrator's ``TaskAnalysisWorkflow`` runs the L1-L10 pipeline on
+  // the task work-tree snapshot (Council-side) and hands the resulting
+  // JSON report here. This service computes the REAL before/after smell
+  // delta — task report smells vs the main-branch smells in the graph
+  // (``graph.GetSmells``) — and caches the report+delta in Redis under
+  // ``task_workspace:{task_id}:{head_sha}:analysis``. Returns the delta so
+  // the workflow can surface introduced/resolved counts.
+  rpc StoreTaskAnalysisReport(StoreTaskAnalysisReportRequest) returns (StoreTaskAnalysisReportResponse);
+
+  // Read the latest cached task-local analysis report for ``task_id``
+  // (T11.5.c.2.c). Returns the most recent report+delta regardless of
+  // which HEAD it ran against — ``StoreTaskAnalysisReport`` writes a
+  // per-task "latest" pointer alongside the head_sha-keyed entry, so a
+  // re-trigger overwrites it. ``NOT_FOUND`` when no analysis has run for
+  // the task (or the cached entry expired).
+  rpc GetTaskAnalysisReport(GetTaskAnalysisReportRequest) returns (GetTaskAnalysisReportResponse);
+}
+
+// --- GetTaskDiff ---
+
+message GetTaskDiffRequest {
+  string task_id = 1;
+  // Optional override for the diff base. Empty falls back to
+  // ``task.base_commit`` recorded by CloneRepo (state-service).
+  string base_commit = 2;
+  // Include untracked files in the diff. Defaults true on the wire
+  // because the workspace-task model has AI runners create new files
+  // routinely; opting out is rare and explicit.
+  bool include_untracked = 3;
+  // ETag from a prior response. When it matches the current cache
+  // key, the server returns ``not_modified=true`` with empty
+  // ``raw_diff`` to save bandwidth.
+  string if_none_match = 4;
+  // When true, restrict the diff to the git index (``git diff --cached``)
+  // — only files currently staged for commit are included; untracked
+  // files are dropped even if ``include_untracked`` is also true.
+  // The cache key incorporates this flag so working-tree and staged
+  // responses are kept separately. Default false preserves the
+  // working-tree default.
+  bool staged_only = 5;
+  // Path filter — when non-empty, the diff covers ONLY these files
+  // (``git diff -- <paths>``).  Operator-facing flows like
+  // SuggestCommitMessage pass the current UI staging selection so
+  // the produced diff matches exactly what ``git commit`` will record.
+  // Cache key includes a hash of the sorted path list so different
+  // selections don't collide.  Path validation (no traversal, all
+  // relative) is enforced on the agent side.
+  repeated string paths = 6;
+  // Ask for the diff of ONE COMMIT instead of the working tree — the
+  // workspace commit timeline opens a file and expects to see what that
+  // commit did.  Bare hex object name only (7-40 chars); the agent
+  // refuses revision expressions and confirms the object is a commit in
+  // that repo.  The cache key carries the sha so a commit view and a
+  // working-tree view of the same identity never collide.
+  string commit_sha = 7;
+  // Ask the agent for ``git diff HEAD`` instead of the task-anchored range —
+  // the working-tree view the workspace shows by default.
+  //
+  // It joins the cache key (``:wt``) rather than sharing the task-anchored
+  // entry: neither ``head_sha`` nor ``working_tree_hash`` moves when the caller
+  // merely changes which RANGE it is asking about, so without the suffix the
+  // two views would collide on one Redis entry.
+  //
+  // A response in this mode carries NO commit timeline and ``commits_ahead =
+  // -1`` / basis ``unknown`` — see the agent-side field for why measuring them
+  // against HEAD would report a confident zero.
+  bool working_tree_only = 8;
+}
+
+message GetTaskDiffResponse {
+  // Empty when ``not_modified=true`` (the supplied If-None-Match
+  // matched the current cache key).
+  string raw_diff = 1;
+  // Per-file numstat-derived summary, parsed by the service so the
+  // UI can render a file list without re-parsing ``raw_diff``.
+  repeated DiffFile files = 2;
+  // Aggregate counts.
+  int32 files_changed = 3;
+  int32 lines_added = 4;
+  int32 lines_removed = 5;
+  // Identity of the snapshot — caller passes ``head_sha`` +
+  // ``working_tree_hash`` (or ``etag``) on the next request to detect
+  // staleness without bandwidth.
+  string head_sha = 6;
+  string working_tree_hash = 7;
+  string base_commit = 8;
+  // Opaque cache key the caller echoes back as If-None-Match.
+  // Format: ``task_workspace:{task_id}:{head_sha}:{wt_hash}``.
+  string etag = 9;
+  // True when ``raw_diff`` was suppressed because the supplied etag
+  // matched. The other identity fields (head_sha / wt_hash / etag)
+  // are still populated.
+  bool not_modified = 10;
+  // Number of local commits on the task branch not yet published to the
+  // remote.  -1 means the count could NOT be taken — never "0" for that
+  // case, so the UI renders "—" rather than a confident "all pushed".
+  // Mirrors the field on ``ai_council.agent.v1.GetDiffResponse``; lets
+  // the workspace UI render an unpushed-work badge and offer Push even
+  // when the working tree is clean.
+  int32 commits_ahead = 11;
+  // Untracked paths the agent deliberately did not expand (budget
+  // exhausted). Non-zero means this diff is PARTIAL — the UI must say so
+  // rather than present it as the whole change set.
+  int32 untracked_omitted = 12;
+  // WHICH reference ``commits_ahead`` was measured against:
+  // "upstream" | "remote_ref" | "branch_absent" | "unknown".  A count
+  // without its basis is not interpretable — "3 ahead of origin/x" and
+  // "3 commits, branch never pushed" are different situations and the
+  // operator acts differently on them.  Passed through verbatim from
+  // ``ai_council.agent.v1.GetDiffResponse.commits_ahead_basis``.
+  string commits_ahead_basis = 13;
+  // Local commits in ``<basis ref>..HEAD``, newest first — the commit
+  // timeline the workspace renders beside the working-tree file list.
+  repeated TaskCommit commits = 14;
+  // Commits beyond the agent's cap that were not listed. Non-zero means
+  // the timeline is deliberately partial.
+  int32 commits_omitted = 15;
+}
+
+// One local commit on the task branch, with the files it touched.
+//
+// Mirrors ``ai_council.agent.v1.LocalCommit``.  Exists so the operator
+// can answer "what went into THIS commit?" — the working-tree diff alone
+// cannot, because a task's diff is cumulative from ``base_commit`` and
+// never shrinks as commits land.
+message TaskCommit {
+  // Full object name; echoed back as ``GetTaskDiffRequest.commit_sha``
+  // to fetch this commit's own diff.
+  string sha = 1;
+  string subject = 2;
+  string author_name = 3;
+  int64 committed_at_unix = 4;
+  int32 lines_added = 5;
+  int32 lines_removed = 6;
+  // True when the commit is already on the remote. False means it is
+  // part of what Push would send.
+  bool pushed = 7;
+  // Repository name on a multi-repo stand (ADR-046); empty otherwise.
+  string repo = 8;
+  repeated DiffFile files = 9;
+  int32 files_omitted = 10;
+}
+
+message DiffFile {
+  // Path relative to the task's stand directory (== repo root on
+  // the VM).
+  string path = 1;
+  // Old path when ``change_type=RENAMED`` or ``COPIED``; empty
+  // otherwise.
+  string old_path = 2;
+  // ADDED | MODIFIED | DELETED | RENAMED | COPIED. String rather
+  // than enum to keep the wire forward-compatible with future git
+  // status codes (T = type-changed, U = unmerged, ...).
+  string change_type = 3;
+  int32 lines_added = 4;
+  int32 lines_removed = 5;
+  // True when the file is in the working tree but not in HEAD
+  // (i.e. ``include_untracked=true`` surfaced it). These are the
+  // files for which the graph has no FQN — provisional bindings
+  // come into play in ``EnrichTaskDiff``.
+  bool is_untracked = 6;
+  // Mirrors ``agent.v1.DiffFileEntry.collapsed_file_count``: how many
+  // files an untracked directory holds that the agent did not expand.
+  // 0 for every ordinary entry. Non-zero means this row stands for
+  // content nobody has reviewed, so the UI must keep it out of the
+  // commit unless the operator ticks it deliberately.
+  int32 collapsed_file_count = 7;
+  // True when this file differs from HEAD right now — uncommitted work.
+  // False when the entry is in the diff only because an earlier commit
+  // on this task touched it and the anchor is ``base_commit``.
+  //
+  // This is what lets the workspace show "what changed in this round"
+  // rather than everything since the clone, and it decides the commit
+  // staging default: a file already committed must not be pre-ticked
+  // for the next commit.
+  bool in_working_tree = 8;
+}
+
+// --- EnrichTaskDiff ---
+
+message EnrichTaskDiffRequest {
+  string task_id = 1;
+  // ETag from a prior enrichment response (separate cache key from
+  // ``GetTaskDiff`` because enrichment may invalidate even when the
+  // diff itself has not — e.g. a convention was added between calls).
+  string if_none_match = 2;
+}
+
+message EnrichTaskDiffResponse {
+  // Per-file FQN bindings, both proven (graph hit) and provisional
+  // (path-heuristic synthesis for untracked / unknown-to-graph files).
+  repeated FileFqnBinding file_to_fqn = 1;
+  // Applicable conventions across all touched FQNs (deduped). One
+  // entry per convention; ``files`` lists all paths in the diff that
+  // matched it.
+  repeated ApplicableConvention applicable_conventions = 2;
+  // The diff snapshot identity this enrichment is computed against.
+  // Caller can correlate enrichment freshness with ``GetTaskDiff``
+  // by comparing these to its diff response.
+  string head_sha = 3;
+  string working_tree_hash = 4;
+  // Enrichment-specific etag (distinct from the diff etag). Format:
+  // ``task_workspace:{task_id}:{head_sha}:{wt_hash}:enrichment``.
+  string etag = 5;
+  bool not_modified = 6;
+  // EnrichTaskDiff v2 (T-WD-011, ADR-034) — smell + impact surface.
+  // The MVP semantics is "current-analysis touched scope" rather than
+  // "before vs after" delta: ``smells_delta`` lists every smell on a
+  // file/entity that the diff touches, regardless of whether the diff
+  // introduced it.  True before/after is deferred until a real driver
+  // demands it (would require a per-push baseline snapshot).
+  repeated SmellDelta smells_delta = 7;
+  ImpactSummary impact_summary = 8;
+  // Non-empty = this enrichment is INCOMPLETE (AM-1.6.b-1). Two things can be
+  // missing without the answer looking any different: a graph read behind
+  // `smells_delta` / `impact_summary` that failed (both are deliberately
+  // non-fatal), and a DIFF that was itself truncated — conventions were then
+  // checked against fewer files than the working tree holds, and the caller has
+  // no other way to learn it.
+  repeated ai_council.common.v1.DegradedSource degraded = 9;
+}
+
+message FileFqnBinding {
+  string path = 1;
+  // FQNs of entities defined in (or anticipated for) this file.
+  // Ordering is implementation-defined; callers should treat as a set.
+  repeated string fqns = 2;
+  // True when the binding was synthesized from path heuristics
+  // because the file is not yet in the graph (untracked / brand-new).
+  // UI styles these distinctly so users know the binding is
+  // anticipated, not proven.
+  bool provisional = 3;
+}
+
+// EnrichTaskDiff v2 (T-WD-011, ADR-034).  One row per smell that
+// touches the diff's scope (changed files OR affected FQNs).
+// ``severity`` uses the smell vocab (``critical`` / ``high`` /
+// ``medium`` / ``low``) — distinct from convention severity so the UI
+// can render them with different chrome.
+message SmellDelta {
+  string smell_type = 1;
+  string severity = 2;
+  string description = 3;
+  // File the smell lives on (may be empty when the smell is
+  // entity-scoped without a fixed file).
+  string file_path = 4;
+  // Optional FQN of the entity carrying the smell (Class/Module/...).
+  string entity_fqn = 5;
+}
+
+// EnrichTaskDiff v2 (T-WD-011, ADR-034).  Aggregate impact view over
+// the affected entities — gives the UI a one-shot answer to "how big
+// is this change?" without N round-trips to the impact RPC.
+message ImpactSummary {
+  // Number of entities affected by the diff (modules + packages,
+  // not classes/methods — those would inflate the count).
+  int32 affected_entities_count = 1;
+  // Sum of dependents across the affected entities (deduplicated).
+  int32 total_dependent_count = 2;
+  // Single-entity max — flags the worst blast radius in one number.
+  int32 max_transitive_dependents = 3;
+}
+
+message ApplicableConvention {
+  // Convention FQN (e.g. ``...::convention/no-smart-api-gateway``).
+  string convention_fqn = 1;
+  string name = 2;
+  // ``must`` | ``should`` | ``note`` (matches state-service vocab).
+  string severity = 3;
+  string description = 4;
+  // Paths in the current diff that triggered this convention.
+  repeated string files = 5;
+  // True when at least one of the file bindings to this convention
+  // is provisional. Pre-MR gate may use this to soften must-blocking
+  // for purely provisional matches (decision deferred to T-WD-012).
+  bool any_provisional = 6;
+}
+
+// --- WatchTaskDiff ---
+
+message WatchTaskDiffRequest {
+  string task_id = 1;
+}
+
+message TaskDiffEvent {
+  // ``DIFF_CHANGED`` (NATS event arrived, cache evicted, ready for
+  // re-fetch) | ``ENRICHMENT_READY`` (re-warm completed) |
+  // ``INVALIDATED`` (admin/test-driven invalidation).
+  string event_type = 1;
+  string head_sha = 2;
+  string working_tree_hash = 3;
+  // Etag the client should use as If-None-Match on its next pull.
+  string etag = 4;
+  int64 at_unix_nanos = 5;
+}
+
+// --- InvalidateTaskDiff ---
+
+message InvalidateTaskDiffRequest {
+  string task_id = 1;
+}
+
+message InvalidateTaskDiffResponse {
+  // True when at least one cache key was removed. False is not an
+  // error — it just means the cache was already cold.
+  bool evicted = 1;
+}
+
+// --- StoreTaskAnalysisReport (T11.5.c.2.b) ---
+
+// One architectural/code smell, in the shared smell vocab
+// (``severity``: critical | high | medium | low). Identity for delta
+// matching is ``(smell_type, entity_fqn || file_path)`` — both the task
+// report and ``graph.GetSmells`` are keyed the same way so a smell on the
+// same entity is recognised as "the same" across task and main.
+message TaskSmell {
+  string smell_type = 1;
+  string severity = 2;
+  string category = 3;
+  string description = 4;
+  // Entity (Class/Module/...) carrying the smell; primary identity key.
+  string entity_fqn = 5;
+  // File the smell lives on; fallback identity key when entity_fqn empty.
+  string file_path = 6;
+}
+
+// Real before/after smell delta of the task work-tree vs main.
+//
+// Counts are over DISTINCT smell identities ``(smell_type, entity_fqn||file_path)``,
+// so the invariants hold: ``len(added) + unchanged_count == task_smell_count`` and
+// ``len(resolved) + unchanged_count == main_smell_count``.
+message TaskAnalysisDelta {
+  // Smells present in the task report but NOT on main — introduced by
+  // this task's working tree.
+  repeated TaskSmell added = 1;
+  // Smells present on main but NOT in the task report — resolved by this
+  // task's working tree.
+  repeated TaskSmell resolved = 2;
+  // Distinct smell identities present in both — unchanged by this task.
+  uint32 unchanged_count = 3;
+  // Distinct smell identities on main / in the task report.
+  uint32 main_smell_count = 4;
+  uint32 task_smell_count = 5;
+  // True when the main baseline was read successfully and the delta is
+  // meaningful. False when ``graph.GetSmells`` failed: ``added``/``resolved``
+  // are then empty and consumers MUST show "delta unavailable" rather than
+  // presenting every task smell as newly introduced. Default false is the safe
+  // reading — an unset delta is not a trustworthy one.
+  bool delta_available = 6;
+}
+
+// The persisted task-local analysis result: the absolute JSON report plus
+// the computed delta vs main. Stored as the Redis blob and returned by the
+// (future T11.5.c.2.c) read RPC.
+message TaskAnalysisReport {
+  string task_id = 1;
+  string project_id = 2;
+  string head_sha = 3;
+  string base_commit = 4;
+  // ISO-8601 timestamp the analysis pipeline ran (from the workflow clock).
+  string generated_at = 5;
+  // ISO-8601 timestamp the delta was computed + cached here.
+  string computed_at = 6;
+  // The absolute task-local quality report (schema:
+  // docs/task-analysis-report-format.md). Opaque JSON — kept out of proto
+  // so the report schema can evolve without a proto bump.
+  string report_json = 7;
+  TaskAnalysisDelta delta = 8;
+}
+
+message StoreTaskAnalysisReportRequest {
+  string task_id = 1;
+  string project_id = 2;
+  string head_sha = 3;
+  string base_commit = 4;
+  string generated_at = 5;
+  // The absolute task-local quality report as JSON.
+  string report_json = 6;
+}
+
+message StoreTaskAnalysisReportResponse {
+  TaskAnalysisReport report = 1;
+}
+
+message GetTaskAnalysisReportRequest {
+  string task_id = 1;
+}
+
+message GetTaskAnalysisReportResponse {
+  TaskAnalysisReport report = 1;
+}

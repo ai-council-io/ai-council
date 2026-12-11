@@ -1,0 +1,26 @@
+{
+  "session_id": "9f010e2c-f30a-4a4f-9559-a570bf75b3bb",
+  "transcript_path": "/work/.claude/projects/-work/session.jsonl",
+  "cwd": "/work",
+  "scratchpad_dir": "/work/scratchpad",
+  "prompt_id": "6d8233ae-e333-48ad-9d2e-f4dc44a83633",
+  "permission_mode": "bypassPermissions",
+  "effort": {
+    "level": "xhigh"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "mcp__ai-council__store_knowledge",
+  "tool_input": {
+    "type": "note",
+    "title": "a title",
+    "content": "a body",
+    "project": "ai_council"
+  },
+  "tool_response": "{\"result\": \"<knowledge_stored fqn=\\\"a5000000-0000-4000-8000-000000000005::knowledge/note/f91c829bbd0c498ea6221da65a5e9450\\\" linked_count=\\\"5\\\" upserted=\\\"false\\\" content_hash=\\\"1c3e6241d7a276fe32a5ae8c9d44f61da83e2225749bab53db3992db2ddad534\\\">\\n  \\\"a title\\\" (note) stored in knowledge base.\\n</knowledge_stored>\"}",
+  "tool_use_id": "toolu_01PRbUSfiDhivYzcVReCvGGy",
+  "duration_ms": 4238,
+  "mcp_server": {
+    "name": "ai-council",
+    "source": "user"
+  }
+}

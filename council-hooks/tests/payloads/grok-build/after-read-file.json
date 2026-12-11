@@ -1,0 +1,50 @@
+{
+ "hookEventName": "post_tool_use",
+ "sessionId": "01a2049c-86a3-7b61-97cd-df933e11d798",
+ "cwd": "/work",
+ "workspaceRoot": "/work",
+ "timestamp": "2026-11-22T18:54:57.071568022+00:00",
+ "transcriptPath": "/home/.grok/sessions/%2Fwork/01a2049c-86a3-7b61-97cd-df933e11d798/updates.jsonl",
+ "permissionMode": "bypassPermissions",
+ "toolName": "read_file",
+ "toolUseId": "toolu_0005",
+ "toolInput": {
+  "target_file": "probe.txt"
+ },
+ "toolResult": {
+  "type": "ReadFile",
+  "FileContent": {
+   "content": "1\u2192probe\n",
+   "content_concise": "1\u2192probe\n",
+   "absolute_path": "/work/probe.txt",
+   "offset": null,
+   "raw_output": "probe\n",
+   "total_lines": 1
+  }
+ },
+ "toolInputTruncated": false,
+ "toolResultTruncated": false,
+ "durationMs": 0,
+ "isBackgrounded": false,
+ "hook_event_name": "PostToolUse",
+ "session_id": "01a2049c-86a3-7b61-97cd-df933e11d798",
+ "transcript_path": "/home/.grok/sessions/%2Fwork/01a2049c-86a3-7b61-97cd-df933e11d798/updates.jsonl",
+ "permission_mode": "bypassPermissions",
+ "tool_name": "read_file",
+ "tool_input": {
+  "target_file": "probe.txt"
+ },
+ "tool_response": {
+  "type": "ReadFile",
+  "FileContent": {
+   "content": "1\u2192probe\n",
+   "content_concise": "1\u2192probe\n",
+   "absolute_path": "/work/probe.txt",
+   "offset": null,
+   "raw_output": "probe\n",
+   "total_lines": 1
+  }
+ },
+ "tool_use_id": "toolu_0005",
+ "duration_ms": 0
+}

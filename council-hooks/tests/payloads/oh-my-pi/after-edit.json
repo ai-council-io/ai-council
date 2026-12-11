@@ -1,0 +1,1 @@
+{"hook_event_name":"tool_result","session_id":"01a20537-7f5f-73e4-94cd-7d7eea01e674","cwd":"/work","event":{"type":"tool_result","toolName":"edit","toolCallId":"call_10","input":{"input":"[notes.md#B686]\nPUT 1.=1:\n+two\n","path":"notes.md","paths":["notes.md"]},"isError":false}}

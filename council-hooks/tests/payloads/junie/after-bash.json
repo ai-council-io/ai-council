@@ -1,0 +1,21 @@
+{
+ "hook_event_name": "PostToolUse",
+ "session_id": "session-261202-185502-qkhi",
+ "cwd": "/work/junie-home",
+ "project_path": "/work/project",
+ "tool_name": "Bash",
+ "tool_input": {
+  "run_in_background": false,
+  "command": "echo smoke-junie > smoke.txt"
+ },
+ "tool_response": {
+  "output": "Command finished with exit code 0.\nCommand output: <empty>\n\n<terminal_status>\nCurrent directory: /work/project\nScratch directory for temporary files (may be deleted after inactivity; do not keep deliverables here): /tmp/junie-session-261202-185502-qkhi\nNew environment variables:\n  PWD=/work/project\n  JUNIE_TMPDIR=/tmp/junie-session-261202-185502-qkhi\n</terminal_status>\n",
+  "exit_code": 0,
+  "stdout": "Command finished with exit code 0.\nCommand output: <empty>\n\n<terminal_status>\nCurrent directory: /work/project\nScratch directory for temporary files (may be deleted after inactivity; do not keep deliverables here): /tmp/junie-session-261202-185502-qkhi\nNew environment variables:\n  PWD=/work/project\n  JUNIE_TMPDIR=/tmp/junie-session-261202-185502-qkhi\n</terminal_status>\n",
+  "stderr": "",
+  "interrupted": false,
+  "isImage": false
+ },
+ "tool_use_id": "call_5",
+ "duration_ms": 21
+}

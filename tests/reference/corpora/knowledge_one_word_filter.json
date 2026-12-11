@@ -1,0 +1,1144 @@
+{
+ "name": "knowledge-one-word-filter-v2",
+ "project": "<a live stand, named by AI_COUNCIL_SWEEP_PROJECT_ID>",
+ "collected_at": "2026-08-24",
+ "supersedes": "v1, which paired by proximity and replayed against today's base. Both were wrong.",
+ "_what_this_is": [
+  "The queries agents ACTUALLY send to the knowledge base, taken from 225 live transcripts",
+  "rather than composed. Measured 2026-08-23 over every knowledge access in those transcripts:",
+  "  get_knowledge(fqn=...)              2367   the agent already knows what to open",
+  "  list_knowledge(name_match=...)       411   the filter",
+  "  ask_question (natural language)       31",
+  "  find_similar_implementations          10",
+  "Of the 411 filters, 309 (75%) are a SINGLE word and only 24 (6%) contain an identifier.",
+  "So the live genre is neither the composed prose question of knowledge_retrieval_live.json",
+  "nor the mechanical identifier of the name corpus: it is one ordinary topic word."
+ ],
+ "_how_pairs_were_made": [
+  "A pair is list_knowledge(name_match=W) followed within six tool calls by get_knowledge(F),",
+  "AND F must appear in the listing's ACTUAL OUTPUT as recorded in the transcript. Rank and",
+  "total come from that output, in the order it was shown to the agent — nothing is replayed",
+  "against a later state of the base.",
+  "W is the query as typed. F is the entry the agent judged worth opening. No word here was",
+  "written for the corpus."
+ ],
+ "_why_v1_was_wrong": [
+  "v1 paired by proximity alone and then replayed the filter against the base as it stood the",
+  "next day. 59 of its 180 pairs came back with no match, and the author attributed that to",
+  "entries having been RETITLED — a cause that fitted the day's own retitling work and was",
+  "never checked. It does not hold: 19 of the 44 live 'lost' entries have created_at ==",
+  "updated_at, i.e. were never edited at all and so cannot have been renamed, and mining every",
+  "transcript for a former title containing the typed word returned ZERO.",
+  "The real cause is the pairing rule. Checked against the actual listing output: of 182 opens",
+  "following a listing, 48 (26%) opened an entry the listing NEVER RETURNED. Agents interleave —",
+  "they filter, look, and open something they got somewhere else.",
+  "One session had already shipped a feature and was about to spend hours restoring data on the",
+  "strength of that unchecked cause."
+ ],
+ "_the_baseline_this_carries": [
+  "list_knowledge is a FILTER: a conjunction over the query's words against toLower(title)",
+  "(now title + former_titles), each word satisfiable by a spelling variant, ordered by",
+  "k.updated_at DESC. It does not score relevance. As actually shown to agents:",
+  "  verified pairs                                134",
+  "  gold at rank 1                             55/134   (41%)",
+  "  gold in the top 10                        121/134   (90%)",
+  "  median rank of gold                             2",
+  "  median rows the listing showed                  6",
+  "updated_at DESC is therefore NOT the absence of a rank — it is a rank that puts the wanted",
+  "entry first 41% of the time. Any candidate signal has to beat that, not zero."
+ ],
+ "_whom_this_corpus_cannot_select": [
+  "Session 0d's question, asked of the selection rather than the output.",
+  "  listings with a parsed result                 414",
+  "  ...that returned ZERO rows                    122   (29%)",
+  "  opens following a listing                     182",
+  "  ...gold was in that listing (THIS CORPUS)     134",
+  "  ...gold was not (dropped as spurious)          48",
+  "A filter that returned nothing cannot produce a pair, and 29% of them returned nothing. So",
+  "the 41% is conditional on the filter having returned something AND on the agent having",
+  "opened one of the rows. It measures the ORDER of a filter that worked; it says nothing about",
+  "how often a one-word filter works, and must not be quoted as if it did."
+ ],
+ "_limits": [
+  "Gold is 'the entry the agent opened', not 'the entry that best answers'. No reader judged",
+  "these, and an agent can open the wrong thing.",
+  "Rank is the position in the rows the agent was SHOWN, which is one page. An entry past the",
+  "page boundary is absent rather than low-ranked.",
+  "A word can appear many times with different gold: 134 pairs come from fewer distinct filter",
+  "events, and a filter followed by four opens cannot put four entries first."
+ ],
+ "pairs": [
+  {
+   "word": "release",
+   "words": 1,
+   "gold": "knowledge/decision/release-sh-app-services-list-comment-tolerant-build-image-regex",
+   "total_then": 5,
+   "rank_then": 1,
+   "transcript": "05563a6d"
+  },
+  {
+   "word": "resume",
+   "words": 1,
+   "gold": "knowledge/decision/stale-resume-detection-stderr-probe-anthropic-401-api-retry-counter",
+   "total_then": 8,
+   "rank_then": 4,
+   "transcript": "0a46eda2"
+  },
+  {
+   "word": "resume",
+   "words": 1,
+   "gold": "knowledge/decision/e06e4166f4404bfabfcabb5c6757531e",
+   "total_then": 8,
+   "rank_then": 1,
+   "transcript": "0a46eda2"
+  },
+  {
+   "word": "oauth",
+   "words": 1,
+   "gold": "knowledge/decision/705f7faa336b45639c19053564b86868",
+   "total_then": 17,
+   "rank_then": 1,
+   "transcript": "0c1dca9f"
+  },
+  {
+   "word": "oauth",
+   "words": 1,
+   "gold": "knowledge/decision/api-gateway-forge-oauth-callback-redirect-must-use-absolute-ui-origin-split-origin-deploys",
+   "total_then": 17,
+   "rank_then": 13,
+   "transcript": "0c1dca9f"
+  },
+  {
+   "word": "redirect",
+   "words": 1,
+   "gold": "knowledge/changelog/7423cb09a6eb4d86a23e811b333b866d",
+   "total_then": 3,
+   "rank_then": 1,
+   "transcript": "0c1dca9f"
+  },
+  {
+   "word": "freshness",
+   "words": 1,
+   "gold": "knowledge/decision/7b63eba1167a4f69a3b9ba945fcefd6e",
+   "total_then": 6,
+   "rank_then": 3,
+   "transcript": "0e592346"
+  },
+  {
+   "word": "freshness",
+   "words": 1,
+   "gold": "knowledge/decision/11d2c075ebd14a6d85059f2bb7305577",
+   "total_then": 6,
+   "rank_then": 1,
+   "transcript": "0e592346"
+  },
+  {
+   "word": "freshness",
+   "words": 1,
+   "gold": "knowledge/decision/9c2cba4791db41dfbccaa55b8b3c4a1b",
+   "total_then": 6,
+   "rank_then": 4,
+   "transcript": "0e592346"
+  },
+  {
+   "word": "seed",
+   "words": 1,
+   "gold": "knowledge/decision/1db0e075667d44b99ebde5251dedacd2",
+   "total_then": 6,
+   "rank_then": 4,
+   "transcript": "0f5a7173"
+  },
+  {
+   "word": "seed",
+   "words": 1,
+   "gold": "knowledge/decision/314f9c068916493d99ca93a78c0f0c07",
+   "total_then": 6,
+   "rank_then": 5,
+   "transcript": "0f5a7173"
+  },
+  {
+   "word": "seed",
+   "words": 1,
+   "gold": "knowledge/decision/d0d9d462b58d40c7b12b27553e3f2923",
+   "total_then": 6,
+   "rank_then": 3,
+   "transcript": "0f5a7173"
+  },
+  {
+   "word": "MCP",
+   "words": 1,
+   "gold": "knowledge/decision/9a52b42ec94d4cb6a2bb41085148f0fc",
+   "total_then": 23,
+   "rank_then": 1,
+   "transcript": "12a5514b"
+  },
+  {
+   "word": "MCP",
+   "words": 1,
+   "gold": "knowledge/decision/workspace-claude-sessions-had-zero-mcp-tools-root-cause-fix-mcp-config-path-default-vm-mcp-json",
+   "total_then": 23,
+   "rank_then": 16,
+   "transcript": "12a5514b"
+  },
+  {
+   "word": "cpu",
+   "words": 1,
+   "gold": "knowledge/decision/workspace-ws-keepalive-uvicorn-ping-interval-15-ping-timeout-30-safari-friendly",
+   "total_then": 1,
+   "rank_then": 1,
+   "transcript": "1341f626"
+  },
+  {
+   "word": "push",
+   "words": 1,
+   "gold": "knowledge/decision/push-504-ui-is-innocent-council-agent-push-handler-hardened-against-credential-helper-hangs",
+   "total_then": 19,
+   "rank_then": 11,
+   "transcript": "18572d97"
+  },
+  {
+   "word": "mentor",
+   "words": 1,
+   "gold": "knowledge/decision/59106ea5fd9f4670839953782efae346",
+   "total_then": 8,
+   "rank_then": 7,
+   "transcript": "1a879b0f"
+  },
+  {
+   "word": "mentor",
+   "words": 1,
+   "gold": "knowledge/decision/a37978305fe14224907923bdc3d33436",
+   "total_then": 8,
+   "rank_then": 6,
+   "transcript": "1a879b0f"
+  },
+  {
+   "word": "mentor",
+   "words": 1,
+   "gold": "knowledge/decision/c9b5938674484426bf926e43d2f5448c",
+   "total_then": 8,
+   "rank_then": 4,
+   "transcript": "1a879b0f"
+  },
+  {
+   "word": "mentor",
+   "words": 1,
+   "gold": "knowledge/decision/c50c39247a4f49ee9a0371f2843801c0",
+   "total_then": 8,
+   "rank_then": 5,
+   "transcript": "1a879b0f"
+  },
+  {
+   "word": "Fast Refresh",
+   "words": 2,
+   "gold": "knowledge/note/dd091100f206403783a63cd60bd0d742",
+   "total_then": 1,
+   "rank_then": 1,
+   "transcript": "1a879b0f"
+  },
+  {
+   "word": "diff",
+   "words": 1,
+   "gold": "knowledge/changelog/t-wd-005-gettaskdiff-invalidatetaskdiff-shipped-agent-identity-contract",
+   "total_then": 15,
+   "rank_then": 13,
+   "transcript": "1a879b0f"
+  },
+  {
+   "word": "mtu",
+   "words": 1,
+   "gold": "knowledge/decision/60bc2cfb84704e6890a383e32d3de1b8",
+   "total_then": 3,
+   "rank_then": 2,
+   "transcript": "1a879b0f"
+  },
+  {
+   "word": "mtu",
+   "words": 1,
+   "gold": "knowledge/decision/docker-network-mtu-1370-to-avoid-pmtu-blackhole-on-flaky-upstreams",
+   "total_then": 3,
+   "rank_then": 3,
+   "transcript": "1a879b0f"
+  },
+  {
+   "word": "ADR-061",
+   "words": 1,
+   "gold": "knowledge/decision/557ecca961a440a5a1e7e65bcf24506a",
+   "total_then": 1,
+   "rank_then": 1,
+   "transcript": "1a879b0f"
+  },
+  {
+   "word": "release",
+   "words": 1,
+   "gold": "knowledge/decision/release-sh-app-services-list-comment-tolerant-build-image-regex",
+   "total_then": 5,
+   "rank_then": 4,
+   "transcript": "1a879b0f"
+  },
+  {
+   "word": "windows",
+   "words": 1,
+   "gold": "knowledge/note/02021bd15e26483c82b0a79ad2aa7712",
+   "total_then": 7,
+   "rank_then": 6,
+   "transcript": "1a879b0f"
+  },
+  {
+   "word": "anchor",
+   "words": 1,
+   "gold": "knowledge/decision/ff7c93d064c54a97b2cdba3fed8d8fff",
+   "total_then": 5,
+   "rank_then": 3,
+   "transcript": "1a879b0f"
+  },
+  {
+   "word": "stand",
+   "words": 1,
+   "gold": "knowledge/decision/fa409780c01248b19244a3bd08484263",
+   "total_then": 12,
+   "rank_then": 1,
+   "transcript": "1a879b0f"
+  },
+  {
+   "word": "workspace",
+   "words": 1,
+   "gold": "knowledge/decision/e764ffc41a1c4754b6ccfe5396ea3ac9",
+   "total_then": 30,
+   "rank_then": 1,
+   "transcript": "1a879b0f"
+  },
+  {
+   "word": "workspace",
+   "words": 1,
+   "gold": "knowledge/changelog/workspace-hooks-durable-auto-wired-convention-hooks-project-env-injected-at-clone-time-verified-live",
+   "total_then": 30,
+   "rank_then": 13,
+   "transcript": "1a879b0f"
+  },
+  {
+   "word": "restart",
+   "words": 1,
+   "gold": "knowledge/decision/2ca996701a114bfd8e8cc012970ab1e1",
+   "total_then": 3,
+   "rank_then": 1,
+   "transcript": "1a879b0f"
+  },
+  {
+   "word": "council-agent",
+   "words": 1,
+   "gold": "knowledge/decision/local-dev-mode-run-council-agent-on-the-host-workspace-dogfooding",
+   "total_then": 10,
+   "rank_then": 7,
+   "transcript": "1a879b0f"
+  },
+  {
+   "word": "user_message",
+   "words": 1,
+   "gold": "knowledge/note/67a5b5a1841c4a2e9d62faadbbd7d916",
+   "total_then": 1,
+   "rank_then": 1,
+   "transcript": "1a879b0f"
+  },
+  {
+   "word": "chat",
+   "words": 1,
+   "gold": "knowledge/decision/e06e4166f4404bfabfcabb5c6757531e",
+   "total_then": 50,
+   "rank_then": 3,
+   "transcript": "1a879b0f"
+  },
+  {
+   "word": "chat",
+   "words": 1,
+   "gold": "knowledge/decision/workspace-chat-dispatch-runprompt-passed-timeout-seconds-0-agent-gateway-60s-cap-killed-turns-60s-fix-pass-60min",
+   "total_then": 50,
+   "rank_then": 4,
+   "transcript": "1a879b0f"
+  },
+  {
+   "word": "post-mortem",
+   "words": 1,
+   "gold": "knowledge/decision/8ebd1de3e7d94865b00ad425d8635d57",
+   "total_then": 3,
+   "rank_then": 1,
+   "transcript": "1a879b0f"
+  },
+  {
+   "word": "turn",
+   "words": 1,
+   "gold": "knowledge/decision/5611b228fe3d421d9b64c8d6e0a46c7c",
+   "total_then": 20,
+   "rank_then": 12,
+   "transcript": "1a879b0f"
+  },
+  {
+   "word": "workspace",
+   "words": 1,
+   "gold": "knowledge/decision/e764ffc41a1c4754b6ccfe5396ea3ac9",
+   "total_then": 50,
+   "rank_then": 3,
+   "transcript": "22dad69d"
+  },
+  {
+   "word": "refresh",
+   "words": 1,
+   "gold": "knowledge/decision/adr-028-atomic-refresh-token-rotation-60s-replay-aware-grace-client-single-flight",
+   "total_then": 9,
+   "rank_then": 6,
+   "transcript": "22dad69d"
+  },
+  {
+   "word": "curation",
+   "words": 1,
+   "gold": "knowledge/decision/e094d836c226445ba61ffbe9c91bfad7",
+   "total_then": 4,
+   "rank_then": 2,
+   "transcript": "2366c81d"
+  },
+  {
+   "word": "reauth",
+   "words": 1,
+   "gold": "knowledge/decision/466c5e44e9cf4507bf5f9d964fc7fead",
+   "total_then": 2,
+   "rank_then": 1,
+   "transcript": "2527edb6"
+  },
+  {
+   "word": "CVE",
+   "words": 1,
+   "gold": "knowledge/changelog/f7a02d4173ad4350bfeec8bc4a413438",
+   "total_then": 5,
+   "rank_then": 1,
+   "transcript": "28264b23"
+  },
+  {
+   "word": "temporal",
+   "words": 1,
+   "gold": "knowledge/note/temporal-schedule-bootstrap-via-temporal-init-container",
+   "total_then": 15,
+   "rank_then": 10,
+   "transcript": "28264b23"
+  },
+  {
+   "word": "working tree",
+   "words": 2,
+   "gold": "knowledge/decision/11d2c075ebd14a6d85059f2bb7305577",
+   "total_then": 9,
+   "rank_then": 1,
+   "transcript": "2a6bf0b3"
+  },
+  {
+   "word": "clone",
+   "words": 1,
+   "gold": "knowledge/note/d19c1c31b38f4e608e4e63d6880034c5",
+   "total_then": 28,
+   "rank_then": 6,
+   "transcript": "2a6bf0b3"
+  },
+  {
+   "word": "clone",
+   "words": 1,
+   "gold": "knowledge/decision/8a9cf8a9d5f147a6873bb88700a9b952",
+   "total_then": 28,
+   "rank_then": 8,
+   "transcript": "2a6bf0b3"
+  },
+  {
+   "word": "login",
+   "words": 1,
+   "gold": "knowledge/decision/466c5e44e9cf4507bf5f9d964fc7fead",
+   "total_then": 4,
+   "rank_then": 4,
+   "transcript": "2ba53e5e"
+  },
+  {
+   "word": "login",
+   "words": 1,
+   "gold": "knowledge/decision/ee128e884c0241d89bfc4b4771fe22ce",
+   "total_then": 4,
+   "rank_then": 1,
+   "transcript": "2ba53e5e"
+  },
+  {
+   "word": "distribution",
+   "words": 1,
+   "gold": "knowledge/changelog/9ddd0ac102964790a3df4794a17da973",
+   "total_then": 6,
+   "rank_then": 2,
+   "transcript": "351aa264"
+  },
+  {
+   "word": "curation history",
+   "words": 2,
+   "gold": "knowledge/changelog/8a19a3929d834010bf32e0c86fbf3c32",
+   "total_then": 1,
+   "rank_then": 1,
+   "transcript": "3d2eb884"
+  },
+  {
+   "word": "mcp",
+   "words": 1,
+   "gold": "knowledge/decision/ead93ba7512e45759cc5cc9ce8b2fedb",
+   "total_then": 28,
+   "rank_then": 2,
+   "transcript": "49239915"
+  },
+  {
+   "word": "mcp",
+   "words": 1,
+   "gold": "knowledge/decision/707708b083714dc693ad453062badb5b",
+   "total_then": 28,
+   "rank_then": 11,
+   "transcript": "49239915"
+  },
+  {
+   "word": "curation",
+   "words": 1,
+   "gold": "knowledge/note/7eb50e0285034d33989e2063f6763681",
+   "total_then": 4,
+   "rank_then": 2,
+   "transcript": "535c2d4d"
+  },
+  {
+   "word": "curation",
+   "words": 1,
+   "gold": "knowledge/changelog/8a19a3929d834010bf32e0c86fbf3c32",
+   "total_then": 4,
+   "rank_then": 1,
+   "transcript": "535c2d4d"
+  },
+  {
+   "word": "contradiction",
+   "words": 1,
+   "gold": "knowledge/decision/5176de17ba494179a88113c225bdecac",
+   "total_then": 5,
+   "rank_then": 3,
+   "transcript": "588652ae"
+  },
+  {
+   "word": "measurement",
+   "words": 1,
+   "gold": "knowledge/note/c98d855c38aa4b81896e9c2a95b9bb2d",
+   "total_then": 9,
+   "rank_then": 4,
+   "transcript": "59520acd"
+  },
+  {
+   "word": "provisional layer",
+   "words": 2,
+   "gold": "knowledge/decision/eaa3a75c468c4e0398d103990d466e7a",
+   "total_then": 1,
+   "rank_then": 1,
+   "transcript": "59520acd"
+  },
+  {
+   "word": "measurements measured something",
+   "words": 3,
+   "gold": "knowledge/note/c98d855c38aa4b81896e9c2a95b9bb2d",
+   "total_then": 1,
+   "rank_then": 1,
+   "transcript": "59520acd"
+  },
+  {
+   "word": "coupling",
+   "words": 1,
+   "gold": "knowledge/note/7750d5f28fc54068a8faca65ca818344",
+   "total_then": 4,
+   "rank_then": 1,
+   "transcript": "59520acd"
+  },
+  {
+   "word": "budget",
+   "words": 1,
+   "gold": "knowledge/note/f410be7cda8546be80679e6a6f8cbfc5",
+   "total_then": 10,
+   "rank_then": 1,
+   "transcript": "59520acd"
+  },
+  {
+   "word": "substrate",
+   "words": 1,
+   "gold": "knowledge/decision/f8f4e7cdd7d44e80b46a14f0858055b5",
+   "total_then": 2,
+   "rank_then": 1,
+   "transcript": "6be29882"
+  },
+  {
+   "word": "substrate",
+   "words": 1,
+   "gold": "knowledge/note/2cf370ac1c4d4266bfd3593d06e41166",
+   "total_then": 2,
+   "rank_then": 2,
+   "transcript": "6be29882"
+  },
+  {
+   "word": "chat",
+   "words": 1,
+   "gold": "knowledge/note/ai-chat-workspace-ws-audit-13-findings-multi-tab-send-failure",
+   "total_then": 49,
+   "rank_then": 41,
+   "transcript": "7423fe8e"
+  },
+  {
+   "word": "chat",
+   "words": 1,
+   "gold": "knowledge/decision/e06e4166f4404bfabfcabb5c6757531e",
+   "total_then": 49,
+   "rank_then": 5,
+   "transcript": "7423fe8e"
+  },
+  {
+   "word": "hook output",
+   "words": 2,
+   "gold": "knowledge/decision/hook-output-signal-not-noise",
+   "total_then": 1,
+   "rank_then": 1,
+   "transcript": "78a826c5"
+  },
+  {
+   "word": "metrics",
+   "words": 1,
+   "gold": "knowledge/note/7750d5f28fc54068a8faca65ca818344",
+   "total_then": 6,
+   "rank_then": 5,
+   "transcript": "78a826c5"
+  },
+  {
+   "word": "recall trigger",
+   "words": 2,
+   "gold": "knowledge/decision/eddd9119a3d74bde8003a94874229e1b",
+   "total_then": 3,
+   "rank_then": 1,
+   "transcript": "78a826c5"
+  },
+  {
+   "word": "LLM",
+   "words": 1,
+   "gold": "knowledge/decision/9216c43b9f084444a4f5e2c2b86de2f7",
+   "total_then": 6,
+   "rank_then": 2,
+   "transcript": "79edcb67"
+  },
+  {
+   "word": "overlay",
+   "words": 1,
+   "gold": "knowledge/decision/4a54345385d9411eb9a124702e7792ab",
+   "total_then": 4,
+   "rank_then": 1,
+   "transcript": "7c0998fd"
+  },
+  {
+   "word": "overlay",
+   "words": 1,
+   "gold": "knowledge/decision/9f104ce0423146118bfdbfb5319880b7",
+   "total_then": 4,
+   "rank_then": 3,
+   "transcript": "7c0998fd"
+  },
+  {
+   "word": "tenant",
+   "words": 1,
+   "gold": "knowledge/decision/1a91d6d82f9f4d4c970ee08cd4075858",
+   "total_then": 7,
+   "rank_then": 3,
+   "transcript": "7d6b15a4"
+  },
+  {
+   "word": "tenant",
+   "words": 1,
+   "gold": "knowledge/decision/9ae0469c540741cd9e13930d7f8b78d2",
+   "total_then": 7,
+   "rank_then": 2,
+   "transcript": "7d6b15a4"
+  },
+  {
+   "word": "qdrant",
+   "words": 1,
+   "gold": "knowledge/decision/e78ccaca00344bb59ed618e91f6d1960",
+   "total_then": 4,
+   "rank_then": 1,
+   "transcript": "86d15f85"
+  },
+  {
+   "word": "most-read",
+   "words": 1,
+   "gold": "knowledge/decision/9b1051aabbb9471988022b2514e9f141",
+   "total_then": 1,
+   "rank_then": 1,
+   "transcript": "9492460c"
+  },
+  {
+   "word": "trivy",
+   "words": 1,
+   "gold": "knowledge/note/3587b072c57b4fd7bbb8b82cdb61ef80",
+   "total_then": 1,
+   "rank_then": 1,
+   "transcript": "949607c5"
+  },
+  {
+   "word": "scan alpine",
+   "words": 2,
+   "gold": "knowledge/decision/d627a54774664fff95b7f9a89c67f8df",
+   "total_then": 1,
+   "rank_then": 1,
+   "transcript": "949607c5"
+  },
+  {
+   "word": "measures",
+   "words": 1,
+   "gold": "knowledge/note/5d90906380e04615b566527d31633490",
+   "total_then": 19,
+   "rank_then": 18,
+   "transcript": "949607c5"
+  },
+  {
+   "word": "measures",
+   "words": 1,
+   "gold": "knowledge/changelog/081cbc2dad1f40af952dc0af386f88df",
+   "total_then": 19,
+   "rank_then": 5,
+   "transcript": "949607c5"
+  },
+  {
+   "word": "curate",
+   "words": 1,
+   "gold": "knowledge/note/ae8151404ae54e61b36a038773aa33af",
+   "total_then": 6,
+   "rank_then": 1,
+   "transcript": "a145e1de"
+  },
+  {
+   "word": "contradiction",
+   "words": 1,
+   "gold": "knowledge/decision/5176de17ba494179a88113c225bdecac",
+   "total_then": 5,
+   "rank_then": 3,
+   "transcript": "a145e1de"
+  },
+  {
+   "word": "merge",
+   "words": 1,
+   "gold": "knowledge/decision/4969963c897c4b798cf03b4915862132",
+   "total_then": 18,
+   "rank_then": 15,
+   "transcript": "a145e1de"
+  },
+  {
+   "word": "ticket",
+   "words": 1,
+   "gold": "knowledge/decision/3890abb73a9646969bf8a537ce0f138b",
+   "total_then": 9,
+   "rank_then": 1,
+   "transcript": "a3a2585a"
+  },
+  {
+   "word": "hook",
+   "words": 1,
+   "gold": "knowledge/changelog/49b3d8e5a93b4512958d40e03c42416f",
+   "total_then": 20,
+   "rank_then": 7,
+   "transcript": "a617669c"
+  },
+  {
+   "word": "degrad",
+   "words": 1,
+   "gold": "knowledge/decision/5f32fc9dc2e94464b3ddba588465f960",
+   "total_then": 7,
+   "rank_then": 4,
+   "transcript": "a7b43479"
+  },
+  {
+   "word": "delivery",
+   "words": 1,
+   "gold": "knowledge/diagram/knowledge-delivery-pipeline-full-chain",
+   "total_then": 15,
+   "rank_then": 8,
+   "transcript": "b1888493"
+  },
+  {
+   "word": "delivery",
+   "words": 1,
+   "gold": "knowledge/decision/filesystem-scanner-and-universal-knowledge-delivery",
+   "total_then": 15,
+   "rank_then": 6,
+   "transcript": "b1888493"
+  },
+  {
+   "word": "delivery",
+   "words": 1,
+   "gold": "knowledge/decision/hook-output-signal-not-noise",
+   "total_then": 15,
+   "rank_then": 7,
+   "transcript": "b1888493"
+  },
+  {
+   "word": "delivery",
+   "words": 1,
+   "gold": "knowledge/decision/adr-018-convention-system",
+   "total_then": 15,
+   "rank_then": 5,
+   "transcript": "b1888493"
+  },
+  {
+   "word": "delivery",
+   "words": 1,
+   "gold": "knowledge/changelog/fqn-attribution-in-knowledge-and-convention-delivery",
+   "total_then": 15,
+   "rank_then": 15,
+   "transcript": "b1888493"
+  },
+  {
+   "word": "budget delivery",
+   "words": 2,
+   "gold": "knowledge/note/f410be7cda8546be80679e6a6f8cbfc5",
+   "total_then": 1,
+   "rank_then": 1,
+   "transcript": "b1888493"
+  },
+  {
+   "word": "budget delivery",
+   "words": 2,
+   "gold": "knowledge/note/f410be7cda8546be80679e6a6f8cbfc5",
+   "total_then": 1,
+   "rank_then": 1,
+   "transcript": "b1888493"
+  },
+  {
+   "word": "uptake",
+   "words": 1,
+   "gold": "knowledge/decision/eac6cc9e85b344dea25152e49bd2a0b1",
+   "total_then": 1,
+   "rank_then": 1,
+   "transcript": "b1888493"
+  },
+  {
+   "word": "apoc export",
+   "words": 2,
+   "gold": "knowledge/decision/apoc-on-mutation-export-uses-plain-cypher-via-graph-service-query-rpc",
+   "total_then": 2,
+   "rank_then": 1,
+   "transcript": "b1888493"
+  },
+  {
+   "word": "associative recall measured",
+   "words": 3,
+   "gold": "knowledge/decision/463e0276bdf044f1819f560efeb2990f",
+   "total_then": 1,
+   "rank_then": 1,
+   "transcript": "b1888493"
+  },
+  {
+   "word": "intent",
+   "words": 1,
+   "gold": "knowledge/note/1ea8aabbf9404597a573c05fbeea802d",
+   "total_then": 2,
+   "rank_then": 2,
+   "transcript": "b1888493"
+  },
+  {
+   "word": "add grpc method",
+   "words": 3,
+   "gold": "knowledge/procedure/fccb7fe81dd247a090b27c8353e482ed",
+   "total_then": 1,
+   "rank_then": 1,
+   "transcript": "b1888493"
+  },
+  {
+   "word": "dispatch",
+   "words": 1,
+   "gold": "knowledge/decision/8ebd1de3e7d94865b00ad425d8635d57",
+   "total_then": 16,
+   "rank_then": 8,
+   "transcript": "bd84db7c"
+  },
+  {
+   "word": "code",
+   "words": 1,
+   "gold": "knowledge/note/43310bdecbb14e7ca2eb99c65ef0e720",
+   "total_then": 28,
+   "rank_then": 13,
+   "transcript": "c790590a"
+  },
+  {
+   "word": "code",
+   "words": 1,
+   "gold": "knowledge/note/empty-code-browser-after-analysis-silent-completed-job-for-unsupported-language-projects",
+   "total_then": 28,
+   "rank_then": 6,
+   "transcript": "c790590a"
+  },
+  {
+   "word": "worker",
+   "words": 1,
+   "gold": "knowledge/decision/t7-5-scope-worker-images-are-install-bundles-not-runtime-spawned-containers",
+   "total_then": 20,
+   "rank_then": 12,
+   "transcript": "cd002683"
+  },
+  {
+   "word": "Trivy",
+   "words": 1,
+   "gold": "knowledge/note/3587b072c57b4fd7bbb8b82cdb61ef80",
+   "total_then": 3,
+   "rank_then": 1,
+   "transcript": "cd002683"
+  },
+  {
+   "word": "Trivy",
+   "words": 1,
+   "gold": "knowledge/note/aaaa519759c04750803c1c90d2bccb8a",
+   "total_then": 3,
+   "rank_then": 3,
+   "transcript": "cd002683"
+  },
+  {
+   "word": "scan",
+   "words": 1,
+   "gold": "knowledge/decision/b1e8509462bf4c89a6ef7a1c6ff2881c",
+   "total_then": 20,
+   "rank_then": 10,
+   "transcript": "cd002683"
+  },
+  {
+   "word": "bearer token",
+   "words": 2,
+   "gold": "knowledge/decision/3df5a83bc0654b3dabf00cb177b8c068",
+   "total_then": 1,
+   "rank_then": 1,
+   "transcript": "d17d7001"
+  },
+  {
+   "word": "oauth",
+   "words": 1,
+   "gold": "knowledge/decision/api-gateway-forge-oauth-callback-redirect-must-use-absolute-ui-origin-split-origin-deploys",
+   "total_then": 17,
+   "rank_then": 1,
+   "transcript": "d1a1fcc3"
+  },
+  {
+   "word": "hook",
+   "words": 1,
+   "gold": "knowledge/decision/73b8aabd34ee4c43b1704c93abc7798a",
+   "total_then": 29,
+   "rank_then": 3,
+   "transcript": "d2110166"
+  },
+  {
+   "word": "hook discipline",
+   "words": 2,
+   "gold": "knowledge/decision/73b8aabd34ee4c43b1704c93abc7798a",
+   "total_then": 5,
+   "rank_then": 1,
+   "transcript": "d2110166"
+  },
+  {
+   "word": "curat",
+   "words": 1,
+   "gold": "knowledge/note/04df6fbfbcb64ce49e74d2bbc1dfa111",
+   "total_then": 8,
+   "rank_then": 3,
+   "transcript": "e56cf5a4"
+  },
+  {
+   "word": "curat",
+   "words": 1,
+   "gold": "knowledge/note/7eb50e0285034d33989e2063f6763681",
+   "total_then": 8,
+   "rank_then": 2,
+   "transcript": "e56cf5a4"
+  },
+  {
+   "word": "curat",
+   "words": 1,
+   "gold": "knowledge/changelog/8a19a3929d834010bf32e0c86fbf3c32",
+   "total_then": 8,
+   "rank_then": 1,
+   "transcript": "e56cf5a4"
+  },
+  {
+   "word": "curat",
+   "words": 1,
+   "gold": "knowledge/note/ae8151404ae54e61b36a038773aa33af",
+   "total_then": 8,
+   "rank_then": 7,
+   "transcript": "e56cf5a4"
+  },
+  {
+   "word": "ADR-053",
+   "words": 1,
+   "gold": "knowledge/decision/0ec9fa011d8d45db9dc11ccc8421cb57",
+   "total_then": 1,
+   "rank_then": 1,
+   "transcript": "eb8e50ed"
+  },
+  {
+   "word": "isolation",
+   "words": 1,
+   "gold": "knowledge/decision/79b834a537a64223b9903118f759030c",
+   "total_then": 4,
+   "rank_then": 3,
+   "transcript": "eb8e50ed"
+  },
+  {
+   "word": "telemetry",
+   "words": 1,
+   "gold": "knowledge/note/adding-a-new-mcp-tool-required-telemetry-steps",
+   "total_then": 9,
+   "rank_then": 1,
+   "transcript": "eb8e50ed"
+  },
+  {
+   "word": "telemetry",
+   "words": 1,
+   "gold": "knowledge/note/f82f3e0b41fa418ba5309f76d9b70504",
+   "total_then": 9,
+   "rank_then": 3,
+   "transcript": "eb8e50ed"
+  },
+  {
+   "word": "client_hook_event",
+   "words": 1,
+   "gold": "knowledge/decision/session-edited-files-derived-from-client-hook-event-no-denormalised-column",
+   "total_then": 1,
+   "rank_then": 1,
+   "transcript": "eb8e50ed"
+  },
+  {
+   "word": "curator apply",
+   "words": 2,
+   "gold": "knowledge/decision/fd878ceed96d4a9fada6d6675594da85",
+   "total_then": 1,
+   "rank_then": 1,
+   "transcript": "eb8e50ed"
+  },
+  {
+   "word": "output optimization",
+   "words": 2,
+   "gold": "knowledge/changelog/check-conventions-before-editing-second-compaction-pass-warning-dedup-intent-precision-synthetic-descriptors",
+   "total_then": 2,
+   "rank_then": 2,
+   "transcript": "eb8e50ed"
+  },
+  {
+   "word": "curate_knowledge",
+   "words": 1,
+   "gold": "knowledge/note/ae8151404ae54e61b36a038773aa33af",
+   "total_then": 3,
+   "rank_then": 2,
+   "transcript": "eb8e50ed"
+  },
+  {
+   "word": "draft",
+   "words": 1,
+   "gold": "knowledge/decision/draft-mode-architecture",
+   "total_then": 4,
+   "rank_then": 1,
+   "transcript": "eb8e50ed"
+  },
+  {
+   "word": "benchmark",
+   "words": 1,
+   "gold": "knowledge/note/44aaf703d49744b5b6b133a348caf76c",
+   "total_then": 1,
+   "rank_then": 1,
+   "transcript": "eb8e50ed"
+  },
+  {
+   "word": "branch",
+   "words": 1,
+   "gold": "knowledge/decision/557ecca961a440a5a1e7e65bcf24506a",
+   "total_then": 10,
+   "rank_then": 3,
+   "transcript": "eb8e50ed"
+  },
+  {
+   "word": "provenance",
+   "words": 1,
+   "gold": "knowledge/decision/3ec539f3ade94778a2dcbdfd1b63ec0f",
+   "total_then": 3,
+   "rank_then": 3,
+   "transcript": "eb8e50ed"
+  },
+  {
+   "word": "most-read",
+   "words": 1,
+   "gold": "knowledge/decision/9b1051aabbb9471988022b2514e9f141",
+   "total_then": 1,
+   "rank_then": 1,
+   "transcript": "eb8e50ed"
+  },
+  {
+   "word": "sonarqube",
+   "words": 1,
+   "gold": "knowledge/note/748109772442497b86450acc7c7b9698",
+   "total_then": 15,
+   "rank_then": 4,
+   "transcript": "edfb0eaa"
+  },
+  {
+   "word": "self-correct",
+   "words": 1,
+   "gold": "knowledge/decision/4a7cf02b3e98486189db7ea1b2c924bd",
+   "total_then": 1,
+   "rank_then": 1,
+   "transcript": "eea20e64"
+  },
+  {
+   "word": "freshness",
+   "words": 1,
+   "gold": "knowledge/note/914f7b3df2494da0999cf7be9572803a",
+   "total_then": 8,
+   "rank_then": 1,
+   "transcript": "eea20e64"
+  },
+  {
+   "word": "curator",
+   "words": 1,
+   "gold": "knowledge/decision/fd878ceed96d4a9fada6d6675594da85",
+   "total_then": 6,
+   "rank_then": 1,
+   "transcript": "f1d7661d"
+  },
+  {
+   "word": "ticket distill",
+   "words": 2,
+   "gold": "knowledge/note/835755fe7c2043d0ac548b3250c9f6a0",
+   "total_then": 3,
+   "rank_then": 3,
+   "transcript": "f1d7661d"
+  },
+  {
+   "word": "export",
+   "words": 1,
+   "gold": "knowledge/decision/7c8be1cf28b14ed99bcc45122ead4b01",
+   "total_then": 10,
+   "rank_then": 7,
+   "transcript": "f7d2dbeb"
+  },
+  {
+   "word": "export",
+   "words": 1,
+   "gold": "knowledge/decision/apoc-on-mutation-export-uses-plain-cypher-via-graph-service-query-rpc",
+   "total_then": 10,
+   "rank_then": 6,
+   "transcript": "f7d2dbeb"
+  },
+  {
+   "word": "export",
+   "words": 1,
+   "gold": "knowledge/decision/t12-1-closed-synchronous-user-facing-canonical-export-rest-mcp-reusing-p0-3-plumbing",
+   "total_then": 10,
+   "rank_then": 5,
+   "transcript": "f7d2dbeb"
+  },
+  {
+   "word": "smell",
+   "words": 1,
+   "gold": "knowledge/decision/e4255c26d4c043649c4c4598b484ed4c",
+   "total_then": 8,
+   "rank_then": 2,
+   "transcript": "feaf9fe8"
+  }
+ ]
+}

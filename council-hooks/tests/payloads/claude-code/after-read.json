@@ -1,0 +1,30 @@
+{
+  "session_id": "530bf75a-1138-4144-b9f5-98a5b68c0100",
+  "transcript_path": "/work/.claude/projects/-work/530bf75a-1138-4144-b9f5-98a5b68c0100.jsonl",
+  "cwd": "/work",
+  "scratchpad_dir": "/work/scratchpad",
+  "prompt_id": "8eb33f8e-f066-4efd-abac-20391a2722a8",
+  "permission_mode": "bypassPermissions",
+  "effort": {
+    "level": "xhigh"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Read",
+  "tool_input": {
+    "file_path": "/work/services/api-gateway/src/api_gateway/routes/review.py",
+    "offset": 955,
+    "limit": 140
+  },
+  "tool_response": {
+    "type": "text",
+    "file": {
+      "filePath": "/work/services/api-gateway/src/api_gateway/routes/review.py",
+      "content": "    #: the reviewer's calls (cut)\n",
+      "numLines": 140,
+      "startLine": 955,
+      "totalLines": 2221
+    }
+  },
+  "tool_use_id": "toolu_01GRnkmtPYkmnd8uiTGX4qiN",
+  "duration_ms": 33
+}

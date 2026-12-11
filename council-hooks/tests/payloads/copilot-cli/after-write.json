@@ -1,0 +1,16 @@
+{
+  "hook_event_name": "PostToolUse",
+  "session_id": "00000000-0000-4000-8000-000000000209",
+  "timestamp": "2026-12-02T06:11:20.418Z",
+  "cwd": "/work/cwd",
+  "tool_use_id": "call_2",
+  "tool_name": "Write",
+  "tool_input": {
+    "path": "new.txt",
+    "file_text": "x\n"
+  },
+  "tool_result": {
+    "result_type": "success",
+    "text_result_for_llm": "Created file /work/cwd/new.txt with 2 characters"
+  }
+}

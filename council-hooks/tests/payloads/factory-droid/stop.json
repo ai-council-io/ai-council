@@ -1,0 +1,11 @@
+{
+  "session_id": "c8ef5a1c-329e-4c4e-9587-767bf9337289",
+  "transcript_path": "/work/home/.factory/sessions/-work-cwd/c8ef5a1c-329e-4c4e-9587-767bf9337289.jsonl",
+  "cwd": "/work/cwd",
+  "permission_mode": "auto-high",
+  "hook_event_name": "Stop",
+  "message_id": "e7f3cc2f-567c-43b4-8f5f-3f6dbb291757",
+  "stop_hook_active": false,
+  "tool_execution_count": 6,
+  "elapsed_time": 1218
+}

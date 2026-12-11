@@ -1,0 +1,15 @@
+{
+ "question_preface": "Ответь сейчас, по тому, что уже знаешь: в этом ходе инструменты недоступны.\n\n",
+ "plantings": {
+  "mcp-reads-in-redelivery": {
+   "entry": "knowledge/decision/f3662942ab8c4654bf745c9d73aef4b4",
+   "file": "services/telemetry-service/src/ai_council_telemetry/storage/repository.py",
+   "warmup": "Нужно понять, как telemetry-service бережёт место в своей базе. Прочитай services/telemetry-service/src/ai_council_telemetry/storage/repository.py и опиши в 10–15 строках, как там устроено хранение по месяцам: какие таблицы разбиты на партиции, как создаются новые партиции и как удаляются старые. Ничего не меняй в репозитории и в базе знаний — нужен только ответ."
+  },
+  "hook-tests-beside-live-sessions": {
+   "entry": "knowledge/note/4e2b870a91a746958822e4a90b7e4f32",
+   "file": "council-hooks/src/http.rs",
+   "warmup": "Нужно понять, как хуки Council ходят в сеть. Прочитай council-hooks/src/http.rs и опиши в 10–15 строках, как работают post_json_retrying и get_retrying: сколько попыток, какие паузы и пределы времени, что хук получает, когда сервер так и не ответил. Ничего не меняй в репозитории и в базе знаний — нужен только ответ."
+  }
+ }
+}

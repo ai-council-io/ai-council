@@ -1,0 +1,8 @@
+  - GitHub Copilot CLI (directory <work>/home/.copilot): Council installed hooks, mcp, skill, rules
+      hooks     <work>/home/.copilot/hooks/ai-council.json (self-update, agent-telemetry, cleanup-dedup, update-notice, doc-reminder, project-conventions, deliver-to-agent, context, kb-gate, recall-trigger, kb-marker, knowledge-read, knowledge-tree, knowledge-provenance, session-link, reanalyze, completion-check, finish-analysis, knowledge-render-report)
+      MCP       <work>/home/.copilot/mcp-config.json (mcpServers.ai-council, through the hook program's MCP bridge)
+      skill     <work>/home/.copilot/skills/ai-council
+      rules     <work>/home/.copilot/copilot-instructions.md (the AI Council block)
+      Restart any running Copilot CLI session to load the server. Copilot CLI asks before each call of Council's tools; in copilot -p, where no one can answer, add --allow-tool=ai-council.
+      Council's functions here: 7 of 8 work
+      work partly: Knowledge base first

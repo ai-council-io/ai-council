@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- viewport-fit=cover: without it Safari reports every safe-area inset as 0, and the frame
+         could not keep its header out from under the status bar (src/app/viewport.guard.test.ts). -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>AI Council</title>
+    <script>
+      // FOUC prevention: apply saved theme before first paint.
+      // Default is light; only add 'dark' class when explicitly chosen or system prefers dark.
+      (function () {
+        const stored = localStorage.getItem('ui-store');
+        let theme = 'light';
+        if (stored) {
+          try {
+            theme = JSON.parse(stored)?.state?.theme ?? 'light';
+          } catch (_) {}
+        }
+        if (theme === 'dark') {
+          document.documentElement.classList.add('dark');
+        } else if (theme === 'system') {
+          if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
+            document.documentElement.classList.add('dark');
+          }
+        }
+      })();
+    </script>
+  </head>
+  <body class="bg-background text-foreground">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,28 @@
+{
+  "session_id": "2b8b5e21-b3b5-4414-99f0-d06c6f23cc27",
+  "transcript_path": "/work/home/.qwen/projects/-work-cwd/chats/session.jsonl",
+  "cwd": "/work/cwd",
+  "hook_event_name": "PostToolUse",
+  "timestamp": "2026-11-23T06:11:44.198Z",
+  "permission_mode": "yolo",
+  "prompt_id": "2b8b5e21-b3b5-4414-99f0-d06c6f23cc27########0",
+  "tool_name": "mcp__ai-council__update_knowledge",
+  "tool_input": {
+    "fqn": "a1000000-0000-4000-8000-000000000001::knowledge/note/0138bab0387e4b1b99697c017e6ae1a4",
+    "append_content": "\n\nQwen probe of the knowledge-tree hook."
+  },
+  "tool_response": {
+    "llmContent": [
+      {
+        "text": "{\"result\":\"<knowledge_updated fqn=\\\"a1000000-0000-4000-8000-000000000001::knowledge/note/0138bab0387e4b1b99697c017e6ae1a4\\\" linked_count=\\\"0\\\" appended=\\\"true\\\" replaced=\\\"false\\\" content_hash=\\\"dd5795a964b9c7a2a274dfc79551b25e705c932b5d0e2b3c7ced4487becf757f\\\">\\n  \\\"HK-3.1 live probe: knowledge-tree from claude -p (delete me)\\\" appended 53 chars; body is now 269 chars.\\n  Linked to 0 code entities.\\n</knowledge_updated>\"}"
+      },
+      {
+        "text": "<knowledge_updated fqn=\"a1000000-0000-4000-8000-000000000001::knowledge/note/0138bab0387e4b1b99697c017e6ae1a4\" linked_count=\"0\" appended=\"true\" replaced=\"false\" content_hash=\"dd5795a964b9c7a2a274dfc79551b25e705c932b5d0e2b3c7ced4487becf757f\">\n  \"HK-3.1 live probe: knowledge-tree from claude -p (delete me)\" appended 53 chars; body is now 269 chars.\n  Linked to 0 code entities.\n</knowledge_updated>"
+      }
+    ],
+    "returnDisplay": "{\"result\":\"<knowledge_updated fqn=\\\"a1000000-0000-4000-8000-000000000001::knowledge/note/0138bab0387e4b1b99697c017e6ae1a4\\\" linked_count=\\\"0\\\" appended=\\\"true\\\" replaced=\\\"false\\\" content_hash=\\\"dd5795a964b9c7a2a274dfc79551b25e705c932b5d0e2b3c7ced4487becf757f\\\">\\n  \\\"HK-3.1 live probe: knowledge-tree from claude -p (delete me)\\\" appended 53 chars; body is now 269 chars.\\n  Linked to 0 code entities.\\n</knowledge_updated>\"}\n<knowledge_updated fqn=\"a1000000-0000-4000-8000-000000000001::knowledge/note/0138bab0387e4b1b99697c017e6ae1a4\" linked_count=\"0\" appended=\"true\" replaced=\"false\" content_hash=\"dd5795a964b9c7a2a274dfc79551b25e705c932b5d0e2b3c7ced4487becf757f\">\n  \"HK-3.1 live probe: knowledge-tree from claude -p (delete me)\" appended 53 chars; body is now 269 chars.\n  Linked to 0 code entities.\n</knowledge_updated>"
+  },
+  "tool_use_id": "toolu_1795414303904_b5dc0jm7c",
+  "tool_call_id": "call_2",
+  "duration_ms": 291
+}

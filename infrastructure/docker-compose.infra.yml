@@ -1,0 +1,409 @@
+name: ai-council
+
+services:
+  # ---------------------------------------------------------------------------
+  # Infrastructure
+  # ---------------------------------------------------------------------------
+  neo4j:
+    # Same pin as the full stack, and it must stay the same: this compose shares
+    # the `neo4j-data` volume with docker-compose.yml, so two different Neo4j
+    # builds would take turns owning one store. Why the UBI variant rather than
+    # `5-community` (same 5.26.30, byte-identical binaries, 112 CRITICAL/HIGH ->
+    # 0) is written out at the pin in docker-compose.yml — including the CPU it
+    # costs: this image needs x86-64-v3 and will not start on an older host.
+    # Cut the release for such a host with `--cpu-baseline x86-64-v2`; do not
+    # edit either literal.
+    image: neo4j:5.26.30-community-ubi10
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:-password}
+      NEO4J_PLUGINS: '["apoc"]'
+      # No usage reports to the vendor, as in docker-compose.yml.
+      NEO4J_dbms_usage__report_enabled: "false"
+      # Same explicit sizing as the full stack — an infra-only dev run must hit
+      # the same transaction ceiling as production, or a limit that only bites
+      # on the deployed stack is a limit nobody sees until a user does. The
+      # rationale (and the headroom rule) lives in docker-compose.yml.
+      NEO4J_server_memory_heap_initial__size: ${NEO4J_HEAP_SIZE:-1500m}
+      NEO4J_server_memory_heap_max__size: ${NEO4J_HEAP_SIZE:-1500m}
+      NEO4J_server_memory_pagecache_size: ${NEO4J_PAGECACHE_SIZE:-768m}
+      NEO4J_dbms_memory_transaction_total_max: ${NEO4J_TX_MEMORY_MAX:-1g}
+    volumes:
+      - neo4j-data:/data
+    # Probe cost is the whole point here, not the query. `cypher-shell` is a Java
+    # program: a trivial `RETURN 1` through it costs 1.70-1.75 s on an IDLE host
+    # (measured 2026-08-20 on this image), essentially all of it JVM startup, and
+    # 7.2 s on a loaded one (AF-215). Against `timeout: 5s` that is a probe which
+    # reports a perfectly healthy database as `unhealthy` under load — and
+    # graph-service, which waits for `service_healthy`, then refuses to start.
+    # Worse, every 10 s the probe itself started a JVM, adding the very load it
+    # died of.
+    #
+    # The HTTP Query API runs the SAME `RETURN 1` against the SAME database in
+    # 13-23 ms — no JVM, ~100x cheaper, and still real proof the database answers.
+    # That last part is why this is not the cheaper bolt-port ping: an
+    # unauthenticated GET to http://localhost:7474/ exits 0 without touching any
+    # database, so a port/discovery probe can report healthy while the database is
+    # unavailable — exactly the state `depends_on: service_healthy` exists to wait
+    # out. Exit codes measured on this image: answering database 0, missing or
+    # unavailable database 8, bad password 6.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--tries=1", "--timeout=4", "--auth-no-challenge",
+             "--http-user=neo4j", "--http-password=${NEO4J_PASSWORD:-password}",
+             "--header=Content-Type: application/json",
+             '--post-data={"statement":"RETURN 1"}',
+             "-O", "/dev/null", "http://localhost:7474/db/neo4j/query/v2"]
+      interval: 10s
+      # 5 s against a 0.02 s probe: ~250x head-room, not the 3x the JVM left.
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: ${NEO4J_CONTAINER_MEMORY:-3G}
+    networks:
+      - ai-council
+
+  # Same store gate as the full stack. Not optional here: this file shares
+  # `name: ai-council` AND the `qdrant-data` volume with docker-compose.yml, so a
+  # qdrant started from it without the versioned storage path would open a
+  # DIFFERENT generation of the same volume — an empty store that looks like data
+  # loss. See infrastructure/docker/qdrant-migrator/store_generation.py.
+  qdrant-preflight:
+    init: true
+    image: ai-council/qdrant-migrator:latest
+    # Never pulled, only built — the name is a local coordinate, not a registry
+    # one, and compose's default `missing` policy would try Docker Hub and fail
+    # "pull access denied" before it ever reached the build. Same reasoning as
+    # vector-base. The release build rewrites both this line and the build: block
+    # into the registry tag, so a release pulls instead.
+    pull_policy: build
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/qdrant-migrator/Dockerfile
+    command: ["preflight"]
+    restart: "no"
+    environment:
+      AI_COUNCIL_QDRANT_URL: http://qdrant:6333
+      AI_COUNCIL_QDRANT_TARGET_VERSION: "1.17.0"
+      AI_COUNCIL_QDRANT_STORE_GEN: ${AI_COUNCIL_QDRANT_STORE_GEN-g3}
+    volumes:
+      - qdrant-data:/storage
+      - qdrant-migration:/migration
+    networks:
+      - ai-council
+
+  qdrant:
+    image: qdrant/qdrant:v1.17.0
+    environment:
+      QDRANT__STORAGE__STORAGE_PATH: /qdrant/storage/${AI_COUNCIL_QDRANT_STORE_GEN-g3}
+      QDRANT__TELEMETRY_DISABLED: "true"
+    depends_on:
+      qdrant-preflight:
+        condition: service_completed_successfully
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant-data:/qdrant/storage
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:6333/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ai-council
+
+  qdrant-restore:
+    init: true
+    image: ai-council/qdrant-migrator:latest
+    # Never pulled, only built — the name is a local coordinate, not a registry
+    # one, and compose's default `missing` policy would try Docker Hub and fail
+    # "pull access denied" before it ever reached the build. Same reasoning as
+    # vector-base. The release build rewrites both this line and the build: block
+    # into the registry tag, so a release pulls instead.
+    pull_policy: build
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/qdrant-migrator/Dockerfile
+    command: ["restore"]
+    restart: "no"
+    environment:
+      AI_COUNCIL_QDRANT_URL: http://qdrant:6333
+      AI_COUNCIL_QDRANT_STORE_GEN: ${AI_COUNCIL_QDRANT_STORE_GEN-g3}
+    volumes:
+      - qdrant-data:/storage
+      - qdrant-migration:/migration
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    networks:
+      - ai-council
+
+  # Same cluster gate as the full stack. Not optional here: this file shares
+  # `name: ai-council` AND the `postgres-data` volume with docker-compose.yml, so
+  # a postgres started from it without the versioned PGDATA would open a
+  # DIFFERENT generation of the same volume — an empty cluster that looks like
+  # data loss. See infrastructure/docker/pg-migrator/pg_generation.py.
+  postgres-preflight:
+    init: true
+    image: ai-council/pg-migrator:latest
+    pull_policy: build
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/pg-migrator/Dockerfile
+    command: ["preflight"]
+    restart: "no"
+    environment:
+      PGHOST: postgres
+      PGUSER: council
+      PGPASSWORD: ${POSTGRES_PASSWORD:-password}
+      AI_COUNCIL_PG_TARGET_MAJOR: "15"
+      AI_COUNCIL_PG_STORE_GEN: ${AI_COUNCIL_PG_STORE_GEN-g1}
+      AI_COUNCIL_PG_LABEL: postgres
+    volumes:
+      - postgres-data:/storage
+      - postgres-migration:/migration
+    networks:
+      - ai-council
+
+  postgres:
+    image: postgres:15-alpine
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: ai_council
+      POSTGRES_USER: council
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+      PGDATA: /var/lib/postgresql/data/${AI_COUNCIL_PG_STORE_GEN-g1}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    depends_on:
+      postgres-preflight:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U council -d ai_council"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ai-council
+
+  postgres-restore:
+    init: true
+    image: ai-council/pg-migrator:latest
+    pull_policy: build
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/pg-migrator/Dockerfile
+    command: ["restore"]
+    restart: "no"
+    environment:
+      PGHOST: postgres
+      PGUSER: council
+      PGPASSWORD: ${POSTGRES_PASSWORD:-password}
+      AI_COUNCIL_PG_TARGET_MAJOR: "15"
+      AI_COUNCIL_PG_STORE_GEN: ${AI_COUNCIL_PG_STORE_GEN-g1}
+      AI_COUNCIL_PG_LABEL: postgres
+    volumes:
+      - postgres-data:/storage
+      - postgres-migration:/migration
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - ai-council
+
+  nats:
+    image: nats:2.14.4-alpine
+    command: --jetstream --store_dir=/data -c /etc/nats/nats.conf
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+    volumes:
+      - nats-data:/data
+      - ./configs/nats.conf:/etc/nats/nats.conf:ro
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8222/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - ai-council
+
+  temporal-db-preflight:
+    init: true
+    image: ai-council/pg-migrator:latest
+    pull_policy: build
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/pg-migrator/Dockerfile
+    command: ["preflight"]
+    restart: "no"
+    environment:
+      PGHOST: temporal-db
+      PGUSER: temporal
+      PGPASSWORD: ${TEMPORAL_DB_PASSWORD:-temporal}
+      AI_COUNCIL_PG_TARGET_MAJOR: "15"
+      AI_COUNCIL_PG_STORE_GEN: ${AI_COUNCIL_PG_STORE_GEN-g1}
+      AI_COUNCIL_PG_LABEL: temporal-db
+    volumes:
+      - temporal-data:/storage
+      - temporal-db-migration:/migration
+    networks:
+      - ai-council
+
+  temporal-db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: temporal
+      POSTGRES_USER: temporal
+      POSTGRES_PASSWORD: ${TEMPORAL_DB_PASSWORD:-temporal}
+      PGDATA: /var/lib/postgresql/data/${AI_COUNCIL_PG_STORE_GEN-g1}
+    volumes:
+      - temporal-data:/var/lib/postgresql/data
+    depends_on:
+      temporal-db-preflight:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U temporal -d temporal"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ai-council
+
+  temporal-db-restore:
+    init: true
+    image: ai-council/pg-migrator:latest
+    pull_policy: build
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/pg-migrator/Dockerfile
+    command: ["restore"]
+    restart: "no"
+    environment:
+      PGHOST: temporal-db
+      PGUSER: temporal
+      PGPASSWORD: ${TEMPORAL_DB_PASSWORD:-temporal}
+      AI_COUNCIL_PG_TARGET_MAJOR: "15"
+      AI_COUNCIL_PG_STORE_GEN: ${AI_COUNCIL_PG_STORE_GEN-g1}
+      AI_COUNCIL_PG_LABEL: temporal-db
+    volumes:
+      - temporal-data:/storage
+      - temporal-db-migration:/migration
+    depends_on:
+      temporal-db:
+        condition: service_healthy
+    networks:
+      - ai-council
+
+  temporal:
+    # Same pin as the full stack -- reasoning at the temporal service in
+    # docker-compose.yml. A different Temporal here would mean developers
+    # debug against a server nobody ships.
+    image: temporalio/auto-setup:1.29.7
+    ports:
+      - "7233:7233"
+    environment:
+      DB: postgresql
+      DB_PORT: 5432
+      POSTGRES_USER: temporal
+      POSTGRES_PWD: ${TEMPORAL_DB_PASSWORD:-temporal}
+      POSTGRES_SEEDS: temporal-db
+    depends_on:
+      temporal-db:
+        condition: service_healthy
+    networks:
+      - ai-council
+
+  # NB: no `temporal-ui` here. It is excluded from the distribution and now has
+  # exactly ONE definition, in docker-compose.override.yml — two copies of a
+  # pinned third-party version with nothing comparing them is the drift class
+  # the release build's pin check exists to prevent. Both files share
+  # `name: ai-council`, so bringing it up alongside this stack works:
+  #   docker compose -f docker-compose.yml -f docker-compose.override.yml up -d temporal-ui
+
+  redis:
+    image: redis:7.4-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - ai-council
+
+  # ---------------------------------------------------------------------------
+  # Observability
+  # ---------------------------------------------------------------------------
+  # Jaeger v2. COLLECTOR_OTLP_ENABLED was a v1 switch and is not carried over —
+  # v2 serves OTLP on 4317/4318 unconditionally. See docker-compose.yml for the
+  # reasoning behind leaving the abandoned v1 all-in-one line.
+  jaeger:
+    image: jaegertracing/jaeger:2.20.0
+    ports:
+      - "16686:16686"
+      - "4317:4317"
+    networks:
+      - ai-council
+
+  prometheus:
+    image: prom/prometheus:v3.13.2
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./configs/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      # Alert rules live in their own directory so adding one is a file, not
+      # an edit to the scrape config (and not a forgotten mount).
+      - ./configs/prometheus-rules:/etc/prometheus/rules:ro
+      # Same shape for scrape jobs that are not part of the shipped stack.
+      # Empty here on purpose; the dev override drops the NATS job into it.
+      - ./configs/prometheus-scrape-configs:/etc/prometheus/scrape-configs:ro
+    networks:
+      - ai-council
+
+  grafana:
+    image: grafana/grafana:10.2.3
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PUBLIC_KEY_RETRIEVAL_DISABLED: "true"
+    volumes:
+      - ./configs/grafana:/etc/grafana/provisioning
+    depends_on:
+      - prometheus
+    networks:
+      - ai-council
+
+networks:
+  ai-council:
+    driver: bridge
+
+volumes:
+  neo4j-data:
+  qdrant-data:
+  qdrant-migration:
+  postgres-data:
+  postgres-migration:
+  nats-data:
+  temporal-data:
+  temporal-db-migration:

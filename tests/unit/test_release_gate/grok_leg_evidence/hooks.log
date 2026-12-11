@@ -1,0 +1,1 @@
+[2026-11-22 22:18:51.099] [cleanup-dedup:359057] STEP: step aside: called by grok-build, not by Claude Code (event=SessionStart markers=hookEventName,sessionId,workspaceRoot) — these hooks act for Claude Code only until grok-build has an adapter of its own (HK-6)

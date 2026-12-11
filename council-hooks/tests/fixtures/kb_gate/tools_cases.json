@@ -1,0 +1,555 @@
+[
+  {
+    "name": "no transcript, no definition",
+    "files": [],
+    "records": [],
+    "agent_type": ""
+  },
+  {
+    "name": "called one",
+    "files": [],
+    "records": [
+      {
+        "type": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "c0",
+              "name": "Read",
+              "input": {}
+            }
+          ]
+        }
+      },
+      {
+        "type": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "c1",
+              "name": "mcp__ai-council__get_knowledge",
+              "input": {}
+            }
+          ]
+        }
+      }
+    ],
+    "agent_type": ""
+  },
+  {
+    "name": "listed",
+    "files": [],
+    "records": [
+      {
+        "type": "attachment",
+        "attachment": {
+          "type": "deferred_tools_delta",
+          "addedNames": [
+            "mcp__ai-council__get_knowledge",
+            "Read"
+          ],
+          "removedNames": [],
+          "pendingMcpServers": [],
+          "failedMcpServers": []
+        }
+      }
+    ],
+    "agent_type": ""
+  },
+  {
+    "name": "listed by record",
+    "files": [],
+    "records": [
+      {
+        "type": "attachment",
+        "attachment": {
+          "type": "deferred_tools_record",
+          "entries": [
+            {
+              "name": "mcp__ai-council__get_knowledge"
+            },
+            5,
+            {}
+          ]
+        }
+      }
+    ],
+    "agent_type": ""
+  },
+  {
+    "name": "none given",
+    "files": [],
+    "records": [
+      {
+        "type": "attachment",
+        "attachment": {
+          "type": "deferred_tools_delta",
+          "addedNames": [
+            "Read"
+          ],
+          "removedNames": [],
+          "pendingMcpServers": [],
+          "failedMcpServers": []
+        }
+      },
+      {
+        "type": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "c0",
+              "name": "Read",
+              "input": {}
+            }
+          ]
+        }
+      }
+    ],
+    "agent_type": ""
+  },
+  {
+    "name": "disconnected",
+    "files": [],
+    "records": [
+      {
+        "type": "attachment",
+        "attachment": {
+          "type": "deferred_tools_delta",
+          "addedNames": [
+            "mcp__ai-council__get_knowledge"
+          ],
+          "removedNames": [],
+          "pendingMcpServers": [],
+          "failedMcpServers": []
+        }
+      },
+      {
+        "type": "attachment",
+        "attachment": {
+          "type": "deferred_tools_delta",
+          "addedNames": [],
+          "removedNames": [
+            "mcp__ai-council__get_knowledge"
+          ],
+          "pendingMcpServers": [],
+          "failedMcpServers": []
+        }
+      },
+      {
+        "type": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "c0",
+              "name": "Read",
+              "input": {}
+            }
+          ]
+        }
+      }
+    ],
+    "agent_type": ""
+  },
+  {
+    "name": "failed to connect",
+    "files": [],
+    "records": [
+      {
+        "type": "attachment",
+        "attachment": {
+          "type": "deferred_tools_delta",
+          "addedNames": [
+            "Read"
+          ],
+          "removedNames": [],
+          "pendingMcpServers": [],
+          "failedMcpServers": [
+            {
+              "name": "ai-council"
+            }
+          ]
+        }
+      },
+      {
+        "type": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "c0",
+              "name": "Read",
+              "input": {}
+            }
+          ]
+        }
+      }
+    ],
+    "agent_type": ""
+  },
+  {
+    "name": "still connecting",
+    "files": [],
+    "records": [
+      {
+        "type": "attachment",
+        "attachment": {
+          "type": "deferred_tools_delta",
+          "addedNames": [
+            "Read"
+          ],
+          "removedNames": [],
+          "pendingMcpServers": [
+            "ai-council"
+          ],
+          "failedMcpServers": []
+        }
+      },
+      {
+        "type": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "c0",
+              "name": "Read",
+              "input": {}
+            }
+          ]
+        }
+      }
+    ],
+    "agent_type": ""
+  },
+  {
+    "name": "deferred, never called",
+    "files": [],
+    "records": [
+      {
+        "type": "attachment",
+        "attachment": {
+          "type": "deferred_tools_delta",
+          "addedNames": [
+            "Read"
+          ],
+          "removedNames": [],
+          "pendingMcpServers": [],
+          "failedMcpServers": []
+        }
+      }
+    ],
+    "agent_type": ""
+  },
+  {
+    "name": "names a number",
+    "files": [],
+    "records": [
+      {
+        "type": "attachment",
+        "attachment": {
+          "type": "deferred_tools_delta",
+          "addedNames": 5,
+          "removedNames": [],
+          "pendingMcpServers": [],
+          "failedMcpServers": []
+        }
+      },
+      {
+        "type": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "c0",
+              "name": "Read",
+              "input": {}
+            }
+          ]
+        }
+      }
+    ],
+    "agent_type": ""
+  },
+  {
+    "name": "names a string",
+    "files": [],
+    "records": [
+      {
+        "type": "attachment",
+        "attachment": {
+          "type": "deferred_tools_delta",
+          "addedNames": "abc",
+          "removedNames": [],
+          "pendingMcpServers": [],
+          "failedMcpServers": []
+        }
+      },
+      {
+        "type": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "c0",
+              "name": "Read",
+              "input": {}
+            }
+          ]
+        }
+      }
+    ],
+    "agent_type": ""
+  },
+  {
+    "name": "message a list",
+    "files": [],
+    "records": [
+      {
+        "type": "assistant",
+        "message": [
+          "x"
+        ],
+        "k": "tool_use"
+      }
+    ],
+    "agent_type": ""
+  },
+  {
+    "name": "content true",
+    "files": [],
+    "records": [
+      {
+        "type": "assistant",
+        "message": {
+          "content": true
+        },
+        "k": "tool_use"
+      }
+    ],
+    "agent_type": ""
+  },
+  {
+    "name": "quoted in text",
+    "files": [],
+    "records": [
+      {
+        "type": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "text",
+              "text": "\"tool_use\" mcp__ai-council__get_knowledge"
+            }
+          ]
+        }
+      }
+    ],
+    "agent_type": ""
+  },
+  {
+    "name": "definition grants",
+    "files": [
+      [
+        "work/proj/.claude/agents/r.md",
+        "---\nname: reviewer\ntools: Read, mcp__ai-council__get_knowledge\n---\n"
+      ]
+    ],
+    "records": [],
+    "agent_type": "reviewer"
+  },
+  {
+    "name": "definition denies",
+    "files": [
+      [
+        "work/proj/.claude/agents/r.md",
+        "---\nname: reviewer\ntools: [Read, Grep]\n---\n"
+      ]
+    ],
+    "records": [
+      {
+        "type": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "c1",
+              "name": "mcp__ai-council__get_knowledge",
+              "input": {}
+            }
+          ]
+        }
+      }
+    ],
+    "agent_type": "reviewer"
+  },
+  {
+    "name": "definition list form",
+    "files": [
+      [
+        "work/proj/.claude/agents/r.md",
+        "---\nname: 'reviewer'\ntools:\n  - Read\n  - \"mcp__ai-council__*\"\n---\n"
+      ]
+    ],
+    "records": [],
+    "agent_type": "reviewer"
+  },
+  {
+    "name": "disallowed all",
+    "files": [
+      [
+        "work/proj/.claude/agents/r.md",
+        "---\nname: reviewer\ndisallowedTools: mcp__ai-council\n---\n"
+      ]
+    ],
+    "records": [
+      {
+        "type": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "c1",
+              "name": "mcp__ai-council__get_knowledge",
+              "input": {}
+            }
+          ]
+        }
+      }
+    ],
+    "agent_type": "reviewer"
+  },
+  {
+    "name": "definition silent",
+    "files": [
+      [
+        "work/proj/.claude/agents/r.md",
+        "---\nname: reviewer\ndescription: x\n---\n"
+      ]
+    ],
+    "records": [
+      {
+        "type": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "c1",
+              "name": "mcp__ai-council__get_knowledge",
+              "input": {}
+            }
+          ]
+        }
+      }
+    ],
+    "agent_type": "reviewer"
+  },
+  {
+    "name": "definition above the project",
+    "files": [
+      [
+        "work/.claude/agents/r.md",
+        "---\nname: reviewer\ntools: Read\n---\n"
+      ]
+    ],
+    "records": [],
+    "agent_type": "reviewer"
+  },
+  {
+    "name": "user definition",
+    "files": [
+      [
+        "home/.claude/agents/r.md",
+        "---\nname: reviewer\ntools: *\n---\n"
+      ]
+    ],
+    "records": [],
+    "agent_type": "reviewer"
+  },
+  {
+    "name": "nearest wins",
+    "files": [
+      [
+        "work/proj/.claude/agents/a.md",
+        "---\nname: reviewer\ntools: Read\n---\n"
+      ],
+      [
+        "home/.claude/agents/r.md",
+        "---\nname: reviewer\ntools: *\n---\n"
+      ]
+    ],
+    "records": [],
+    "agent_type": "reviewer"
+  },
+  {
+    "name": "by name not file",
+    "files": [
+      [
+        "work/proj/.claude/agents/reviewer.md",
+        "---\nname: other\ntools: Read\n---\n"
+      ]
+    ],
+    "records": [
+      {
+        "type": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "c1",
+              "name": "mcp__ai-council__get_knowledge",
+              "input": {}
+            }
+          ]
+        }
+      }
+    ],
+    "agent_type": "reviewer"
+  },
+  {
+    "name": "no frontmatter",
+    "files": [
+      [
+        "work/proj/.claude/agents/r.md",
+        "name: reviewer\ntools: Read\n"
+      ]
+    ],
+    "records": [],
+    "agent_type": "reviewer"
+  },
+  {
+    "name": "indented key ignored",
+    "files": [
+      [
+        "work/proj/.claude/agents/r.md",
+        "---\nname: reviewer\n tools: Read\n---\n"
+      ]
+    ],
+    "records": [],
+    "agent_type": "reviewer"
+  },
+  {
+    "name": "crlf",
+    "files": [
+      [
+        "work/proj/.claude/agents/r.md",
+        "---\r\nname: reviewer\r\ntools: Read\r\n---\r\n"
+      ]
+    ],
+    "records": [],
+    "agent_type": "reviewer"
+  },
+  {
+    "name": "item after text key",
+    "files": [
+      [
+        "work/proj/.claude/agents/r.md",
+        "---\nname: reviewer\n- mcp__ai-council__get_knowledge\ntools: Read\n---\n"
+      ]
+    ],
+    "records": [],
+    "agent_type": "reviewer"
+  }
+]

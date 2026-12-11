@@ -1,0 +1,1949 @@
+syntax = "proto3";
+
+package ai_council.agent.v1;
+
+import "ai_council/common/v1/types.proto";
+
+// Council-agent reverse-connect contract (T3.4, ADR-025).
+//
+// The agent daemon (``services/council-agent/``, installed on the
+// developer's VM) opens a single long-lived bidirectional stream to
+// Council via ``ControlChannel``.  Every subsequent operation rides on
+// that one stream — the VM never opens an inbound port.  This matters
+// for three reasons:
+//
+//   1. Developer VMs live behind NAT / firewalls; we cannot require
+//      the VM to be reachable from Council's network (ADR-025).
+//   2. JWT on the stream bearer-authenticates the whole stream at
+//      open time, so per-RPC auth plumbing collapses into one check.
+//   3. Multiplexing agent-side events (log tail, heartbeat) and
+//      Council-side requests (clone, exec, diff) over the same socket
+//      keeps the wire surface small and the connection warm.
+//
+// Correlation rules for the multiplexed protocol:
+//
+//   - The agent opens the stream and sends an ``AgentHello`` as its
+//     first frame.  Council replies with ``CouncilHelloAck`` and may
+//     refuse on version/revocation grounds.
+//   - Council issues operations via ``RpcRequest`` frames, each
+//     stamped with a unique ``request_id``.  The agent replies with
+//     exactly one terminal ``RpcResponse`` carrying the same
+//     ``request_id`` — even on error, which is surfaced via the
+//     ``error`` field rather than by dropping the frame.
+//   - The agent may interleave ``ExecLogLine`` frames during an Exec
+//     op (same ``request_id``), streaming stdout/stderr until the
+//     terminal ``RpcResponse`` closes the op with an exit code.
+//   - Agents emit ``AgentHeartbeat`` every ~10s.  Council treats a
+//     60s gap as a soft disconnect and flips the VM to ``offline``.
+service CouncilAgentService {
+  // Long-lived bidirectional stream.  The agent opens exactly one
+  // per process lifetime; Council closes it only on JWT revocation
+  // or server shutdown.  All per-task operations multiplex inside.
+  rpc ControlChannel(stream AgentMessage) returns (stream CouncilMessage);
+}
+
+// --- Envelopes ---
+
+// Agent → Council.  Exactly one of the oneof branches is populated
+// per frame.  Frame ordering: Hello first; then an unbounded
+// interleaving of:
+//   - Heartbeat (every ~10s)
+//   - ExecLogLine (during an Exec op, same request_id)
+//   - RpcResponse (terminal, one per server-initiated RpcRequest)
+//   - AgentRpcRequest (agent-initiated op, T8.3.0; matched by Council's
+//     AgentRpcResponse on the matching request_id namespace)
+message AgentMessage {
+  oneof payload {
+    AgentHello hello = 1;
+    AgentHeartbeat heartbeat = 2;
+    RpcResponse rpc_response = 3;
+    ExecLogLine exec_log = 4;
+    AgentRpcRequest agent_rpc_request = 5;
+    // Streaming prompt event during an in-flight RunPrompt op (P6.5,
+    // T6.10.a).  Multiple frames per request_id, terminating when
+    // Council receives the matching ``RpcResponse.run_prompt`` carrying
+    // turn metadata.  See ``PromptEvent`` for the typed event variants.
+    PromptEvent prompt_event = 6;
+  }
+}
+
+// Council → Agent.  First frame is always ``CouncilHelloAck`` (ok or
+// rejection); subsequent frames are:
+//   - RpcRequest (server-initiated op the agent must perform; agent
+//     replies with AgentMessage.rpc_response on the same request_id)
+//   - AgentRpcResponse (terminal reply to a previous agent-initiated
+//     AgentRpcRequest, matched by request_id)
+//   - BundleChunk (data frame for an in-flight ``FetchLocalBundle`` op,
+//     ADR-033; multiple per request_id, terminating on ``eof=true`` or
+//     non-empty ``error``; agent buffers them until the chunk handler
+//     drains the queue)
+message CouncilMessage {
+  oneof payload {
+    CouncilHelloAck hello_ack = 1;
+    RpcRequest rpc_request = 2;
+    AgentRpcResponse agent_rpc_response = 3;
+    BundleChunk bundle_chunk = 4;
+  }
+}
+
+// --- Handshake ---
+
+message AgentHello {
+  // Agent build identifier (semver or git SHA).  Council may reject
+  // agents below a minimum supported version via hello_ack.  Human /
+  // git display string — the exact toolkit identity used for
+  // current-vs-latest comparison is ``bundle_id`` below.
+  string agent_version = 1;
+  // Human-readable VM name set by the developer in the Settings →
+  // Developer VMs page at enrolment time.  Cosmetic — the canonical
+  // identity is the ``vm_id`` claim in the stream's JWT.
+  string vm_name = 2;
+  // OS + arch string (e.g. ``linux/amd64``).  Rendered in the UI.
+  string os_arch = 3;
+  // Monotonic reconnect counter — increments every time the agent
+  // re-establishes the stream.  Flapping agents show up as high
+  // values in the control-plane dashboard.
+  uint64 reconnect_count = 4;
+  // Content-derived toolkit bundle id the agent is currently running
+  // (the ``bundle_id`` from the manifest the install/update flow
+  // fetched — sha256 over the wheel set, ``b`` + 12 hex).  This is the
+  // EXACT identity Council persists to ``developer_vm.installed_bundle_id``
+  // and compares against the latest manifest to light the "update
+  // available" badge.  Empty for agents predating the toolkit-update
+  // feature (Council shows "unknown" until first update).
+  string bundle_id = 5;
+  // Echo of the most recent root-updater outcome, read once from
+  // ``/var/lib/council-agent/update/result.json`` at boot and reported
+  // on (re)connect.  Lets Council surface a truthful terminal status
+  // for an update whose confirmation arrives only AFTER the agent
+  // restarts (the synchronous RpcResponse can only say "scheduled").
+  // ``last_update_status`` ∈ {"", succeeded, failed, rolled_back,
+  // noop}.  Empty status = no update has run on this VM yet.
+  string last_update_status = 6;
+  // Human-readable failure reason when ``last_update_status`` is
+  // ``failed`` / ``rolled_back`` (e.g. "sha mismatch on council_agent
+  // wheel", "import error: ..."), else empty.
+  string last_update_error = 7;
+  // The bundle id the last update attempt targeted.  On ``rolled_back``
+  // this differs from ``bundle_id`` (which reports the rolled-back-to
+  // previous bundle), so Council can show "tried X, reverted to Y".
+  string last_update_bundle_id = 8;
+  // What this agent can do that Council must know before relying on it, by name.
+  // ``task_identity`` (RN-3.1): the agent asks Council whom each task acts as and
+  // runs the task as its owner. Empty for agents predating it — those act as the
+  // machine, so Council refuses them a turn of anyone else's task (RN-3.1c).
+  repeated string capabilities = 9;
+}
+
+message CouncilHelloAck {
+  // False when Council refuses the connection.  Reasons surfaced in
+  // ``reason``: stale agent version, revoked JWT, VM in revoked
+  // state.  On rejection the agent should terminate (install script
+  // supervises via systemd, will not auto-restart on clean reject).
+  bool accepted = 1;
+  string reason = 2;
+  // Stream identifier Council assigned to this session.  Agent echoes
+  // it into its own structured logs so VM-side + Council-side traces
+  // can be correlated without a shared request_id.
+  string stream_id = 3;
+}
+
+message AgentHeartbeat {
+  // Coarse resource signal for the Developer VMs UI.
+  //
+  // Populated for real since 2026-08-10 (``council_agent.host_resources``);
+  // every agent before that sent literal zeros, and agent-gateway dropped
+  // the fields on the floor, so a VM filling its disk to 95% was invisible
+  // to the admin AND to the user whose task could not build.  ZERO STILL
+  // MEANS "unknown" — an old agent, or a metric that could not be read —
+  // so no consumer may render 0 as a measurement.
+  //
+  // ``cpu_pct`` is the busy percentage over the interval since the previous
+  // heartbeat, aggregated across all cores (0..100; iowait counts as idle,
+  // so a box blocked on storage does not read as busy).
+  float cpu_pct = 1;
+  uint64 mem_used_bytes = 2;
+  uint64 disk_used_bytes = 3;
+  // Totals, without which the used values above cannot become a percentage
+  // — which is the only form an operator can act on.  ``disk_*`` describe
+  // the filesystem holding the agent's WORK DIR (where task stands live),
+  // not ``/``: a box can have room on the root and none where the work is,
+  // and the full one is what wedges a task.
+  uint64 mem_total_bytes = 6;
+  uint64 disk_total_bytes = 7;
+  // Number of RpcRequests the agent is currently executing.  Helps
+  // Council's scheduler throttle before saturating a VM.
+  uint32 in_flight_rpcs = 4;
+  // Operator-discoverable network address the agent thinks Council
+  // can reach this VM at — typically the primary outbound IP
+  // auto-detected by the install script (T10.4.followup-b.2) and
+  // pinned in ``/etc/council-agent/config.env``.  Empty string =
+  // "don't know, don't propagate" (older agents pre-followup-b.2).
+  // Agent-gateway forwards non-empty values to
+  // ``state.SetDeveloperVMHost(if_empty=true)`` so the auto-detected
+  // value populates the column ONLY when the operator hasn't
+  // explicitly overridden via the UI (T10.4.followup-b.1).
+  string vm_host = 5;
+}
+
+// --- Server-initiated RPC framing ---
+
+// Council → Agent operation request.  Every call is correlated with
+// the agent's eventual terminal ``RpcResponse`` via ``request_id``.
+message RpcRequest {
+  // Monotonic id, opaque to the agent.  Council generates; agent
+  // echoes verbatim in ``RpcResponse`` and (for Exec) in every
+  // ``ExecLogLine``.
+  string request_id = 1;
+
+  // Op payload.  Field numbers start at 10 to leave room for future
+  // envelope metadata without colliding with the op branches.
+  oneof payload {
+    CloneRepoRequest clone_repo = 10;
+    DeleteTaskRequest delete_task = 11;
+    ExecRequest exec = 12;
+    GetDiffRequest get_diff = 13;
+    StartDevServerRequest start_dev_server = 14;
+    StopDevServerRequest stop_dev_server = 15;
+    // 16, 17 retired (T11.5.c.3.b) — the VM-side RunTaskAnalysis /
+    // GetTaskAnalysisReport model was abandoned for the Council-side
+    // option-C flow (ADR-027 amended; see GetWorkTreeSnapshot = 28).
+    SuggestCommitMessageRequest suggest_commit_message = 18;
+    CommitRequest commit = 19;
+    PushRequest push = 20;
+    // P6.5 — chat-send → run_prompt dispatch.  Streaming op: agent
+    // emits ``PromptEvent`` frames during the turn and a terminal
+    // ``RpcResponse.run_prompt`` carries final cost / session metadata.
+    RunPromptRequest run_prompt = 21;
+    // Lightweight signal-style ops routed to the in-flight runner via
+    // ``runner_registry`` keyed by the original RunPrompt request_id.
+    CancelTurnRequest cancel_turn = 22;
+    AnswerPermissionRequest answer_permission = 23;
+    AnswerQuestionRequest answer_question = 24;
+    // P6.5 — multipart attachment upload (T6.10.h).  Council pushes
+    // file bytes to the agent which writes them inside the task's
+    // stand directory and returns the absolute path.  The path is
+    // then cited by a subsequent ``RunPromptRequest.attachments``.
+    CopyAttachmentRequest copy_attachment = 25;
+    // ADR-033 — workspace task on a ``provider=local`` project whose
+    // origin Council could NOT resolve to a registered forge (no
+    // origin remote, or origin host has no matching ``forge_installation``
+    // row).  Council builds a ``git bundle`` server-side and streams
+    // its bytes via ``BundleChunk`` frames carrying the same
+    // ``request_id``.  Terminal ``RpcResponse.fetch_local_bundle`` mirrors
+    // ``CloneRepoResponse`` (stand_path + head_sha) so the workflow can
+    // proceed without branching after this step.
+    FetchLocalBundleRequest fetch_local_bundle = 26;
+    // T10.4.a — P10 dev-server preview.  Snapshot of the agent's
+    // ``DevServerRegistry`` for the given task: running / stopped /
+    // crashed + PID + port + exit code.  Polled by the orchestrator
+    // reconciliation loop on agent reconnect (council-agent's PID
+    // tracking is in-memory and does not survive an agent restart).
+    GetDevServerStatusRequest get_dev_server_status = 27;
+    GetWorkTreeSnapshotRequest get_work_tree_snapshot = 28;
+    // T8.2.d.2.d — run the operator-resolved pre-commit check command
+    // (lint / test) on the task's working tree via ``sh -c`` and return
+    // the exit code + combined output. Advisory (non-blocking) — the UI
+    // parses the output into a Problems summary.
+    RunPreCommitCheckRequest run_pre_commit_check = 29;
+    // T-VMU — remote toolkit self-update.  Council asks the agent to
+    // re-install its own wheels to the latest bundle.  The agent (which
+    // is sandboxed and cannot rewrite its venv or restart itself) only
+    // drops a request file into its writable tree; a root-owned updater
+    // does the actual swap + restart.  The terminal RpcResponse can only
+    // confirm the request was SCHEDULED — the real success signal is the
+    // post-restart AgentHello.bundle_id.
+    UpdateToolkitRequest update_toolkit = 30;
+    // Hand the task stand the files and variables the project needs to RUN
+    // but does not carry in its repository (a gitignored ``.env``, a licence
+    // key). Dispatched right after CloneRepo, before the worker starts — the
+    // point is that the worker never has to obtain them, exactly like a
+    // developer who was onboarded properly.
+    ProvisionDeploymentRequest provision_deployment = 31;
+    // The human speaking to the worker WHILE it works, in its own words and
+    // into its own session — not a queued next turn and not routed through the
+    // mentor. Same runner_registry lookup as cancel_turn.
+    InterjectRequest interject = 32;
+  }
+
+  // Field numbers retired with the abandoned VM-side task-analysis op
+  // family (T11.5.c.3.b) — never reuse them on the wire.
+  reserved 16, 17;
+}
+
+// Agent → Council terminal response to an RpcRequest.  For ``Exec``,
+// streaming ``ExecLogLine`` frames precede this one; for every other
+// op this is the only frame Council receives for the ``request_id``.
+message RpcResponse {
+  string request_id = 1;
+  // Non-empty when the op failed: e.g. unknown task_id, filesystem
+  // error, subprocess spawn failure, timeout.  Agent populates a
+  // human-readable string; Council surfaces it verbatim in the UI.
+  // Successful ops leave this empty.  On error the response oneof
+  // branch is still populated with the matching op's response type
+  // (possibly with zero fields) so Council can switch on request
+  // type without tracking it separately.
+  string error = 2;
+
+  oneof payload {
+    CloneRepoResponse clone_repo = 10;
+    DeleteTaskResponse delete_task = 11;
+    ExecResponse exec = 12;
+    GetDiffResponse get_diff = 13;
+    StartDevServerResponse start_dev_server = 14;
+    StopDevServerResponse stop_dev_server = 15;
+    // 16, 17 retired (T11.5.c.3.b) — see RpcRequest.payload.
+    SuggestCommitMessageResponse suggest_commit_message = 18;
+    CommitResponse commit = 19;
+    PushResponse push = 20;
+    // P6.5 — terminal frames for the new ops.  RunPrompt closes after
+    // the runner emits ``turn_complete`` (or an unrecoverable error);
+    // Cancel/Answer responses ack the signal delivery to the in-flight
+    // runner registry.
+    RunPromptResponse run_prompt = 21;
+    CancelTurnResponse cancel_turn = 22;
+    AnswerPermissionResponse answer_permission = 23;
+    AnswerQuestionResponse answer_question = 24;
+    CopyAttachmentResponse copy_attachment = 25;
+    // ADR-033 — terminal frame for a ``FetchLocalBundle`` op.  Same
+    // shape as ``CloneRepoResponse`` so the orchestrator workflow can
+    // treat both clone paths uniformly downstream of the dispatch step.
+    FetchLocalBundleResponse fetch_local_bundle = 26;
+    GetDevServerStatusResponse get_dev_server_status = 27;
+    GetWorkTreeSnapshotResponse get_work_tree_snapshot = 28;
+    RunPreCommitCheckResponse run_pre_commit_check = 29;
+    // T-VMU — ack that the toolkit update was scheduled (see
+    // RpcRequest.update_toolkit).  Terminal for the request_id; the
+    // actual install completes out-of-band in the root updater.
+    UpdateToolkitResponse update_toolkit = 30;
+    ProvisionDeploymentResponse provision_deployment = 31;
+    InterjectResponse interject = 32;
+  }
+
+  // Field numbers retired with the abandoned VM-side task-analysis op
+  // family (T11.5.c.3.b) — never reuse them on the wire.
+  reserved 16, 17;
+}
+
+// --- Op: UpdateToolkit (T-VMU — remote toolkit self-update) ---
+//
+// Council dispatches this to ask the agent to update its own toolkit
+// (council-agent + ai-council-proto + claude-bridge wheels) to the
+// latest published bundle.  The agent runs under a hardened systemd
+// sandbox (NoNewPrivileges, ProtectSystem=strict, venv read-only) and
+// therefore CANNOT rewrite its venv or restart itself.  All it does on
+// receiving this op is atomically drop an update-request file into its
+// one writable directory (``/var/lib/council-agent/update/``); a
+// root-owned ``council-agent-update.path`` unit notices the file and
+// runs the privileged updater (fetch + sha256-verify wheels against the
+// manifest, build a blue/green venv, atomic symlink swap, restart the
+// agent, auto-rollback on failure).  The ``target_bundle_id`` is an
+// UNTRUSTED hint for logging only — the root updater always installs
+// whatever the manifest at the configured COUNCIL_HOST advertises and
+// verifies it by sha256.
+message UpdateToolkitRequest {
+  // Bundle id Council currently believes is latest.  Advisory — the
+  // updater re-reads the manifest and is authoritative.  Carried so the
+  // VM-side logs can show "Council asked for X".
+  string target_bundle_id = 1;
+}
+
+message UpdateToolkitResponse {
+  // True when the agent successfully wrote the update-request file (the
+  // privileged updater will pick it up).  This is NOT "the update
+  // finished" — that confirmation arrives via the next AgentHello.
+  bool scheduled = 1;
+  // The bundle id the agent is running right now, echoed so Council can
+  // detect an immediate no-op (already at target) without waiting for a
+  // restart cycle.
+  string current_bundle_id = 2;
+}
+
+// --- Agent-initiated RPC framing (T8.3.0, ADR-024 §4 Gitpod pattern) ---
+//
+// Reverse direction of RpcRequest/RpcResponse: agent initiates a call
+// to Council, Council replies on the same request_id.  Foundation for
+// agent-side use cases where the agent needs Council-resident state at
+// time-of-use (push credential mint, future cost telemetry, log sync,
+// pre-merge analysis report fetch, dev-server health pings, ...).
+//
+// The request_id namespace for AgentRpc is **separate** from the
+// server-initiated RpcRequest namespace — they are correlated by their
+// own pending-future registries on each side.  Agent generates uuid4 +
+// awaits matching AgentRpcResponse; Council's agent-gateway dispatches
+// the request to a handler hub and sends AgentRpcResponse back through
+// the same ControlChannel stream.
+//
+// Why a new framing instead of reusing RpcRequest/RpcResponse: keeping
+// directions separate avoids a single in-flight registry having to
+// disambiguate "this id was minted by Council" vs "by agent".  Cleaner
+// state machine, cleaner audit (each direction logged distinctly),
+// and one direction's failure modes don't poison the other's traces.
+
+// Agent → Council operation request.  Mirror of `RpcRequest` shape but
+// for agent-initiated direction.  Agent mints request_id (uuid4 hex),
+// Council echoes verbatim in `AgentRpcResponse`.
+message AgentRpcRequest {
+  // Monotonic id, opaque to Council.  Agent generates (uuid4().hex);
+  // Council echoes verbatim in `AgentRpcResponse`.
+  string request_id = 1;
+
+  // Op payload.  Field numbers start at 10 to leave room for future
+  // envelope metadata without colliding with the op branches (matches
+  // RpcRequest convention).
+  oneof payload {
+    RequestPushCredentialRequest request_push_credential = 10;
+    // ADR-034 — agent's debounced file watcher fires this when the
+    // working tree of any task on the VM mutates.  Council-side
+    // handler in agent-gateway publishes a NATS ``task.diff_changed``
+    // event consumed by ``task-workspace-service`` to evict its
+    // diff/enrichment cache.  Ack-only response.
+    TaskDiffChangedRequest task_diff_changed = 11;
+    // The agent asking which of the stands it holds still belong to a task.
+    // Council is the only authority on that, and it has no inventory of
+    // stands — so the question can only travel this way.
+    FilterLiveTasksRequest filter_live_tasks = 12;
+    // RN-3.1 (RN-D20): the agent starting a task's claude asks what that task acts as — its
+    // OWNER, never the machine. One claude process serves every turn of a task and reads its
+    // MCP config once, so the identity is fetched when the process starts, not per turn.
+    RequestTaskIdentityRequest request_task_identity = 13;
+  }
+}
+
+// Council → Agent terminal response to an AgentRpcRequest.  Carries
+// the same request_id the agent supplied.
+message AgentRpcResponse {
+  string request_id = 1;
+
+  // Non-empty when the op failed at the Council side: e.g. forge
+  // unreachable, user not connected to forge, repo not allowed.
+  // Council populates a human-readable string; agent surfaces verbatim
+  // (in logs and in the failure path of the awaiting future).
+  // Successful ops leave this empty.  On error the response oneof
+  // branch is still populated with the matching op's response type
+  // (possibly with zero fields) so the agent can switch on request
+  // type without tracking it separately.
+  string error = 2;
+
+  oneof payload {
+    RequestPushCredentialResponse request_push_credential = 10;
+    // ADR-034 — ack of a ``TaskDiffChangedRequest``.  Empty body.
+    TaskDiffChangedResponse task_diff_changed = 11;
+    FilterLiveTasksResponse filter_live_tasks = 12;
+    RequestTaskIdentityResponse request_task_identity = 13;
+  }
+}
+
+// --- Agent-initiated op: RequestPushCredential (T8.3.1 — placeholder) ---
+//
+// Agent asks Council to mint a short-lived ``git push`` credential
+// JIT, just before it runs ``git push``.  Council-side handler in
+// agent-gateway delegates to forge-service's existing
+// ``GetPushCredential`` RPC (T1.10).  Token never embedded in the
+// server-initiated Push request — see knowledge decision
+// `T8.3 architecture — agent-initiated RPC + policy-aware push`.
+//
+// The agent identifies the repo by `provider_repo_id` (numeric on
+// GitLab, owner/name on GitHub).  Council infers user_id + provider
+// from the agent's stream JWT (`vm_id` claim → developer_vm row →
+// owner_id).  Provider must be supplied by the agent (it knows from
+// task config) — Council needs it for the
+// `forge.GetPushCredential(user_id, provider, provider_repo_id)`
+// call signature.  Field added in T8.3.1.a; T8.3.0.a placeholder had
+// only provider_repo_id because the handler wasn't wired yet.
+message RequestPushCredentialRequest {
+  // Forge-side repo id (numeric on GitLab, owner/name on GitHub).
+  // Required.  Council uses it for both auth scoping and audit log.
+  string provider_repo_id = 1;
+  // Forge provider — "gitlab" or "github".  Required.  Matches the
+  // task's configured provider; agent reads it from task.backend or
+  // project context.  Empty string rejected by the handler.
+  string provider = 2;
+  // The task whose push this is (RN-3.1). Set: the credential is the TASK OWNER's forge
+  // connection, once Council has checked the task runs on the asking machine. Empty (an agent
+  // older than RN-3.1): the machine owner's, as before.
+  string task_id = 3;
+}
+
+// --- Agent-initiated op: RequestTaskIdentity (RN-3.1, RN-D20) ---
+//
+// What a task acts as. A task's claude talks to Council (MCP, hooks) and writes commits; on an
+// agent several people share, all of that must be the task OWNER's, not the machine owner's.
+// The agent asks when it starts the task's claude; Council answers only for a task that runs
+// on the asking machine and is still open.
+message RequestTaskIdentityRequest {
+  // The task whose claude the agent is starting. Required.
+  string task_id = 1;
+}
+
+message RequestTaskIdentityResponse {
+  // A session token of the task's owner carrying a ``task_id`` claim. The api-gateway honours
+  // it only while that task is open, so closing the task ends it, not the clock.
+  string token = 1;
+  // The token's expiry — a backstop only; the task's state is what ends it first.
+  ai_council.common.v1.Timestamp expires_at = 2;
+  // The owner's git author: display name (their email when they set none) and email.
+  string git_author_name = 3;
+  string git_author_email = 4;
+}
+
+message RequestPushCredentialResponse {
+  // Git-push username vocabulary per provider:
+  //   - GitLab: literal ``oauth2``
+  //   - GitHub: literal ``x-access-token``
+  string username = 1;
+  // Short-lived access token.  Agent inlines into a one-shot git
+  // credential helper, runs ``git push``, then drops the cache.
+  string token = 2;
+  // Token expiry (seconds).  Forge advertises 1h (GitHub) or ~2h
+  // (GitLab); push circuit is <30s, so this is informational
+  // (logging / metrics) rather than gating.
+  ai_council.common.v1.Timestamp expires_at = 3;
+}
+
+// --- Agent-initiated op: TaskDiffChanged (T-WD-010, ADR-034) ---
+//
+// Agent's per-VM file watcher debounces working-tree mutations under
+// each task's stand directory and fires this RPC when the diff
+// identity of one of its tasks changes.  Council-side handler in
+// agent-gateway publishes a NATS ``task.diff_changed`` event with the
+// same payload (consumed by task-workspace-service to evict its
+// Redis-backed diff/enrichment cache).  Ack-only response — agents
+// retry on transport failure naturally via the existing AgentRpc
+// pending-future registry.
+//
+// Why agent-initiated RPC instead of a new ``AgentMessage`` event
+// branch: events on AgentMessage are request_id-scoped (PromptEvent
+// only fires during an in-flight RunPrompt op).  AgentRpcRequest
+// already carries the at-most-once ack semantics that diff_changed
+// needs to avoid losing notifications during transient disconnects.
+// See ADR-034 §"Push channel — exact proto shape".
+// "Which of these tasks do you still have?"
+//
+// Asked by the agent's orphan sweep. A stand is created by the agent but its
+// LIFETIME is decided by Council, so neither side can reclaim one alone: the
+// agent knows what is on its disk, Council knows what still exists.
+//
+// ``DeleteTask`` is best-effort and fired once — when it does not land (agent
+// offline, VM down, dispatch error) the task row is deleted anyway and nothing
+// remembers the directory is owed. This is how that is noticed later.
+message FilterLiveTasksRequest {
+  // Task ids the agent holds a stand for.
+  repeated string task_ids = 1;
+}
+
+message FilterLiveTasksResponse {
+  // The subset that still has a task row. Deliberately the LIVE subset and not
+  // the dead one: a partial or empty answer then reclaims nothing, whereas
+  // answering with the dead set would make every Council-side hiccup look like
+  // "delete all of them".
+  repeated string live_task_ids = 1;
+  // Of the live ones, those whose task has reached a TERMINAL status
+  // (completed / archived / abandoned). Their stand and worktree must stay —
+  // the user may come back to read the diff — but the compose stack the worker
+  // brought up inside has no purpose any more, and on 2026-08-10 one finished
+  // task left 25 containers running for hours.
+  //
+  // Note the opposite safety direction to ``live_task_ids``: this field drives a
+  // reversible STOP, so a partial or empty answer merely means "stop nothing
+  // this pass". Only ``live_task_ids`` drives deletion, which is why it is the
+  // one that must never be inferred from an omission.
+  repeated string finished_task_ids = 2;
+}
+
+message TaskDiffChangedRequest {
+  // Task whose working tree changed.  Agent maps the watched
+  // directory back to ``task_id`` via the same ``stand_path``
+  // recorded on the state-service ``task`` row at clone time.
+  string task_id = 1;
+  // Branch HEAD SHA at notification time.  Captured immediately
+  // before fire so Council's cache key matches what a follow-up
+  // ``GetDiff`` would see.
+  string head_sha = 2;
+  // sha256 hex over ``git status --porcelain -z`` output.  Identical
+  // hashes mean working-tree contents are unchanged from the last
+  // notification — Council deduplicates on (head_sha, working_tree_hash)
+  // before evicting the cache.
+  string working_tree_hash = 3;
+  // VM-side wall-clock when the watcher fired (after debounce).
+  // Used for UI ordering and for diagnostics around debounce tuning;
+  // Council does not depend on its own receive time.
+  int64 at_unix_nanos = 4;
+}
+
+message TaskDiffChangedResponse {
+  // Empty — ack only.  Council surfaces handler-side failures via
+  // the enclosing ``AgentRpcResponse.error`` field; on transport
+  // failure the agent retries through its existing reverse-channel
+  // reconnect path.
+}
+
+// --- Op: CloneRepo ---
+
+// Shallow-clone a forge repo into the task's stand directory.  Agent
+// runs ``git clone --depth=<depth> --branch=<branch> <url>
+// ~/dev/task-<task_id>`` with an on-the-fly credential helper fed by
+// ``git_username`` / ``git_token``.  Credentials are purged from the
+// environment after the clone completes — the agent does not
+// persist the push-credential.  Council re-mints via forge-service
+// ``GetPushCredential`` (T1.10) for each subsequent push.
+message CloneRepoRequest {
+  string task_id = 1;
+  string canonical_url = 2;
+  string branch = 3;
+  // Provider-specific username for git push (ADR-024 §4): ``oauth2``
+  // for GitLab, ``x-access-token`` for GitHub.  Empty when cloning
+  // a public repo (rare in practice).
+  string git_username = 4;
+  string git_token = 5;
+  // Shallow clone depth.  0 = full history (discouraged — defeats
+  // the point of task isolation on large repos).  Council picks a
+  // reasonable default (typically 1) based on task config.
+  uint32 depth = 6;
+  // Base branch the new feature branch diverges from.  When set AND
+  // different from ``branch``, the agent clones ``base_branch`` and
+  // creates ``branch`` locally via ``git checkout -b <branch>`` —
+  // the new branch is NOT pushed to the remote here; that happens
+  // later when the user invokes the push station (T8.3).  Empty
+  // ``base_branch`` (or equal to ``branch``) preserves the legacy
+  // "clone an existing branch directly" path.
+  string base_branch = 7;
+  // Human project name (state-service ``Project.name``). Threaded so the
+  // agent can stamp ``AI_COUNCIL_PROJECT_NAME`` into the task's
+  // ``.claude/settings.json`` ``env`` block — the AI Council convention
+  // hooks resolve the project by name (the stand dir is ``task-<id>``, which
+  // they cannot resolve on their own). Empty leaves the hooks unable to
+  // resolve a project (they no-op gracefully).
+  string project_name = 8;
+  // ADR-046 (M5.1): multi-repo task — when non-empty, the agent prepares
+  // the task directory as a CONTAINER: each spec clones/bundles into
+  // ``<stand>/<name>`` and the task branch is created in EVERY repo. The
+  // legacy scalar fields above are ignored in that mode.
+  repeated RepoCloneSpec repos = 9;
+  // ADR-046 (M5.3): generated project-intro markdown, composed
+  // Council-side (single source: ai_council_shared.project_intro). In
+  // multi-repo mode the agent writes it at the STAND ROOT under the
+  // vendor-CLI context filenames (CLAUDE.md / AGENTS.md / GEMINI.md) so
+  // the worker's cwd auto-loads it. Empty = nothing written.
+  string intro_markdown = 10;
+}
+
+// One repository of a multi-repo task (ADR-046, M5.1).
+message RepoCloneSpec {
+  // Directory name under the task stand (filesystem-safe slug).
+  string name = 1;
+  // "forge" → git clone from canonical_url; "local" → local-bundle flow.
+  string kind = 2;
+  string canonical_url = 3;
+  // Task branch to create/checkout (same name across all repos).
+  string branch = 4;
+  // Base to diverge from when ``branch`` does not exist yet. The agent
+  // uses it when present on the remote, else the repo's default branch.
+  string base_branch = 5;
+  string git_username = 6;
+  string git_token = 7;
+  uint32 depth = 8;
+}
+
+message CloneRepoResponse {
+  // Absolute path where the clone landed on the VM, typically
+  // ``/home/<user>/dev/task-<task_id>``.  Council persists to
+  // ``task.stand_path`` (P4.1).
+  string stand_path = 1;
+  // HEAD SHA after clone.  Council stamps this onto
+  // ``task.base_commit`` so all subsequent GetDiff calls are diffed
+  // against a stable anchor.
+  string head_sha = 2;
+  // ADR-046 (M5.1): per-repo outcomes of a multi-repo prepare. Empty for
+  // the legacy single-repo path. ``stand_path`` is then the task
+  // CONTAINER directory and ``head_sha`` mirrors the first repo.
+  repeated RepoCloneResult repo_results = 3;
+}
+
+// Outcome for one repository of a multi-repo task (ADR-046, M5.1).
+message RepoCloneResult {
+  string name = 1;
+  string head_sha = 2;
+  // The base branch actually used (requested base if it existed on the
+  // remote, else the repo's default).
+  string base_branch_used = 3;
+  string error = 4;
+}
+
+// --- Op: FetchLocalBundle (ADR-033) ---
+
+// Workspace-task path for ``provider=local`` projects whose origin
+// Council could NOT clone through forge-service.  Council builds a
+// ``git bundle`` server-side from the host-mounted project tree and
+// streams its bytes to the agent via ``BundleChunk`` frames carrying
+// the same ``request_id``.  The agent assembles the chunks into a
+// temp file and runs ``git clone --branch=<branch> <bundle_file>
+// ~/dev/task-<task_id>``.  No credentials needed — bundles are
+// self-contained.
+//
+// Response shape mirrors ``CloneRepoResponse`` exactly so
+// ``TaskLifecycleWorkflow`` can converge to the same downstream
+// (``analyzing → active``) regardless of which dispatch path was used.
+message FetchLocalBundleRequest {
+  string task_id = 1;
+  // The working branch the task runs on. For an existing-branch task this is
+  // also the ref the bundle was built from. For a NEW-branch task it is the
+  // feature branch the agent CREATES locally after cloning ``base_branch``
+  // from the bundle (see ``base_branch``).
+  string branch = 2;
+  // Human project name (state-service ``Project.name``). Mirrors
+  // ``CloneRepoRequest.project_name`` — the local-provider clone path
+  // (ADR-033) is the one most workspace tasks take, so it must carry the
+  // project identity too. Stamped into the task's ``.claude/settings.json``
+  // ``env`` so the AI Council convention hooks resolve the project.
+  string project_name = 3;
+  // Base branch a NEW feature branch is cut from. When set AND different from
+  // ``branch``, the bundle is built from THIS ref (it exists; ``branch`` does
+  // not yet), the agent clones it, then creates ``branch`` locally — mirrors
+  // ``CloneRepoRequest.base_branch``. Empty for an existing-branch task.
+  string base_branch = 4;
+  // ADR-046 (M5.1): multi-repo task — when non-empty, the bundle unpacks
+  // into ``<stand>/<repo_name>`` (the stand is a container directory) and
+  // the response's ``stand_path`` stays the CONTAINER. Empty keeps the
+  // legacy layout (bundle IS the stand).
+  string repo_name = 5;
+  // ADR-046 (M5.3): see ``CloneRepoRequest.intro_markdown`` — carried on
+  // the bundle path too because an all-local multi-repo stand never
+  // receives a CloneRepo dispatch. Written only in multi mode
+  // (``repo_name`` non-empty); idempotent across the per-repo loop.
+  string intro_markdown = 6;
+}
+
+message FetchLocalBundleResponse {
+  // Absolute path where the unbundle landed on the VM (mirror of
+  // ``CloneRepoResponse.stand_path``).
+  string stand_path = 1;
+  // HEAD SHA after extract (mirror of ``CloneRepoResponse.head_sha``).
+  string head_sha = 2;
+}
+
+// One byte chunk for an in-flight ``FetchLocalBundle`` op (ADR-033).
+// Multiple frames precede the terminal ``RpcResponse``; the agent's
+// dispatcher routes them by ``request_id`` to a per-op chunk queue
+// the handler is draining.  ``data`` may be empty on the EOF marker
+// when the server has nothing left to send.  ``error`` is non-empty
+// only when Council aborts mid-stream (bundle build failure, file
+// truncation); the agent must surface that string in its terminal
+// ``RpcResponse.error`` and skip the unbundle attempt.
+message BundleChunk {
+  string request_id = 1;
+  bytes data = 2;
+  bool eof = 3;
+  string error = 4;
+}
+
+// --- Op: DeleteTask ---
+
+// Purge the task directory and any dev-server subprocess the agent
+// owns for this task.  Idempotent — absent tasks return
+// ``existed=false`` rather than erroring.
+message DeleteTaskRequest {
+  string task_id = 1;
+}
+
+message DeleteTaskResponse {
+  // True when the stand directory was removed; false when the agent
+  // had no knowledge of the task (already cleaned, or the agent was
+  // restarted between create and delete).
+  bool existed = 1;
+}
+
+// --- Op: Exec ---
+
+// Run one command line inside the task directory and stream
+// stdout/stderr lines back as ``ExecLogLine`` frames.  Council
+// enforces a command whitelist server-side (only ``git status``,
+// ``git diff``, ``make``, ``npm test`` families — full list in the
+// orchestrator's task activities).  The agent applies a defence-in-
+// depth whitelist of its own and refuses unknown commands with an
+// error response.
+message ExecRequest {
+  string task_id = 1;
+  // Full command as a single string.  Agent quotes safely when
+  // spawning — no shell interpolation.
+  string command = 2;
+  // Hard timeout.  0 = agent default (currently 600s).  Agent sends
+  // SIGTERM at timeout, SIGKILL 5s later.
+  uint32 timeout_seconds = 3;
+}
+
+// Single log line emitted during an Exec op.  Agent may emit many
+// before the terminal ``RpcResponse`` closes the op.
+message ExecLogLine {
+  // Correlates with the original ``RpcRequest.request_id``.
+  string request_id = 1;
+  LogStream stream = 2;
+  // UTF-8 line content with the trailing newline stripped.  Lines
+  // longer than 64KiB are split at the agent and emitted as
+  // successive frames.
+  string line = 3;
+  // Epoch nanoseconds on the VM when the line was observed.  Used
+  // for UI ordering — no dependency on Council-side receive time.
+  int64 at_unix_nanos = 4;
+}
+
+enum LogStream {
+  LOG_STREAM_UNSPECIFIED = 0;
+  LOG_STREAM_STDOUT = 1;
+  LOG_STREAM_STDERR = 2;
+}
+
+message ExecResponse {
+  // Subprocess exit code.  Negative indicates signal termination
+  // (e.g. ``-9`` on SIGKILL after timeout).  Check ``signalled``
+  // rather than parsing the sign.
+  int32 exit_code = 1;
+  // True when the subprocess was terminated by a signal rather than
+  // exiting normally.
+  bool signalled = 2;
+  // Wall-clock duration of the subprocess in nanoseconds.
+  int64 duration_nanos = 3;
+}
+
+// --- Op: GetDiff ---
+
+// Return ``git diff`` of the task branch against
+// ``task.base_commit`` (the HEAD at clone time, per CloneRepo).
+// Optionally includes untracked files synthesised as ``new file``
+// diff headers so the UI can render a single unified blob.
+message GetDiffRequest {
+  string task_id = 1;
+  // When true, append untracked files as synthetic ``new file``
+  // diffs.  Default false — callers that only want tracked changes
+  // (pre-merge analysis delta) omit the flag.
+  bool include_untracked = 2;
+  // Anchor for the diff. Caller passes ``task.base_commit`` from
+  // state-service (T4.2.a). Empty string falls back to ``HEAD`` so
+  // the diff covers only working-tree changes — useful for the
+  // common UI ping ("what did I just edit?") that does not need a
+  // round-trip through state-service. The agent does not validate
+  // the SHA shape; ``git diff`` will surface a ``bad revision``
+  // error for malformed values.
+  string base_commit = 3;
+  // When true, restrict the diff to the git index (``git diff --cached``)
+  // — what `git commit` would include if invoked now. ``include_untracked``
+  // is implicitly forced to false in this mode since untracked files
+  // never live in the index. Default false preserves the legacy
+  // working-tree behaviour for the UI's general "what changed?" badge.
+  bool staged_only = 4;
+  // Path filter — when non-empty, ``git diff [HEAD] -- <paths>`` runs
+  // instead of the full working-tree diff.  Untracked file synthesis
+  // also respects the filter (only listed paths are appended).  All
+  // entries must be relative + must not contain ``..`` segments; the
+  // handler rejects the request with a clear error on either
+  // violation rather than passing dangerous strings to ``git``.
+  repeated string paths = 5;
+  // ADR-046 (M5.2): per-repo diff anchors for a multi-repo stand — JSON
+  // object ``{repo_name: base_commit_sha}`` (from ``task.repo_state``).
+  // A repo missing from the map falls back to ``base_commit`` when that
+  // sha exists in the repo, else to HEAD. Ignored on legacy stands.
+  string repo_anchors_json = 6;
+  // When true, the diff is measured against HEAD instead of the caller's
+  // anchor: ``git diff HEAD`` — literally what the next commit would contain.
+  //
+  // Why this exists rather than "pass base_commit = <head_sha>": the anchor is
+  // ALSO the floor ``resolve_unpushed`` falls back to when the remote has no
+  // such branch (``branch_absent``). Anchoring on HEAD would make that floor
+  // ``HEAD..HEAD`` and report a confident ZERO unpushed commits on exactly the
+  // flow where the count matters most. So this flag names the working-tree view
+  // as a whole, and the handler suppresses the timeline and the count the same
+  // way ``commit_sha`` does — ``commits_ahead = -1``, basis ``unknown``, no
+  // ``commits``. The caller reads those from its own base-anchored request.
+  //
+  // ``include_untracked`` still applies: an untracked file is not in HEAD, so
+  // it IS a working-tree change.
+  bool working_tree_only = 8;
+  // When set, the response carries the diff of THAT ONE COMMIT
+  // (``git show``) instead of a working-tree diff: the workspace UI
+  // opens a file from the commit timeline and expects to see what that
+  // commit did, not what the file looks like now.
+  //
+  // Accepted shape is a bare hex object name, 7-40 chars, and the
+  // handler additionally confirms the object resolves to a commit in
+  // that repo. Revision EXPRESSIONS are refused on purpose: ``HEAD~3``,
+  // ``:/text`` and friends name an object the caller was never shown,
+  // and the caller always has a concrete sha from
+  // ``GetDiffResponse.commits``.
+  //
+  // ``include_untracked`` and the commit list are suppressed in this
+  // mode — a past commit has neither. ``paths`` still narrows it.
+  string commit_sha = 7;
+}
+
+message GetDiffResponse {
+  // Unified diff blob.  Empty when the branch is clean against
+  // base_commit and include_untracked is false.
+  string diff = 1;
+  // Summary counters computed by the agent (``git diff --numstat``
+  // + untracked line counts) so the UI doesn't re-parse the blob
+  // just to render the "N files, +A/-B" badge.
+  int32 files_changed = 2;
+  int32 lines_added = 3;
+  int32 lines_removed = 4;
+  // Identity properties of the diff (T-WD-005, ADR-034).  Travel with
+  // the response so task-workspace-service can derive its content-hash
+  // cache key (``task_workspace:{task_id}:{head_sha}:{wt_hash}``)
+  // without a separate round-trip.  Same values the agent's file
+  // watcher will report in ``TaskDiffChangedRequest`` (T-WD-010).
+  string head_sha = 5;
+  // sha256 hex over ``git status --porcelain -z`` — identical hashes
+  // mean the working tree is byte-identical to the prior observation.
+  string working_tree_hash = 6;
+  // Per-file breakdown the agent already computes for the aggregate
+  // counters; surfacing it spares Council from re-parsing the diff
+  // blob just to render a file list.  Order matches the diff blob
+  // (tracked numstat lines first, untracked synthetic blocks after).
+  repeated DiffFileEntry files = 7;
+  // Number of local commits on the task branch that have not yet been
+  // published to the remote.  -1 means the count could NOT be computed
+  // — never "0" for that case, so the UI can render "—" rather than a
+  // confident "all pushed".  Lets the workspace render an unpushed-work
+  // badge and offer Push even when the working tree is clean.
+  int32 commits_ahead = 8;
+  // Untracked paths the agent did NOT expand because a budget was
+  // exhausted (see ``_build_untracked_blob``). Non-zero means the diff is
+  // deliberately partial: a working tree can hold tens of thousands of
+  // build artefacts, and reading all of them once made this RPC exceed its
+  // dispatch budget while the UI rendered "clean working tree". Surfacing
+  // the count keeps a partial diff from looking whole.
+  int32 untracked_omitted = 9;
+  // WHICH REFERENCE ``commits_ahead`` was measured against. A count is
+  // meaningless without it, and the three live bases mean genuinely
+  // different things to the operator:
+  //
+  //   "upstream"       ``@{upstream}..HEAD`` — the branch tracks a remote.
+  //   "remote_ref"     ``<remote>/<branch>..HEAD`` — no tracking config,
+  //                    but the branch exists on the remote (it was pushed
+  //                    at least once; ``git push`` without ``-u`` never
+  //                    writes ``branch.<n>.merge``).
+  //   "branch_absent"  ``<base_commit>..HEAD`` — the branch is not on the
+  //                    remote at all, so EVERY commit since the task's
+  //                    anchor is unpublished. This is the ordinary state
+  //                    of a task that created its own branch.
+  //   "unknown"        the count could not be taken; ``commits_ahead`` is -1.
+  //
+  // Until this field existed the handler measured only ``@{upstream}``
+  // and reported -1 for everything else, which hid the badge and the
+  // Push affordance on every new-branch task.
+  string commits_ahead_basis = 10;
+  // Local commits in ``<basis ref>..HEAD``, newest first — the commit
+  // timeline the workspace renders beside the working-tree file list.
+  repeated LocalCommit commits = 11;
+  // Commits beyond the cap that were NOT listed. Non-zero means the
+  // timeline is deliberately partial; a truncated history that looks
+  // whole is how a reviewer signs off on what they were never shown.
+  int32 commits_omitted = 12;
+}
+
+// One local commit on the task branch, with the files it touched.
+//
+// Exists so the operator can answer "what went into THIS commit?" —
+// the working-tree diff alone cannot, because a task's diff is
+// cumulative from ``base_commit`` and never shrinks as commits land.
+message LocalCommit {
+  // Full 40-char object name. The UI echoes it back as
+  // ``GetDiffRequest.commit_sha`` to fetch this commit's own diff.
+  string sha = 1;
+  // First line of the commit message.
+  string subject = 2;
+  string author_name = 3;
+  // Author date, seconds since the epoch.
+  int64 committed_at_unix = 4;
+  int32 lines_added = 5;
+  int32 lines_removed = 6;
+  // True when the commit is reachable from the remote ref, i.e. it has
+  // already been published. False means it is part of what Push would
+  // send. Always false when no remote ref exists to compare against.
+  bool pushed = 7;
+  // Repository name on a multi-repo stand (ADR-046); empty on a
+  // single-repo one. Commits are per-repository — a stand with two
+  // repos has two independent histories.
+  string repo = 8;
+  // Files this commit touched. Paths carry the repo prefix on a
+  // multi-repo stand, exactly like ``GetDiffResponse.files``, so the
+  // timeline and the file tree can never disagree about a path.
+  repeated DiffFileEntry files = 9;
+  // Files beyond the per-commit cap that were not listed.
+  int32 files_omitted = 10;
+}
+
+// One entry per changed file (T-WD-005).  Subset of what task-workspace-
+// service ultimately exposes — ``old_path`` is still deferred until the
+// rename surface lands end-to-end; ``change_type`` was added once the
+// numstat parser was paired with ``git diff --name-status`` so the
+// workspace UI can distinguish ADDED (no before-side, render unified)
+// from MODIFIED (split is useful) without re-parsing the diff body.
+// Additive proto extension is safe.
+message DiffFileEntry {
+  // Path relative to the task's stand directory.  For RENAMED / COPIED
+  // entries this is the NEW path; ``old_path`` carries where it came from.
+  string path = 1;
+  int32 lines_added = 2;
+  int32 lines_removed = 3;
+  // True when the file came from the synthetic untracked-blob path
+  // (``include_untracked=true`` in the request); false for tracked
+  // numstat rows.  Lets Council distinguish «brand new file» from
+  // «edited tracked file» without inspecting the diff body.
+  bool is_untracked = 4;
+  // ADDED | MODIFIED | DELETED | RENAMED | COPIED — derived from
+  // ``git diff --name-status`` and merged onto the numstat row by
+  // path.  Empty string from older agent builds → task-workspace-
+  // service falls back to deriving from ``is_untracked``.  The
+  // synthetic untracked path always sets this to "ADDED".
+  string change_type = 5;
+  // Number of files inside an untracked DIRECTORY the agent declined to
+  // expand (a package store, a venv, a build output — git itself reports
+  // these as one line, and so does the diff).  0 for every ordinary entry.
+  //
+  // Load-bearing downstream, not decoration: this entry is ONE row standing
+  // for thousands of files whose contents nobody has seen, so it must not
+  // ride into a commit on the "everything is checked" default.  Without the
+  // count, the UI cannot tell it apart from an empty new file.
+  int32 collapsed_file_count = 6;
+  // True when this file differs from HEAD RIGHT NOW — i.e. it is
+  // uncommitted work. False when the entry is in the diff only because
+  // an earlier commit on this task touched it and the anchor is
+  // ``base_commit``.
+  //
+  // This is what lets the workspace show "what changed in this round"
+  // instead of everything since the clone, and it decides the commit
+  // staging default: a file already committed must not be pre-ticked
+  // for the next commit. Always true inside a ``commit_sha`` response —
+  // there the whole diff IS that commit.
+  bool in_working_tree = 7;
+  // Where a RENAMED / COPIED entry came from; empty otherwise.
+  //
+  // Until this field existed the old path was dropped, and the only place it
+  // could have gone was into ``path`` — which is what git's TEXT diff format
+  // does, printing ``old.txt => new.txt`` as a single path. That string named
+  // no file, so a renamed file reached the workspace as a row nobody could
+  // stage. Both parsers read ``-z`` now, where the two paths arrive as
+  // separate fields, and this is the one that holds the second.
+  string old_path = 8;
+}
+
+// --- Op: StartDevServer / StopDevServer ---
+
+// Spawn a long-running dev-server subprocess in the task directory.
+// The agent binds the requested port on 127.0.0.1 and reports the
+// actual port back; Council routes ``{task-id}.preview.<domain>``
+// through its reverse proxy to that port (ADR-025, P10).
+message StartDevServerRequest {
+  string task_id = 1;
+  // Command line (e.g. ``npm run dev``, ``python manage.py
+  // runserver``).  Agent whitelist applies.
+  string command = 2;
+  // Requested port on the VM.  0 = agent allocates an ephemeral
+  // port and reports it back.  Non-zero values are honoured when
+  // free and rejected with an error when occupied.
+  uint32 port = 3;
+  // Extra environment variables for the subprocess (e.g.
+  // ``NODE_ENV=development``).  Values here are NOT secrets —
+  // Council never ships LLM API keys over the stream.  LLM and
+  // forge secrets live on the VM exclusively (ADR-025).
+  map<string, string> env = 4;
+}
+
+// One previewable web entry point discovered in a Model B (sysbox) task
+// container's compose stack (``workspace-env up`` heuristic + the optional
+// ``.council/workspace.yml`` override). Carried on the dev-server responses so
+// Council can persist + surface the full service map; the ``primary`` one is
+// the entry the preview route is wired to.
+message DevServerEntrypoint {
+  // Compose service name (e.g. ``web``, ``api``).
+  string service = 1;
+  // Published port INSIDE the task container (the worker's compose binds it on
+  // the container's 0.0.0.0, reachable from the VM host at container_ip:port).
+  uint32 port = 2;
+  // Human label for the UI tab (defaults to the service name).
+  string name = 3;
+  // Default path to open (e.g. ``/``).
+  string path = 4;
+  // The entry the human preview (Caddy route) is fronted to. Exactly one
+  // entrypoint is primary.
+  bool primary = 5;
+}
+
+message StartDevServerResponse {
+  // Actual port the subprocess is listening on.  Equal to the
+  // requested port when non-zero; otherwise the ephemeral port the
+  // agent chose.  In Model B (sysbox) this is the VM-host port the agent's
+  // TCP relay binds and forwards into the task container.
+  uint32 port = 1;
+  // Agent-side PID.  Diagnostic only — Council has no RPC that
+  // operates on it.  In Model B this is the relay subprocess PID.
+  int32 pid = 2;
+  // When the agent spawned the subprocess.
+  ai_council.common.v1.Timestamp started_at = 3;
+  // Model B only: the task container's IP on the VM (relay target). Empty in
+  // host mode.
+  string container_host = 4;
+  // Model B only: all web entry points discovered in the task container's
+  // compose stack. Empty in host mode. The ``primary`` one is what ``port``
+  // relays to.
+  repeated DevServerEntrypoint entrypoints = 5;
+}
+
+message StopDevServerRequest {
+  string task_id = 1;
+}
+
+message StopDevServerResponse {
+  // True when a dev-server subprocess was running for this task at
+  // call time; false when the agent had no dev server to stop.
+  bool was_running = 1;
+  // Exit code when the subprocess terminated cleanly.  Meaningless
+  // when ``was_running`` is false.
+  int32 exit_code = 2;
+}
+
+// Snapshot the agent's ``DevServerRegistry`` for one task.  T10.4.c
+// reconciliation loop calls this after an agent reconnect to detect
+// whether the dev server is still running (so the Caddy route should
+// stay) or has died (so the route should be torn down + state-service
+// row marked ``crashed``).
+message GetDevServerStatusRequest {
+  string task_id = 1;
+}
+
+// Status enum mirrors the ``dev_server.status`` column landing in
+// T10.4.b (state-service).  Vocabulary is stable wire format —
+// renaming a value would break the state-service CHECK constraint.
+enum DevServerStatus {
+  DEV_SERVER_STATUS_UNSPECIFIED = 0;
+  // The agent has no record of a dev server for this task — either
+  // it was never started, the task was deleted, or the agent restarted
+  // since the last StartDevServer call (PID tracking is in-memory).
+  DEV_SERVER_STATUS_NOT_FOUND = 1;
+  // Subprocess is currently alive.  ``pid`` + ``port`` are populated.
+  DEV_SERVER_STATUS_RUNNING = 2;
+  // Subprocess exited with code 0 after a StopDevServer call (or a
+  // clean self-exit).  ``exit_code`` populated.
+  DEV_SERVER_STATUS_STOPPED = 3;
+  // Subprocess exited with a non-zero code OR was killed by signal
+  // OR is otherwise unreachable.  ``exit_code`` populated.
+  DEV_SERVER_STATUS_CRASHED = 4;
+}
+
+message GetDevServerStatusResponse {
+  DevServerStatus status = 1;
+  // Populated when ``status == RUNNING | STOPPED | CRASHED`` (i.e.,
+  // the agent has any record of this task's dev server, even if it
+  // has since exited).  Zero when ``status == NOT_FOUND``.
+  int32 pid = 2;
+  uint32 port = 3;
+  // Populated when ``status == STOPPED | CRASHED``; 0 otherwise.
+  // Mirrors ExecResponse semantics: a signal-induced exit reports
+  // ``128 + signum`` (shell convention) so the UI can render
+  // "exited with 137 (SIGKILL)" without sign-flipping.
+  int32 exit_code = 4;
+  // When the agent spawned the subprocess.  Useful for the UI to
+  // show "running for 1h 24m" without an extra fetch.  Zero when
+  // ``status == NOT_FOUND``.
+  ai_council.common.v1.Timestamp started_at = 5;
+  // Model B only: the task container's IP on the VM. Empty in host mode.
+  string container_host = 6;
+  // Model B only: all web entry points discovered in the task container.
+  // Empty in host mode.
+  repeated DevServerEntrypoint entrypoints = 7;
+}
+
+// Note: the legacy VM-side ``RunTaskAnalysis`` / ``GetTaskAnalysisReport``
+// op family was removed in T11.5.c.3.b. Task-local analysis runs on Council
+// (ADR-027 amended, option C): the agent only ships the work-tree via
+// ``GetWorkTreeSnapshot`` (above) and Council runs the engine + caches the
+// report in task-workspace-service. Field numbers 16/17 are reserved in
+// ``RpcRequest`` / ``RpcResponse`` so they're never reused on the wire.
+
+// --- Op: GetWorkTreeSnapshot (T11.5.b, ADR-027 amended / option C) ---
+//
+// Ship the task's working tree to Council for task-local L1-L10 analysis.
+// The agent tars the source files (``git ls-files --cached --others
+// --exclude-standard`` — tracked + untracked-non-ignored, so node_modules /
+// .venv / build artefacts are excluded) at the CURRENT working-tree state
+// (uncommitted edits included). Council extracts to a scratch dir and runs
+// the JSON-only analysis (T11.5.a). This replaces the abandoned VM-side
+// RunTaskAnalysis model: the engine stays on Council; the agent only ships
+// bytes. ``base_commit``/diff reconstruction was rejected — Council's clone is
+// shallow at main HEAD, so the task base_commit is not guaranteed present.
+message GetWorkTreeSnapshotRequest {
+  string task_id = 1;
+}
+
+message GetWorkTreeSnapshotResponse {
+  // gzip-compressed tar of the analyzable source tree, arcnames repo-relative.
+  // Single response (not streamed) — capped agent-side (~50 MB compressed);
+  // larger trees error out (streaming is a future optimisation).
+  bytes snapshot_targz = 1;
+  // HEAD commit of the task branch (empty if the repo has no commits yet).
+  string head_sha = 2;
+  // Number of files included — surfaced for observability / sanity checks.
+  uint32 file_count = 3;
+}
+
+// --- Op: SuggestCommitMessage ---
+//
+// Run a one-shot commit-message generation against the task's
+// configured vendor CLI (T8.2.a, ADR-026 multi-runner).  Council
+// builds the prompt server-side via ``build_commit_message_prompt``
+// (claude-bridge runner-core) — embedding the staged diff, the
+// project ``commit-message-format`` convention, and optional recent
+// commit messages — then sends it down here.  Agent picks the runner
+// matching ``provider``, spawns it once with the supplied prompt,
+// drains the resulting event stream via
+// ``extract_commit_message_from_events``, and returns the cleaned
+// message string.  The agent never reads ``git diff`` itself for this
+// op — that round-trip stays on the Council side via Exec, so a
+// single ``RpcResponse.error`` covers the LLM call alone.
+//
+// LLM API keys, vendor CLI binaries, and the model selection (e.g.
+// ``sonnet`` / ``gpt-5`` / ``gemini-2.5-pro``) all live on the VM —
+// Council only forwards what the user already configured per task.
+message SuggestCommitMessageRequest {
+  // Task whose stand directory the runner spawns into (`cwd`).
+  string task_id = 1;
+  // Fully assembled one-shot prompt — Council built this from the
+  // staged diff + project convention + recent commits.  Agent passes
+  // it verbatim as the runner's user-message.
+  string prompt = 2;
+  // Vendor CLI selector — must match the task's configured backend.
+  // Accepted: "claude-code", "codex", "gemini".  Anything else →
+  // RpcResponse.error.
+  string provider = 3;
+  // Model id within the chosen provider (e.g. "sonnet", "gpt-5",
+  // "gemini-2.5-pro").  Empty string → agent uses the runner's
+  // built-in default for that provider.
+  string model = 4;
+  // Application budget for this op in seconds (Council passes the same
+  // value it carries in DispatchToAgentRequest.timeout_seconds).  The
+  // agent enforces it around the runner spawn + extraction so its honest
+  // error beats the gateway's wait_for DEADLINE_EXCEEDED race.
+  // 0 → agent falls back to its built-in default (mixed-version deploy:
+  // an old Council that doesn't set the field still gets bounded).
+  int32 timeout_seconds = 5;
+}
+
+message SuggestCommitMessageResponse {
+  // The commit message text exactly as the model produced it (with
+  // leading/trailing whitespace + any wrapping triple-backtick fence
+  // already stripped by the runner-core extractor).  UI surfaces this
+  // verbatim into the editable textarea — operator can edit before
+  // hitting Commit.
+  string commit_message = 1;
+}
+
+// --- Op: Commit (T8.2.d.1.a) ---
+//
+// Stage all working-tree changes and create a commit with the supplied
+// message.  Council assembles the message via the Generate Message
+// flow (T8.2.b end-to-end) — the operator may edit it in the bottom
+// bar — and then ships it down here.  Agent-side steps:
+//
+//   1. ``cd`` into the task's stand directory (path-traversal-checked
+//      against the configured work_dir, same pattern as Exec/GetDiff).
+//   2. ``git add -A`` — stages every modification, addition, deletion
+//      visible in the working tree.  Workspace-task model: the AI
+//      runner edits files directly and the operator's intent is "ship
+//      everything I see in the diff", so we stage globally rather than
+//      forcing an explicit add list.
+//   3. Auto-detect GPG signing: ``git config --get user.signingkey``;
+//      if non-empty, append ``-S`` to the commit invocation.  No
+//      client knob — fully transparent (matches roadmap §P8.2 «signed
+//      commits (if a GPG key exists on the VM)»).  Signing failure (key
+//      missing from gpg-agent, passphrase prompt) surfaces as
+//      RpcResponse.error.
+//   4. ``git commit -m <message> [-S]``.  Multi-line messages are
+//      passed verbatim — agent uses subprocess argv (NOT a shell
+//      string), so embedded quotes / newlines / shell metas are safe.
+//      Empty index (``nothing to commit, working tree clean``) bubbles
+//      via RpcResponse.error so api-gateway can render 400.
+//   5. ``git rev-parse HEAD`` to read the new commit SHA, then
+//      ``git log -1 --format=%s`` for the subject line (first line of
+//      the message; UI uses it in toasts + the commit list later).
+message CommitRequest {
+  string task_id = 1;
+  // Full commit message body.  Agent passes verbatim to ``git commit
+  // -m`` via subprocess argv (no shell interpolation).  Multi-line OK.
+  // Empty / whitespace-only is rejected locally with the matching
+  // RpcResponse.error.
+  string message = 2;
+  // Optional explicit staging set: paths (relative to the task
+  // directory) the operator wants in this commit.  When non-empty,
+  // the agent runs ``git add -- <paths>`` instead of ``git add -A``,
+  // restricting the commit to exactly those files (the others remain
+  // dirty in the working tree for a follow-up commit).  When empty,
+  // the agent falls back to ``git add -A`` — preserves the original
+  // "commit everything" behaviour for callers that haven't adopted
+  // per-file staging.  Each path is validated against the task
+  // directory boundary; absolute / parent-traversal paths are rejected.
+  repeated string staged_paths = 3;
+}
+
+message CommitResponse {
+  // 40-char lowercase hex SHA-1 of the new commit (HEAD after the op).
+  string commit_sha = 1;
+  // First line of the commit message (header per Conventional Commits
+  // 1.0.0).  Provided so the UI doesn't re-parse ``message``; also
+  // used for toast text.
+  string commit_subject = 2;
+  // True iff GPG signing was applied (``user.signingkey`` was set and
+  // ``git commit -S`` succeeded).  Lets the UI render a "signed"
+  // badge on the commit row when it lands.
+  bool signed = 3;
+}
+
+// --- Op: RunPreCommitCheck (T8.2.d.2.d, ADR-035) ---
+//
+// Run the operator-resolved pre-commit check command (lint / test) on the
+// task's working tree and return the exit code + combined output. The
+// command is a shell string (``make lint && pytest``, pipes, etc.) run via
+// ``sh -c`` in the task directory — the operator owns their own VM, so this
+// is operator authority, not a privilege escalation (the api-gateway gates
+// the endpoint to the task owner). Advisory: a non-zero exit is a normal
+// result (findings), NOT an RPC error — the UI parses ``output`` into a
+// Problems summary.
+message RunPreCommitCheckRequest {
+  string task_id = 1;
+  // Shell command to run (already resolved UI-side: task override ?? project
+  // default). Must be non-empty.
+  string command = 2;
+}
+
+message RunPreCommitCheckResponse {
+  // Process exit code (0 = clean). A non-zero code carries findings, not a
+  // transport error.
+  int32 exit_code = 1;
+  // Combined stdout+stderr, capped (64 KiB) on the agent side.
+  string output = 2;
+}
+
+// --- Op: Push (T8.3.2, ADR-024 §4 Gitpod pattern) ---
+//
+// Push the task branch to a forge remote using a JIT-minted credential.
+// Credential lifecycle:
+//
+//   1. Agent calls the agent-initiated ``RequestPushCredential`` op
+//      (T8.3.0/T8.3.1) right before invoking ``git push`` — never
+//      cached, never persisted.  Council mints a short-lived OAuth
+//      token via forge-service and replies through the same
+//      ControlChannel stream.
+//   2. Agent injects username/token via env vars + a one-shot
+//      ``credential.helper`` shell snippet (same pattern as CloneRepo,
+//      see ``handlers/clone_repo.py``).  Token never lands on argv,
+//      never lands in ``.git/config``, never lands on disk.
+//   3. After ``git push`` returns, the subprocess exits and the env
+//      vars vanish with it — no explicit cache-drop step is needed.
+//
+// Why Council passes ``provider`` + ``provider_repo_id`` rather than
+// the agent inferring from ``git remote get-url``: the Council-side
+// ``RequestPushCredential`` handler (T8.3.1.a) needs both to call
+// ``forge.GetPushCredential(user_id, provider, provider_repo_id)``.
+// Council holds the canonical task → forge identity mapping; the
+// agent just relays.  Avoids a second round-trip and keeps the agent
+// stateless about forge identities.
+//
+// SSH push refused for the same reason CloneRepo refuses SSH URLs:
+// the agent does not manage SSH keys (ADR-025).
+//
+// Protected-branch policy is NOT enforced at this layer — that lives
+// in the Council-side push pre-check (T8.3.4) which evaluates the
+// full ``ForgeBranchProtection`` shape (T8.3.3) before the agent ever
+// receives the ``Push`` RPC.  This handler trusts that gate and just
+// runs the push; forge-side pre-receive is the final backstop.
+message PushRequest {
+  string task_id = 1;
+  // Git remote name (typically ``origin``).  Must already be
+  // configured in the task's working clone (CloneRepo sets it up).
+  string remote = 2;
+  // Branch to push.  Agent runs ``git push <remote> <branch>`` so a
+  // local branch named ``branch`` is published to ``refs/heads/branch``
+  // on the remote.
+  string branch = 3;
+  // Forge provider — "gitlab" or "github".  Agent forwards verbatim
+  // to ``RequestPushCredential`` (T8.3.0).  Empty string rejected.
+  string provider = 4;
+  // Forge-side repo id (numeric on GitLab, ``owner/name`` on GitHub).
+  // Agent forwards verbatim to ``RequestPushCredential``.  Empty
+  // string rejected.
+  string provider_repo_id = 5;
+  // ADR-046 (M5.4): multi-repo stand — when non-empty, the push runs in
+  // ``<stand>/<repo_name>`` (the provider identity above belongs to THAT
+  // repository). Empty keeps the legacy layout (the stand is the repo).
+  string repo_name = 6;
+}
+
+message PushResponse {
+  // Local HEAD SHA at push time — the SHA the agent attempted to
+  // publish.  40-char lowercase hex.  On success, the remote's
+  // ``refs/heads/<branch>`` now points at this SHA.
+  string pushed_sha = 1;
+  // Fully-qualified remote ref the agent pushed to, e.g.
+  // ``refs/heads/<branch>``.  Provided so the UI can render
+  // ``Pushed to refs/heads/feat-foo`` without parsing the branch
+  // name itself.
+  string remote_ref = 2;
+}
+
+// --- Op: RunPrompt (P6.5, T6.10.a) ---
+//
+// Drive the task's configured vendor-CLI runner (``ClaudeCodeRunner`` /
+// ``CodexRunner`` / ``GeminiRunner`` from claude-bridge runner-core)
+// for one user turn.  Mirrors the ``Runner.run_turn`` protocol contract.
+//
+// Lifecycle:
+//   1. Council sends ``RpcRequest.run_prompt`` with a fresh request_id.
+//   2. Agent's ``handlers/run_prompt`` registers the runner instance in
+//      its in-memory ``_runner_registry[request_id]`` so concurrent
+//      ``CancelTurn`` / ``AnswerPermission`` / ``AnswerQuestion`` frames
+//      can route to the same runner.
+//   3. Agent async-iterates ``runner.run_turn(...)`` and emits one
+//      ``AgentMessage.prompt_event`` frame per ``ServerMessage`` event.
+//   4. After ``turn_complete`` (or unrecoverable error), agent emits a
+//      terminal ``RpcResponse.run_prompt`` with final metadata and
+//      drops the runner from the registry.
+//
+// Why session_id is server-supplied and ALSO returned: first prompt for
+// a task carries empty ``session_id``; runner's first ``session_started``
+// event yields the real id which Council persists to ``task.session_id``
+// (T6.10.e) for resumption on subsequent turns.
+//
+// LLM API keys, vendor CLI binaries, and the chosen model live on the
+// VM exclusively (ADR-025).  Council only forwards what the user
+// configured per task (``provider``, ``model``).
+message RunPromptRequest {
+  // Task whose stand directory the runner spawns into (cwd).
+  string task_id = 1;
+  // The user's prompt text.  Agent passes verbatim as the runner's
+  // user-message (no shell interpolation, the runner-core handles
+  // CLI-specific argv quoting).
+  string message = 2;
+  // Resumed session id when the task already has one (subsequent
+  // turns).  Empty string on first turn — runner mints a fresh id
+  // and reports it via the ``session_started`` event.
+  string session_id = 3;
+  // Vendor selector — must match the task's configured backend.
+  // Accepted: "claude-code", "codex", "gemini".  Anything else →
+  // RpcResponse.error.
+  string provider = 4;
+  // Model id within the chosen provider (e.g. "sonnet", "gpt-5",
+  // "gemini-2.5-pro").  Empty string → agent uses the runner's
+  // built-in default for that provider.
+  string model = 5;
+  // Absolute paths inside the task's stand directory of files
+  // attached to this turn.  Empty list when no attachments.  The
+  // tuple shape mirrors ``Runner.run_turn``'s ``attachment_paths``
+  // parameter: [path, mime_type, original_filename].  Wired by
+  // T6.10.h once the upload route lands; first iterations leave
+  // empty.
+  repeated PromptAttachment attachments = 6;
+  // Optional MCP server config path the runner injects into the CLI
+  // invocation.  Council forwards from ``task.mcp_config_path``;
+  // empty string means "no MCP — runner uses its default".
+  string mcp_config_path = 7;
+  // Was a remaining dollar budget passed as ``--max-budget-usd``. Prices are gone (owner decision
+  // 2026-10-28): a task's budget is token caps by kind, checked by Council before a turn starts.
+  reserved 8;
+  reserved "max_budget_usd";
+  // Mentor/worker dual-session (workspace supervision). When non-empty, the
+  // runner uses THIS text as the session's system prompt (via the CLI's
+  // append-system-prompt) instead of the default analyst framing — this is
+  // how the "mentor" session gets its supervisory role. Empty string (the
+  // default, and every worker turn) leaves the runner's built-in framing
+  // unchanged. The mentor's text is council-agent's own (`mentor_supervisor`).
+  string system_prompt_override = 9;
+  // Turn-end quality gate. The PROJECT'S OWN check command, already resolved
+  // Council-side as ``task override ?? project default`` and combined the way
+  // the commit station combines it (``lint && test``, tests opt-in) — see
+  // ``orchestrator_service.precommit_config``. When non-empty the agent runs it
+  // at the turn boundary of a turn that CHANGED code and hands the exit code to
+  // the mentor's FINAL review as an OBSERVED fact.
+  //
+  // Why the AGENT runs it instead of the mentor asking the worker: a worker
+  // that declares "done" while the project's own linter is red is the failure
+  // this closes (2026-07-27 — a worker regressed a react-refresh rule and
+  // reported lint exit 0, because the rule was `warn` behind a command that
+  // ignored warnings). Asking a model whether it ran the check is not
+  // verification; running it is. Empty = nothing configured → no gate, no fact.
+  string precommit_command = 10;
+  // What the agent should be told when its vendor session is GONE and the
+  // turn has to restart with no conversation behind it.
+  //
+  // The two stores never met: Council persists the whole transcript in
+  // ``chat_messages`` (what the human reads), while the model's context
+  // lives in the vendor CLI's own session file and is re-entered ONLY via
+  // ``--resume``. When that resume is dead, ``run_prompt`` drops the flag
+  // and re-runs the turn — and everything the model knew was gone, leaving
+  // it the bare prompt. On 2026-08-21 that prompt was the single word
+  // "continue": the agent had 684 persisted rows it could not see, went
+  // looking for context on the filesystem, found a NEIGHBOURING task's plan
+  // in the then-shared ``~/.claude/plans`` and implemented it.
+  //
+  // Council composes this brief from the task's own persisted rows and the
+  // agent splices it into the retry — the bridge between the two stores.
+  // Empty on the normal path: a turn whose resume is alive already carries
+  // its context and must not have it repeated. See ADR-084.
+  string session_recovery_brief = 11;
+}
+
+message PromptAttachment {
+  // Absolute path inside the task's stand directory.
+  string path = 1;
+  // MIME type the runner advertises to the model (e.g. "image/png",
+  // "application/pdf").
+  string mime_type = 2;
+  // Original filename the user supplied.  Surfaces in the runner's
+  // attachment metadata so the model sees a sensible label.
+  string original_filename = 3;
+}
+
+message RunPromptResponse {
+  // Final session_id after the turn completes.  Equals the request's
+  // ``session_id`` when resuming; equals the freshly-minted id when
+  // first turn.  Council persists to ``task.session_id``.
+  string session_id = 1;
+  // A dollar total and three main-agent token counts until 2026-10-28; the turn's tokens are
+  // ``usage`` now, every agent, by model and kind.
+  reserved 2, 3, 4, 5;
+  reserved "total_cost_usd", "total_input_tokens", "total_output_tokens", "total_tokens";
+  // Turn duration in milliseconds, runner-side wall clock.
+  int64 duration_ms = 6;
+  // Concatenated final assistant text for the turn (the model's textual
+  // output, tool calls excluded). Used by the mentor/worker orchestration:
+  // the worker's final_text is fed to the mentor's review turn, and the
+  // mentor turn's final_text IS its emitted message (augmented prompt or
+  // steering note). Empty when the turn produced no assistant text.
+  string final_text = 7;
+  // Non-empty when the turn did NOT run and must be retried later rather than
+  // counted as done. The agent emits NO terminal event in that case — nothing
+  // happened, so the chat gets no terminal row and Council re-queues the
+  // prompt. Vocabulary: "sign_in_in_progress" (a Claude sign-in card is open
+  // elsewhere and holds the credentials lock).
+  string deferred_reason = 8;
+  // Messages the agent accepted mid-turn (Interject) but never handed to a
+  // runner leg — the turn ended first. Returned so the OWNER of the queue
+  // (the workflow) can run them, instead of them dying with the agent's
+  // in-memory ledger. Empty on every ordinary turn.
+  repeated UndeliveredMessage undelivered_messages = 9;
+  // The tokens the whole turn spent — every leg the runner drove — by model and kind.
+  TokenUsage usage = 10;
+}
+
+// --- Op: CancelTurn / AnswerPermission / AnswerQuestion (P6.5) ---
+//
+// Routed to the in-flight runner via ``_runner_registry[request_id]``
+// where ``request_id`` is the original RunPrompt's request_id.  Empty
+// response on success — these are signal-style ops.
+
+message CancelTurnRequest {
+  // Original RunPrompt request_id whose runner should be cancelled.
+  string prompt_request_id = 1;
+}
+
+message CancelTurnResponse {
+  // True when the registry had a runner for the given prompt_request_id
+  // and ``runner.cancel()`` was awaited.  False when no in-flight turn
+  // matched (already finished / never started / agent restarted).
+  bool was_running = 1;
+}
+
+// The human interrupting the worker mid-turn, in their own voice.
+//
+// Not a queued next turn: a correction that has to wait for the turn to end is
+// a correction that arrives after the mistake is finished. Not routed through
+// the mentor either — the mentor is a supervisor, not a switchboard, and a
+// paraphrase is not what the human said.
+message InterjectRequest {
+  // Original RunPrompt request_id whose runner should hear this.
+  string prompt_request_id = 1;
+  // The human's message, verbatim.
+  string content = 2;
+  // This MESSAGE's own prompt_request_id — the one its ``user_message`` chat
+  // row already carries. Travels so that a message the turn accepted but never
+  // read can be handed back and run under its EXISTING row, instead of coming
+  // home anonymous and needing a second row for the same words.
+  string message_prompt_request_id = 3;
+}
+
+// One mid-turn human message coming home unread.
+message UndeliveredMessage {
+  // The message's own prompt_request_id, as it travelled in
+  // ``InterjectRequest.message_prompt_request_id``. Empty when the caller did
+  // not supply one (an older Council); the caller then has to mint a fresh id.
+  string prompt_request_id = 1;
+  // The human's words, verbatim.
+  string content = 2;
+}
+
+message InterjectResponse {
+  // True when the message reached the worker's LIVE session — it is being read
+  // inside the work the human was watching.
+  bool delivered_live = 1;
+  // True when no leg was being driven (the mentor was reviewing, say) and the
+  // message was instead handed to the next one, ahead of any mentor steer.
+  // Exactly one of the two is set when ``error`` is empty; both false means the
+  // turn had already ended and the caller must queue it as a fresh turn.
+  bool queued_for_next_leg = 2;
+}
+
+message AnswerPermissionRequest {
+  // Original RunPrompt request_id (selects the runner instance).
+  string prompt_request_id = 1;
+  // Permission request id from the runner's earlier
+  // ``permission_request`` event.
+  string request_id = 2;
+  // "allow" or "deny".  Anything else → RpcResponse.error.
+  string decision = 3;
+}
+
+message AnswerPermissionResponse {
+  // True when the runner accepted the answer.  False when no matching
+  // pending permission was found (already answered / runner finished).
+  bool delivered = 1;
+}
+
+message AnswerQuestionRequest {
+  string prompt_request_id = 1;
+  // Question id from the runner's earlier ``question_raised`` event.
+  string question_id = 2;
+  // Free-form user text.  Empty string is allowed and means
+  // "no additional context" (per QuestionRaisedRow contract).
+  string answer = 3;
+}
+
+message AnswerQuestionResponse {
+  bool delivered = 1;
+}
+
+// --- Op: CopyAttachment (P6.5, T6.10.h) ---
+//
+// Upload an attachment file from Council to the agent's task directory.
+// Council receives the bytes via ``api-gateway`` multipart and forwards
+// the entire blob in a single ``RpcRequest.copy_attachment`` frame
+// (no chunking — the typical attachment is small images / PDFs and
+// fits in one gRPC message).  The agent writes to
+// ``~/dev/task-<task_id>/.attachments/<uuid>-<sanitised_filename>`` and
+// returns the absolute path so api-gateway can echo it to the UI.  The
+// UI then cites that path in the next ``user_message.attachments`` so
+// :class:`RunPromptRequest.attachments` carries the full triple
+// ``[path, mime_type, original_filename]`` to the runner.
+//
+// Why a typed RPC rather than a sidecar HTTP server on the agent:
+//
+//   1. The reverse-connect gRPC stream is the only inbound surface the
+//      agent exposes (ADR-025).  Adding an HTTP listener on the VM
+//      would require new firewall rules + a second auth path.
+//   2. Council already terminates the multipart upload at api-gateway
+//      and proxies through agent-gateway via the existing
+//      ``DispatchToAgent`` RPC — the same code path used by every
+//      other server-initiated op.
+//   3. ``bytes`` over protobuf is the right shape: typed metadata
+//      (``original_filename`` / ``mime_type``) lives alongside the
+//      payload without a sidecar JSON envelope.
+//
+// Size cap: api-gateway enforces a 25 MB upload ceiling before it
+// builds the RpcRequest.  agent-side validation is purely defensive
+// (10 MB at the handler) — the canonical limit lives at the
+// Council-facing edge so the UI can surface a clear error before the
+// bytes even cross the trust boundary.
+message CopyAttachmentRequest {
+  // Task whose ``.attachments`` directory the file lands in.  Validated
+  // against the task-id regex (``[A-Za-z0-9_-]+``) before any I/O.
+  string task_id = 1;
+  // Original filename the user supplied at upload time.  Carried so
+  // the agent can build a human-readable on-disk name and the runner's
+  // attachment metadata can surface a sensible label.  Sanitised
+  // server-side: path components stripped, length capped, blank or
+  // hostile names rejected.
+  string original_filename = 2;
+  // MIME type the upload advertised.  Forwarded verbatim to the runner
+  // through ``PromptAttachment.mime_type``; not validated against the
+  // payload bytes (defer that to the runner / model surface).
+  string mime_type = 3;
+  // Raw file bytes.  Single-frame transport — no chunking — matches
+  // the small-file expectation documented above.
+  bytes content = 4;
+}
+
+message CopyAttachmentResponse {
+  // Absolute path the agent wrote to.  Inside the task's stand
+  // directory so subsequent ``GetDiff`` calls naturally see the file
+  // and the runner can reference it without a second mount step.
+  string path = 1;
+  // Echoed sanitised filename — useful for the UI's attachment chip
+  // when the original name needed mangling (path components stripped,
+  // length truncation).
+  string stored_filename = 2;
+  // Bytes written to disk.  Matches ``len(content)`` on success;
+  // reported back so the UI can show a "stored 12.4 KB" confirmation
+  // without a second filesystem stat.
+  uint64 size_bytes = 3;
+}
+
+// --- PromptEvent (P6.5) ---
+//
+// Streaming event during a RunPrompt op.  Mirrors ``ServerMessage``
+// union from claude-bridge ``protocol.py`` (12 variants).  Typed
+// oneof rather than JSON-blob to preserve gRPC type safety end-to-end
+// and to enforce field-level validation via betterproto / pyright.
+//
+// SessionInit (chat-level connect event in the legacy /ws/claude
+// protocol) is NOT included — it has no analogue in the workspace
+// flow where each task already knows its session.
+//
+// One PromptEvent oneof variant maps to exactly one ServerMessage
+// TypedDict: see ``_serialize_event`` / ``_deserialize_event`` helpers
+// in council-agent's run_prompt handler (T6.10.b) for the round-trip.
+message PromptEvent {
+  // Original RunPrompt request_id.  Lets agent-gateway bucket events
+  // into the right ``prompt_event_buffer[(vm_id, request_id)]`` queue.
+  string request_id = 1;
+  // VM-side wall-clock when the runner emitted this event.  Used for
+  // UI ordering — Council does not depend on its own receive time.
+  int64 at_unix_nanos = 2;
+
+  oneof payload {
+    SessionStartedEvent session_started = 10;
+    TextDeltaEvent text_delta = 11;
+    ToolStartEvent tool_start = 12;
+    ToolResultEvent tool_result = 13;
+    TurnCompleteEvent turn_complete = 14;
+    ErrorEvent error = 15;
+    WarningEvent warning = 16;
+    RateLimitStatusEvent rate_limit_status = 17;
+    PermissionRequestEvent permission_request = 18;
+    QuestionRaisedEvent question_raised = 19;
+    ThinkingDeltaEvent thinking_delta = 20;
+    MentorMessageEvent mentor_message = 21;
+    QuestionOutcomeEvent question_outcome = 22;
+  }
+}
+
+// Live mentor supervision (workspace dual-session). Emitted into the WORKER
+// turn's event stream by the agent-side mentor gate when it intervenes on a
+// mutating action, so the mentor's note/correction appears as a chat row live
+// (and is persisted) under the worker's request_id. ``variant`` ∈
+// {"note", "improved", "review_ok"} — maps to the UI MentorMessageRow styling.
+message MentorMessageEvent {
+  string request_id = 1;
+  string variant = 2;
+  string content = 3;
+}
+
+message SessionStartedEvent {
+  // Newly-minted (first turn) or echoed (resume) session id.
+  string session_id = 1;
+  // Model name the runner negotiated (e.g. "claude-sonnet-4-5",
+  // "gpt-5", "gemini-2.5-pro").
+  string model = 2;
+}
+
+message TextDeltaEvent {
+  // Incremental assistant text chunk.  UI appends to the active
+  // assistant bubble.
+  string text = 1;
+}
+
+message ThinkingDeltaEvent {
+  // Incremental extended-thinking chunk.  UI groups consecutive
+  // thinking_delta events into a collapsible accordion.
+  string text = 1;
+}
+
+message ToolStartEvent {
+  // Stable id from the runner — pairs with the matching
+  // ``ToolResultEvent``.
+  string tool_use_id = 1;
+  // Tool name (``Read``, ``Edit``, ``Bash``, custom MCP tool name, ...).
+  string tool = 2;
+  // Tool input as JSON string.  Tool inputs are unbounded
+  // schemata (vary per tool / per MCP server); JSON-as-string is the
+  // pragmatic boundary — UI parses for display, agent-gateway just
+  // forwards bytes.
+  string input_json = 3;
+}
+
+message ToolResultEvent {
+  string tool_use_id = 1;
+  // Tool output text as the model consumed it.  May be empty.
+  string content = 2;
+  // True when the tool reported an error and the model received an
+  // error tool-result.
+  bool is_error = 3;
+}
+
+// The tokens one model spent, by kind, as the vendor's API reported them. No price: a dollar
+// figure is an estimate at list rates, not a bill (owner decision 2026-10-28,
+// knowledge/decision/504bfc4e910c410599ed3b153eea3795).
+//
+// ``input_tokens`` is the NON-cached prompt and ``cache_read_tokens`` the cached one;
+// ``cache_creation_tokens`` every cache write, split into ``_five_minute`` / ``_one_hour`` where the vendor
+// reports the split (Claude); ``output_tokens`` the completion with the thinking inside it,
+// ``thinking_tokens`` that part reported apart.
+message ModelTokens {
+  string model = 1;
+  int64 input_tokens = 2;
+  int64 output_tokens = 3;
+  int64 cache_read_tokens = 4;
+  int64 cache_creation_tokens = 5;
+  int64 cache_creation_five_minute_tokens = 6;
+  int64 cache_creation_one_hour_tokens = 7;
+  int64 thinking_tokens = 8;
+}
+
+// What a turn spent: every agent of the turn (subagents too), per model. Produced by the
+// runners' extractors (claude-bridge ``token_extractors.py``) for ONE turn — never a total the
+// CLI keeps across turns. ``reported`` is false when the runner gave no token counts for the
+// turn (a Claude CLI older than ``model_usage_since_last_result``, a killed turn): the spend is
+// then unknown, which is not the same as zero.
+message TokenUsage {
+  reserved 1, 2, 3, 4, 5, 6;
+  reserved "input_tokens", "output_tokens", "cache_creation_tokens", "cache_read_tokens",
+      "vendor_reported_cost_usd", "has_vendor_reported_cost";
+  repeated ModelTokens models = 7;
+  bool reported = 8;
+}
+
+message TurnCompleteEvent {
+  // Session id at turn completion (same as SessionStartedEvent's;
+  // duplicated here so consumers that only watch turn_complete can
+  // capture the session without buffering session_started).
+  string session_id = 1;
+  // A dollar cost until 2026-10-28 (owner decision: no prices).
+  reserved 2;
+  reserved "cost_usd";
+  // Wall-clock duration milliseconds.
+  int64 duration_ms = 3;
+  // The tokens this turn spent, by model and kind (``TokenUsage.reported`` says whether the
+  // runner gave any).
+  TokenUsage usage = 4;
+}
+
+message ErrorEvent {
+  // Human-readable message rendered in the chat as an error bubble.
+  string message = 1;
+  // Stable code for UI conditional rendering.  Examples:
+  // "cancelled", "rate_limited", "agent_disconnected", "subprocess_failed".
+  string code = 2;
+  // The tokens the failed leg spent that no earlier event carried (a turn that fails still spent what it
+  // spent). The history sums every event's tokens, so each token rides exactly one event.
+  TokenUsage usage = 3;
+}
+
+message WarningEvent {
+  // Non-fatal notice — does NOT reset the session.  Examples:
+  // "max_tokens_truncated", "hook_failed".
+  string message = 1;
+  string code = 2;
+}
+
+message RateLimitStatusEvent {
+  // Vocabulary mirrors claude CLI's: "allowed" | "warning" | "exceeded".
+  string status = 1;
+  // "five_hour" | "weekly" | ... — vocabulary per vendor.
+  string rate_limit_type = 2;
+  // Unix timestamp when the limit resets.  0 = unknown.
+  int64 resets_at = 3;
+  bool is_using_overage = 4;
+  // Empty when overage is available; populated with a reason string
+  // when the user can no longer fall back to overage.
+  string overage_disabled_reason = 5;
+}
+
+message PermissionRequestEvent {
+  // Stable id from the runner — UI replies with
+  // ``answer_permission`` carrying this id verbatim.
+  string request_id = 1;
+  // Human-readable description rendered in the inline approval card
+  // (or modal when destructive).
+  string prompt = 2;
+  // True for destructive actions (rm, git push, …) — UI uses a modal
+  // with a 2-click confirm flow.
+  bool destructive = 3;
+}
+
+message QuestionRaisedEvent {
+  // Stable id from the runner — UI replies with ``answer_question``
+  // carrying this id verbatim.
+  string question_id = 1;
+  // The clarification question text.  UI surfaces an inline reply
+  // input.
+  string question = 2;
+}
+
+// What became of the human's answer to a ``question_raised`` card.
+//
+// Without this the UI can only report that the answer REACHED the server —
+// which is not the same thing as the answer being any good, and a card that
+// collapses to "done" on delivery lies whenever the answer is rejected. The
+// runner owns the verdict, so the runner says it.
+message QuestionOutcomeEvent {
+  // The ``question_raised`` card this verdict belongs to.
+  string question_id = 1;
+  // "checking"  — the answer was taken and is being acted on (no verdict yet).
+  // "accepted"  — the answer did what it was supposed to do.
+  // "rejected"  — the answer was refused; ``message`` says why, and the caller
+  //               may raise a fresh card so the human can correct it.
+  // "expired"   — the window closed with no usable answer.
+  string status = 2;
+  // Human-facing reason. Required for "rejected"/"expired"; it is the text the
+  // person reads to know what to do differently.
+  string message = 3;
+}
+
+
+// --- ProvisionDeployment --------------------------------------------------
+
+// One item to materialise into a task stand.
+message DeploymentItem {
+  // "file" | "variable".
+  string kind = 1;
+  // Variable: the environment variable name. File: a stable label, also the
+  // staging filename when ``target_path`` is empty.
+  string name = 2;
+  // Repo-relative destination for a file. EMPTY = nobody has established where
+  // it belongs; the agent stages it OUTSIDE the worktree so an agent can find
+  // it, work out the real path, and have that recorded once a run proves it.
+  string target_path = 3;
+  // Plaintext. Written to disk / exported; never echoed back to Council.
+  string value = 4;
+}
+
+message ProvisionDeploymentRequest {
+  string task_id = 1;
+  repeated DeploymentItem items = 2;
+  // Start the project's compose stack in the background as soon as the stand is
+  // provisioned, instead of leaving the worker to do it on its first turn.
+  //
+  // A cold stand needs tens of minutes to bring 33 services up, and the worker
+  // has no way to wait that long: observed 2026-07-30, it built the feature,
+  // ran the tests, reached the browser check, found the stack still coming up
+  // and reported BLOCKED. Correct behaviour, useless outcome — the user saw an
+  // aborted task. Warming starts that clock at CLONE time, while the human is
+  // still typing the prompt.
+  //
+  // Set by the orchestrator only when the project has a RECORDED deployment
+  // recipe: that is the signal someone established this project is meant to be
+  // run, and it keeps a task that never needs the stack from paying for it.
+  bool warm_stack = 3;
+}
+
+message ProvisionDeploymentResponse {
+  // Repo-relative paths actually written inside the worktree. Each one is also
+  // added to ``.git/info/exclude`` so it can never be committed and never
+  // appears in the diff — a secret rendered in the Files pane is the same leak
+  // as a secret in a commit.
+  repeated string placed_paths = 1;
+  // Items parked in the staging directory because no target path is known yet.
+  repeated string staged_names = 2;
+  // Names of variables exported for the worker's environment.
+  repeated string exported_variables = 3;
+  // Items refused, with the reason — e.g. a target that is a TRACKED file:
+  // ``exclude`` does not cover tracked paths and overwriting committed code
+  // with secret content is never what anyone means.
+  repeated string refusals = 4;
+}

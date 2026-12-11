@@ -1,0 +1,21 @@
+{
+  "name": "diagram-validator",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Validates and auto-repairs diagram bodies (mermaid) with the same engine the UI renders with.",
+  "main": "src/server.mjs",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test test/",
+    "bundle": "esbuild src/server.mjs --bundle --platform=node --format=esm --external:jsdom --outfile=dist/server.mjs"
+  },
+  "dependencies": {
+    "jsdom": "28.1.0",
+    "mermaid": "12.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.0"
+  }
+}

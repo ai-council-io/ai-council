@@ -1,0 +1,79 @@
+# ---------------------------------------------------------------------------
+# Build context for every repo-root image is THIS directory.
+# ---------------------------------------------------------------------------
+# Docker tars and uploads the whole context to the daemon before it reads the
+# first line of any Dockerfile. Anything left in here is therefore paid for
+# once per image, per release — not once per release.
+#
+# Measured 2026-08-20, when this file excluded only the embedding model:
+# the context was 29.38 GB and took 3 m 28 s to send, for a build that then
+# COPYs ~90 MB of sources. A release does ~44 repo-root builds (22 in the
+# `docker compose up -d --build` release gate, 22 image builds), i.e. roughly
+# 2.5 hours of tarring that produces nothing. `dist/` alone held 26 GB of
+# previous release bundles.
+#
+# The rule this file encodes: if no Dockerfile COPYs it, it does not belong in
+# the context. When you add a COPY for a path listed below, remove it here —
+# a missing file fails the build loudly, which is the intended direction.
+# tests/unit/test_release_context/test_docker_build_context_budget.py measures it and
+# fails when it grows past the budget, so this cannot silently regrow.
+
+# --- Release output: bundles + wheels from previous releases (26 GB). ------
+# scripts/build-agent-wheels.sh copies what the images need out of dist/ into
+# infrastructure/agent-artifacts/, which is NOT ignored.
+dist/
+
+# --- Dependency trees the images rebuild themselves (uv sync / pnpm / npm). -
+.venv/
+**/.venv/
+node_modules/
+**/node_modules/
+
+# --- VCS, editor, agent and tooling state. --------------------------------
+# `apk add git` in some Dockerfiles installs the binary; no build reads .git.
+.git/
+.gitignore
+.gitattributes
+.github/
+.idea/
+.vscode/
+.claude/
+.mcp.json
+
+# --- Caches and derived artefacts. ----------------------------------------
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.benchmarks/
+.coverage
+htmlcov/
+ui/dist/
+ui/playwright-report/
+ui/test-results/
+# cargo's build output (council-hooks/target, hundreds of MB after one build); a release image
+# takes the program from its build recipe, never from a host build.
+**/target/
+
+# --- Host-side only: nothing is COPYed out of these. -----------------------
+tests/
+docs/
+
+# --- The vendored embedding model. ----------------------------------------
+# Every service builds with `context: ..` (repo root); without this the ~65 MB
+# model dir would be uploaded on every build of every service.
+#
+# The vector-service BASE image (services/vector-service/Dockerfile.base)
+# builds with context services/vector-service and DOES need the model. Docker
+# reads the .dockerignore at the ROOT OF THE CONTEXT, and that directory has
+# none, so the model reaches the base build regardless of this entry.
+services/vector-service/model/
+
+# The dev stand's copies of the host-runtime archive (~600 MB each), named by
+# scripts/stage-agent-files.sh: agent-runtime/ is the ui build's SEPARATE
+# `agent-runtime` context (this file does not govern it), agent-artifacts/ is
+# bind-mounted into the dev ui. No Dockerfile COPYs either from the repo root.
+infrastructure/agent-runtime/
+infrastructure/agent-artifacts/

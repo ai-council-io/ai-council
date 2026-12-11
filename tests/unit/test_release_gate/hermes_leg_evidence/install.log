@@ -1,0 +1,5 @@
+[ok] Hermes Agent: /work/home/.hermes/config.yaml: the update-notice, self-update hooks registered. Hermes runs each of them only once you approve it: the next interactive `hermes chat` asks about each; gateway, cron and -q runs need `hermes chat` first, or --accept-hooks
+[ok] Hermes Agent: /work/home/.hermes/config.yaml: the ai-council server written
+[ok] Hermes Agent: /work/home/.hermes/skills/ai-council: the skill linked
+Agents on this machine (found by the hook program from its registry of agents):
+  - Hermes Agent (directory /work/home/.hermes): Council installed hooks, mcp, skill

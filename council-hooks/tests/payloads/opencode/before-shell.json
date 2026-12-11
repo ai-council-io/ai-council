@@ -1,0 +1,1 @@
+{"hook_event_name":"tool.execute.before","session_id":"ses_dfa737811ffeJN1cVkLhPgOUFc","cwd":"/work","event":{"tool":"shell","sessionID":"ses_dfa737811ffeJN1cVkLhPgOUFc","agent":"build","messageID":"msg_2058c8a49001R3wym6CUpuFUuF","id":"call_2","input":{"command":"echo probe > probe.txt"}}}

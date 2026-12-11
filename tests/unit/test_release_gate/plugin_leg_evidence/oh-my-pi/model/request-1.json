@@ -1,0 +1,140 @@
+{
+ "model": "smoke-model",
+ "messages": [
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "<system-reminder>\nToday: 2026-11-23; current working directory: '/work'. Do not repeat this information in your reply.\n</system-reminder>"
+    },
+    {
+     "type": "text",
+     "text": "list the projects, then write a file"
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "HK66-NOTICE-PROBE"
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "call_0",
+     "type": "function",
+     "function": {
+      "name": "bash",
+      "arguments": "{\"command\":\"mcp__ai_council_list_projects\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "content": "<projects count=\"1\">\n  <project id=\"00000000-0000-4000-8000-000000000001\" name=\"smoke-project\" provider=\"local\"/>\n</projects>",
+   "tool_call_id": "call_0"
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "call_1",
+     "type": "function",
+     "function": {
+      "name": "bash",
+      "arguments": "{\"command\":\"echo smoke-pi > smoke-pi.txt\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "content": "(no output, exit code 0)",
+   "tool_call_id": "call_1"
+  }
+ ],
+ "stream": true,
+ "stream_options": {
+  "include_usage": true
+ },
+ "store": false,
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "read"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "bash"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "edit"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "eval"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "glob"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "grep"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "task"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "wait"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "todo"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "web_search"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "write"
+   }
+  }
+ ],
+ "max_completion_tokens": 16384,
+ "reasoning_effort": "high"
+}

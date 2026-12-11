@@ -1,0 +1,43 @@
+# "A Temporal schedule stopped firing, and nothing said so."
+#
+# Measured 2026-09-10: `rollup-knowledge-access`, `close-stale-sessions` and
+# `analysis-job-reconciliation` had not fired since 2026-08-22 08:00 UTC — nineteen days. One
+# lost row in Temporal's `timer_tasks` is enough, because a timer task is created only for the
+# EARLIEST pending timer of a workflow: once that one is gone, every later timer gets no task
+# and the schedule can never re-arm. The state lives in Postgres, so rebuilding the Temporal
+# container did not clear it, and the three workflows accumulated 24-27 pending timers each
+# against exactly 1 on every healthy neighbour.
+#
+# The aggregate the rollup feeds is the only place knowledge-access history survives monthly
+# partition retention, so this silence was a countdown to unrecoverable loss.
+#
+# The gauge comes from `orchestrator_service.schedule_liveness`, a plain asyncio task rather
+# than a Temporal schedule — a watchdog scheduled by the mechanism it watches goes quiet with
+# it — and it reads `list_schedules`, never `describe`: describing a schedule signals its
+# workflow and makes it act, so a watchdog built on `describe` repairs the fault it measures.
+groups:
+  - name: schedule-liveness
+    interval: 1m
+    rules:
+      # 900s is one missed cycle with room: the shortest schedule here runs every 5 minutes,
+      # and `next_action_times` legitimately sits a little in the past between the scheduled
+      # instant and the scheduler acting on it. During the measured outage this number was
+      # nine to twenty-one HOURS, so the threshold is nowhere near the signal.
+      #
+      # `for: 10m` on top makes detection ~25 minutes — against a fault that lasted nineteen
+      # days, and against a restart of the orchestrator, whose first pass has not run yet.
+      - alert: TemporalScheduleNotFiring
+        expr: ai_council_temporal_schedule_overdue_seconds > 900
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Temporal schedule {{ $labels.schedule_id }} is not firing"
+          description: >-
+            Its next action has been due for {{ $value | humanizeDuration }} and has not run.
+            A schedule can stop permanently: Temporal creates a timer task only for the
+            earliest pending timer, so one lost task blocks every later one and the schedule
+            never re-arms. Deleting and recreating it is what clears that state — the
+            orchestrator recreates every schedule from code on startup. Do NOT diagnose with
+            `temporal schedule describe`: it signals the scheduler workflow and makes it act,
+            which repairs the symptom and hides the fault.

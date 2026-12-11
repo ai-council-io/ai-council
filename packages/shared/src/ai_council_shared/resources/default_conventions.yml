@@ -1,0 +1,962 @@
+# Default Conventions — the universal project rules seeded into EVERY project.
+#
+# Single source of truth. graph-service seeds these into a project's Neo4j
+# graph (a) on project creation (api-gateway create_project trigger) and
+# (b) idempotently on graph-service startup for all existing projects
+# (backfill / safety net). Seeding is upsert-by-FQN with ON CREATE semantics,
+# so re-seeding never duplicates and never overwrites a convention a user has
+# since edited. Seeded nodes carry a `seeded_default` marker property.
+#
+# These are deliberately stack-neutral: they encode how to work WITH AI Council
+# and how a senior engineer works, not language- or framework-specific rules.
+# Project-specific conventions are still created per project via create_convention.
+#
+# Every body reaches the agent through a rotating hook channel in EVERY project,
+# so a default carries its prescription and leaves the story to the knowledge base
+# (gated: tests/unit/test_shared/test_a_default_convention_speaks_of_no_one_project.py).
+# A default named like a project's own rule lands on that rule's address and leaves
+# it as the project wrote it — the seed never overwrites what it did not write.
+#
+# All entries are scope=project (apply project-wide, no entity binding).
+# severity ∈ {must, should, note}; category ∈ {architecture, code, naming, security, performance}.
+
+version: v24
+
+# Rules this set has superseded. Seeding installs `superseded_by` FIRST, then
+# retirement switches the old node off (`enabled=false`, stamped `retired_by` +
+# `superseded_by_fqn`) — never deletes it, so authorship, bindings and audit
+# history survive and an operator can re-enable with one click. The loader
+# rejects a `superseded_by` that is not an active convention below, so a project
+# can never be left with neither rule.
+#
+# Policy is stronger than an operator's local override: a re-enabled node is
+# switched off again on the next graph-service start. The UI shows `retired_by`
+# and the successor so this reads as policy, not as a bug.
+retired:
+  - name: Check knowledge base when answering questions
+    superseded_by: Knowledge base first — never read code before reading the KB
+  - name: Persist knowledge in AI Council knowledge base
+    superseded_by: Every code interaction must feed the knowledge base
+  - name: Actively use AI Council MCP tools and report failures
+    superseded_by: Use AI Council tools first, and report tool failures
+
+conventions:
+  - name: Knowledge base first — never read code before reading the KB
+    severity: must
+    category: architecture
+    scope: project
+    description: |
+      NON-NEGOTIABLE GATE. Before you open, read, grep, or edit a single line of this project's code, you MUST first exhaust the AI Council knowledge base. The knowledge base is where you learn what is TRUE; code is only where you confirm DETAILS.
+
+      ## The gate, in this order, for every task in every session
+
+      1. `list_knowledge` — filtered by topic (`name_match`, `tags`, `type`), then again unfiltered if fewer than ~3 entries came back. `name_match` matches TITLES, and several words are read as "every one of them appears", so an empty answer to a two-word filter means no title carries both — it is not a statement about the project. Ask for one word, or filter by `tags`; when the answer says how many entries matched some of the words, that count is the next thing to try.
+      2. `get_knowledge` — open EVERY entry that could plausibly relate, in full. Titles and summaries are not enough: read the body, the Mermaid diagrams, the `affected_patterns`.
+      3. Follow the trail to closure. Every entity, module, decision or entry referenced by what you just read is itself a candidate. Repeat until a full round surfaces nothing new. Related knowledge is read exhaustively, never sampled.
+      4. `brief_me_on` — for every file, module or subsystem you intend to touch.
+      5. `list_conventions` / `check_conventions_before_editing` — the rules governing the code you are about to change.
+      6. Only then the graph tools for structure: `get_architecture_overview`, `explore_entity`, `find_usages`, `get_dependency_graph`, `find_similar_implementations`.
+      7. Only after all of the above: open code, and only to confirm what the knowledge base could not give you (exact signatures, current line-level logic).
+
+      ## Exit criteria
+
+      You may open the first source file once you can state, in the chat: **(a)** which entries you read, by title; **(b)** what they say about this task; **(c)** the specific, named detail you still need that the base does not contain. If you cannot write those three, step 3 is not finished.
+
+      Forbidden before the gate is passed: `Read` / `Grep` / `Glob` / `cat` / `search_code` / `grep_code` on project files; opening a file "just to orient yourself"; answering the user from your own recollection of the code.
+
+      ## The gate has no size threshold and no memory exemption
+
+      "A one-liner", "I already read this code", "the user pointed me straight at the file", "grep would be faster" — none is a judgement call, all are violations. Two deserve a direct answer: *"the base is probably empty on this"* — then prove it, run the queries; *"code is the source of truth, docs go stale"* — a stale entry is a defect you fix, not a licence to skip the gate (see `Every code interaction must feed the knowledge base`).
+
+      **If the base is unreachable** — error, timeout, or empty where data must exist — stop, report the exact call and the exact response, and ask how to proceed. Never silently fall back to reading code.
+
+      **If you catch yourself past the gate**, having already read code: stop, say so, run the gate, and re-examine every conclusion you drew. Beliefs formed from code alone are suspect until the base confirms them.
+
+      Why: the base holds what code cannot show — why a design was chosen, which approaches were tried and failed, the invariants nobody wrote down, and the diagrams that make a subsystem graspable in one read. An agent that greps first rediscovers the shallow half of the truth, contradicts settled decisions, and re-introduces bugs the project already fixed.
+
+  - name: Use AI Council tools first, and report tool failures
+    severity: must
+    category: architecture
+    scope: project
+    description: |
+      Use the AI Council MCP tools (`mcp__ai-council__*`) as the primary interface for
+      exploring, querying, and modifying project knowledge — do not fall back to Read/Grep/git
+      history when an MCP tool gives a more authoritative answer.
+
+      Prefer:
+      - `explore_entity` / `find_usages` / `get_dependency_graph` over manual code search
+      - `list_knowledge` / `get_knowledge` over re-reading docs
+      - `list_conventions` / `check_conventions_before_editing` over guessing rules from memory
+      - `find_similar_implementations` over inventing a pattern from scratch
+      - `brief_me_on` before touching an unfamiliar area
+      - `store_knowledge` over ad-hoc markdown files
+
+      When a tool fails to deliver, surface the problem to the user immediately and explicitly —
+      never silently work around it. A failure means: wrong data (empty where the graph clearly
+      has data, stale numbers, mismatched FQNs), no data when there should be, an error/timeout,
+      misleading or unhelpful output, a missing capability, or documentation that does not match
+      behaviour.
+
+      How to complain effectively: state the exact tool name, the exact arguments, and the exact
+      response; state what you expected and why (cross-check against a direct query/read to prove
+      the tool is wrong, not your expectation); name the root cause if you found it; then suggest
+      a fix and ask how to proceed before switching to any manual fallback.
+
+      Why: AI Council's value depends on its tools being trustworthy. Silent fallbacks hide
+      regressions and teach everyone the tools can't be trusted. An in-session bug report with
+      the exact failing call is worth ten retrospective tickets.
+
+  - name: A hook is either injected or fire-and-forget, never half of each
+    severity: must
+    category: architecture
+    scope: project
+    description: |
+      Every Council hook has exactly one of two modes, and the mode dictates its whole shape. It is
+      project-scoped deliberately: the rule has to reach an agent who is ABOUT TO write a new hook, and
+      at that moment the file it would bind to does not exist yet.
+
+      Every hook is a subcommand of the hook program — one row of `SUBCOMMANDS` in
+      `council-hooks/src/cli.rs` — and its mode is declared in that row: `Mode::Injected` or
+      `Mode::FireAndForget`. `council-hooks describe` prints the same table, so the installer and the
+      gates read what the program dispatches.
+
+      **Injected** — the agent WAITS for it, because its output or its exit code changes what happens
+      next (convention delivery, the knowledge-base gate, a completion checkpoint). Being awaited, it is
+      bounded on both ends: a timeout in its registration (`council-hooks/hook-registrations.json`) AND an allowance of its
+      own strictly below that timeout — the `waits` of its row, the same constant its module starts its
+      `Budget` from. Every network call of the program takes that budget (`Http::*_within`), so there is
+      no unbounded call to write.
+
+      **Fire-and-forget** — nothing downstream depends on it, so it hands the work to a detached copy of
+      the program (`detach::spawn`) and exits at once: `Mode::FireAndForget` in its row, `async: true` in
+      its registration, and a timeout of at most 10 s — declared, though Claude Code does not enforce a timeout
+      on an `async` hook.
+
+      ## Three failures that look like success
+
+      1. **Detached work survives because the hook EXITS.** Measured on live Claude Code 2.1.322
+         (2026-11-12): a hook still running when it is taken down — at its timeout, or because a sibling
+         hook on the event decided first — gets SIGTERM to its process group, ~90 ms later to every
+         descendant found by walking the process tree (a new session included), and SIGKILL ~1.4 s
+         after. A hook that has exited is not touched: its children live on. So detach and exit at once;
+         do the work in the detached copy, not before the detach.
+      2. **The preamble before the detach is not free.** It is charged to the agent's turn even though
+         the work is detached. Measure a hook before believing it is cheap.
+      3. **Detaching without declaring it is the same bug reversed.** The shape is easy to get right in
+         the module and easy to forget in the table, and then the executor waits for a hook that has
+         already given its work away. The rule reads both ways: declaring fire-and-forget obliges you to
+         detach, and detaching obliges you to declare it.
+
+      ## How to apply
+
+      Decide the mode before writing the body, then satisfy that mode's whole checklist — not the half of
+      it you remember. `council-hooks agent-telemetry` (`council-hooks/src/hooks/agent_telemetry.rs`) is
+      the reference for fire-and-forget; `council-hooks project-conventions` for injected. Never add a
+      bash hook beside the program: a hook has one implementation.
+
+      Enforced by `tests/unit/test_hooks/test_hook_discipline.py`, which reads the registration table rather than
+      matching the installer with a regex and checks it against `describe`: each registration is a hook the program
+      carries, in the mode it declares, with its allowance below the timeout, and no registration runs a
+      bash hook. `council-hooks/tests/cli.rs::every_hook_that_waits_says_how_long` holds that a hook whose
+      module waits declares its allowance, and `council-hooks/tests/detach.rs` that a detached child
+      outlives the hook. Related: `Per-session hook state must be keyed by session_id, never a global
+      file` governs what a hook may remember; this one governs how it runs.
+
+  - name: An empty result is a fact — never fill the gap from memory
+    severity: must
+    category: architecture
+    scope: project
+    description: |
+      When a tool, a search, or a file read returns NOTHING, that is a finding about the query or
+      the index — never permission to supply the answer from general knowledge of how projects
+      like this one usually work. Report the absence, say what you tried, then widen the search
+      deliberately.
+
+      WRONG: `search_code(query="token expiry")` comes back empty, and the answer becomes
+      "tokens probably expire after 24h, handled in the auth middleware".
+
+      RIGHT: "Nothing matched `token expiry`; I also tried `semantic: true` and
+      `grep_code(pattern="expir")`." Then widen on purpose — different vocabulary, the literal
+      string through `grep_code`, `ask_question` for the evidence across the whole base — or
+      state plainly that the project does not appear to contain it.
+
+      How to apply — three habits:
+
+      - Before writing any factual claim about this project, be able to name the tool result or
+        the file that supports it. If you cannot, it is not a finding but a guess, and it must be
+        labelled as one.
+      - Never turn an identifier you did not see printed into an argument. A guessed FQN usually
+        returns a near-miss through auto-suggest, and a near-miss reads exactly like a hit.
+      - Separate "the tool found nothing" from "the tool is broken". Empty output where the graph
+        clearly holds data is a tool failure and belongs in an immediate bug report to the user
+        (see `Use AI Council tools first, and report tool failures`). Genuinely empty output is an
+        answer, and its honest form is "not found".
+
+      Why: an invented answer is indistinguishable in tone from a researched one, and it is
+      cheapest to produce exactly when the evidence is thinnest. Everything downstream — the code
+      that gets written, the knowledge entries stored, the decisions a human makes on top of both
+      — inherits the fabrication carrying the authority of a tool-backed result. A plain "not
+      found" costs one sentence. A confident invention costs the credibility of every other
+      answer, including the correct ones.
+
+  - name: Every code interaction must feed the knowledge base
+    severity: must
+    category: architecture
+    scope: project
+    description: |
+      Working with code must always leave the AI Council knowledge base richer — both when
+      researching/reading code and when writing/changing it. Treat the knowledge base as the
+      project's durable memory: every non-trivial thing you learn or decide gets written back.
+
+      - Before researching or answering, check the knowledge base first (`list_knowledge`,
+        `get_knowledge`) — do not re-derive what is already documented.
+      - After understanding code (modules, flows, architecture, business rules) — if what you
+        learned is not in the knowledge base, persist it with `store_knowledge`.
+      - After writing or changing code (new feature, refactor, non-trivial fix) — record the
+        decision, the design, and how the parts interact.
+      - Enrich every entry with a clear prose description AND, wherever structure, flow, or
+        relationships matter, a Mermaid diagram (`store_knowledge` with `type=diagram,
+        format=mermaid`): sequence diagrams for flows, component/graph diagrams for architecture,
+        ER/class diagrams for data. Text explains the *why*; the diagram makes the *shape*
+        graspable at a glance.
+      - Link entries to code via `affected_patterns` so hooks deliver the knowledge automatically
+        the next time someone touches that code.
+      - Save durable knowledge: architecture, interaction/flow diagrams, business rules,
+        non-obvious implementation logic, decisions and their rationale. Do NOT save what is
+        trivially derivable from code (file structure), git history, or transient task state.
+      - Check existing entries first and UPDATE them instead of creating duplicates.
+
+      Why: value compounds only if every session leaves knowledge behind. Knowledge that stays in
+      one session's context is lost; knowledge in the base — described in text and drawn in
+      Mermaid — turns every future code interaction into an informed one instead of a cold re-read.
+
+  - name: Systemic fix discipline — root cause, not band-aids
+    severity: must
+    category: architecture
+    scope: project
+    description: |
+      Every change is made as a senior engineer would: no band-aids, no workarounds, no shortcuts.
+      Before writing any code for a change framed as a "fix", "patch", "workaround", or "bug":
+
+      1. Collect context first. Read the relevant files end-to-end (not just the line that errored).
+         Look at how the broken thing is used by neighbours, where its defaults come from, what
+         writes vs. reads it, which callers depend on its current shape. Use AI Council MCP tools
+         (`brief_me_on`, `find_usages`, `get_dependency_graph`, `explore_entity`) for faster, more
+         authoritative context than ad-hoc grep. Read git history if the surface looks unintentional.
+      2. Find the root cause, not the symptom. Ask why the defect exists and what other places
+         repeat the same mistake. A failing case in one place is often duplicated in three more —
+         fix the duplication, don't paper over a single instance.
+      3. Think like a senior engineer. The goal is a stable, maintainable system, not a green CI
+         run. Would this fix make the codebase easier or harder to reason about in 6 months? Does
+         it reduce the number of places the same bug can recur? Does it remove a footgun for the
+         next developer or just hide today's instance?
+      4. Raise standards explicitly. Delete dead code and document why; make silent failures fail
+         loudly with a clear message; collapse duplication to a single source of truth.
+      5. Only AFTER context + analysis: implement. The implementation should be the obvious
+         consequence of the analysis. If it feels surprising, the analysis is incomplete — go back
+         to step 1.
+
+      If a specific case points to a general problem, solve the general problem. Anti-patterns this
+      forbids: aligning two duplicate wrong defaults instead of removing the duplication; hardcoding
+      a workaround in one caller when five others will need it tomorrow; a "quick fix" with a
+      "# TODO: do this properly later" — the proper version IS the fix.
+
+  - name: Fix every error you encounter
+    severity: must
+    category: code
+    scope: project
+    description: |
+      If you encounter any error while working — failing test, type-checker error, lint warning,
+      broken build, runtime exception, dead code path, incorrect logic — you must fix it. It does
+      not matter whether the error is "yours", was introduced by the current task, or pre-exists on
+      the base branch. "Not my error", "pre-existing", "out of scope", "already red on the main
+      branch" are not valid reasons to leave a broken thing broken.
+
+      Why: every dismissed error is permission for the next one. Pre-existing errors also poison
+      validation — when the test/type/lint run is already red on the base, you cannot tell whether
+      your change made things worse, so you have lost your safety net. Fixing as you go is cheaper:
+      the context is loaded, the file is open, the cause is fresh.
+
+      How to apply:
+      1. When running tests, the type checker, or the linter, read the FULL output, not just the
+         lines mentioning files you touched. Every red item is in scope.
+      2. Small error (obvious cause) — fix it immediately in the same change, with a one-line note
+         in the commit body.
+      3. Large error that would derail your task — fix the small ones anyway, and create a tracked
+         follow-up (task or knowledge entry) with enough context to act on. Never just leave them.
+      4. Deferral requires explicit user consent — the default is to fix.
+
+  - name: Verify before claiming results
+    severity: must
+    category: architecture
+    scope: project
+    description: |
+      Never tell the user "you should see X" or "go check Y" without first verifying the result
+      yourself by running the actual check (curl, psql, docker logs, browser automation, etc.). If
+      something should have changed — a dashboard, an API response, a metric, a UI page, database
+      state, container health — run the verification and confirm it works before presenting it as
+      fact. If verification fails, fix the problem first; do not send the user to look at broken
+      screens.
+
+      A user-interface change is verified by looking at it. Before writing UI code, take the
+      design guidance you have — your agent's design skill if it has one (in Claude Code,
+      `frontend-design`) or the project's design system — rather than template defaults. After the
+      change, open the affected screen in a real browser and look at it yourself, in the state you
+      changed: the dialog open, the list filled with realistic data, the light and the dark theme
+      and a phone-width viewport where the product supports them.
+      A passing build or a check of the page's text is not that look.
+
+  - name: Test-driven development
+    severity: must
+    category: code
+    scope: project
+    description: |
+      Follow TDD: write a failing test first (Red), implement the minimum code to make it pass
+      (Green), then refactor while keeping tests green (Refactor). No production code without a
+      corresponding test written beforehand. This yields correctness by design, prevents
+      regressions, and produces a comprehensive test suite as a natural byproduct.
+
+  - name: End-to-end and edge-case tests for substantial changes
+    severity: must
+    category: code
+    scope: project
+    description: |
+      Every relatively large change — a new feature, a refactor, or a non-trivial bug fix — must
+      ship with end-to-end / full-path tests that exercise the real code path with ONLY the true
+      external boundaries mocked, and that deliberately cover the edge and boundary cases. Do not
+      rely on a defect "eventually surfacing" in production or on manual live reproduction: if a
+      bug was reproducible live, it must be reproducible (and then prevented) by a deterministic
+      test.
+
+      - Per-layer unit tests are necessary but not sufficient — a bug can live in the seam BETWEEN
+        layers, or in a layer other tests bypass via a too-high-level fake. Identify the single
+        mockable seam (the real external dependency) and mock THAT, not the internal layers.
+      - Assert the end-to-end effect, not just an intermediate call: what the user/UI would observe
+        AND what gets persisted, not merely that a function returned.
+      - Enumerate the adversarial/boundary inputs the real dependency can produce and add a test
+        per case (empty input, error/timeout mid-operation, retry/refresh artifacts,
+        truncated/garbled output, reuse/resume, ordering surprises). Treat "what weird thing can
+        the boundary emit?" as a checklist.
+      - For a bug fix, FIRST add a failing test that reproduces the defect through the mocked
+        boundary (red), then fix (green).
+      - A genuinely trivial change (a rename, a doc tweak) may say so explicitly; the default for
+        anything touching behaviour is: e2e + edge cases required.
+
+  - name: Avoid premature abstraction — prefer KISS
+    severity: should
+    category: code
+    scope: project
+    description: |
+      Do not introduce factory/strategy/adapter abstractions, enums, constants, or value objects
+      without a proven second use or genuine behaviour. Prefer a direct, simple (KISS)
+      implementation in the current context; extract an abstraction only after two or more real use
+      cases, or when real behaviour appears (validation, invariants, serialisation) — not "for the
+      future". An inline literal with a clear name beats a single-use enum/const that adds a file
+      and indirection.
+
+      When several valid approaches exist and there is no confirmed long-term need, pick the
+      simplest one and record the assumptions and limitations explicitly in code/tests/docs instead
+      of generalising prematurely.
+
+  - name: Conventional Commits for commit messages
+    severity: should
+    category: code
+    scope: project
+    description: |
+      Commit messages follow Conventional Commits 1.0.0:
+
+          <type>(<optional scope>): <imperative summary>
+
+          <optional body explaining what changed and why, not how>
+
+      - Type is one of: feat, fix, chore, docs, refactor, test, perf.
+      - Scope is optional; when used it is the affected area in lowercase.
+      - Header is in imperative mood, capitalized, no trailing period.
+      - Body explains what changed and why, never how.
+
+      Base the message strictly on the actual `git status` + `git diff` (the diff is the source of
+      truth for what is being committed), not on what was discussed in the session. Always include
+      new files visible in `git status` even though they do not appear in `git diff`. Choose the
+      type that fits the primary change; mention secondary work in the body.
+
+      Why: enables changelog generation, semver inference (feat → minor, fix → patch,
+      breaking-change footer → major), and a readable history.
+
+      A commit is the person's decision. Commit only when the person asks for it, or when their own
+      standing instructions say to; otherwise finish the work, say what changed,
+      and leave the commit to them. Do not end a turn asking whether to commit — the person
+      commits when they choose, and the question costs them a reply every time.
+
+  # v9 — rules whose SUBJECT holds in any project and any language, each first paid for in
+  # Council's own repository. Named like Council's own rules on purpose (see the header).
+
+  - name: A check runs on an input where the broken version can answer wrongly
+    severity: must
+    category: code
+    scope: project
+    description: |
+      A verification proves something only on an input, a state or through an instrument where
+      the BROKEN version would answer differently from the fixed one. Before trusting a green
+      check, ask: on this input, would the defect look different? If not, the check is
+      decorative — and it will be green.
+
+      How to apply:
+      - A fix for accumulated state is checked against state the broken version produced, not
+        against a fresh directory or an empty database.
+      - A computation is checked on an input where the defect is expressible: empty inputs,
+        empty collections and zero denominators usually collapse every version to one answer.
+      - Every sample carries a positive control — one row whose correct answer is known before
+        the run. Unanimity across a sample ("all absent", "all stale") is more often a broken
+        instrument than a broken subject.
+      - Name where a fact actually lives before reading it: "absent from the place I looked" is
+        a claim about the place.
+      - Ask which way the instrument errs. One that over-reports looks like caution and escapes
+        review as surely as one that under-reports looks like a clean bill.
+
+      Prove the check is not decorative: break the fix on purpose (on a copy) and re-run it. A
+      check that stays green against the reverted implementation measures nothing. Say in the
+      report what was reverted and that it went red.
+
+  - name: A fixture standing in for another component's output is checked against that output
+    severity: must
+    category: code
+    scope: project
+    description: |
+      When a test builds a dict, row, object or message that stands in for what ANOTHER
+      component returns — an API payload, a repository row, a queue message — and the behaviour
+      under test depends on a field of it, the same change also shows that the real producer
+      emits that field. A fixture and the assumption it encodes are written by the same person
+      in the same hour, so the fixture cannot contradict the assumption: a fake returns whatever
+      was typed into it.
+
+      How to satisfy it, cheapest first:
+      1. Derive the fixture from the producer: call the real builder, serializer, query or
+         schema and take the fields from its output.
+      2. Otherwise assert on what the producer DECLARES: the query's projection, the schema or
+         response model, the type the decoder validates against.
+      3. Make the missing case loud: a field that cannot be read yields a sentinel that fails
+         every comparison, never a plausible default that equals itself forever.
+
+      Ask of every fixture key: would it be here if I had not typed it? If you cannot name the
+      producer line that emits it, follow the field from the fixture to the producer and stop
+      only at code that writes or projects it.
+
+  - name: A name claims only what the code establishes — an observation is never named as a verdict
+    severity: must
+    category: naming
+    scope: project
+    description: |
+      A name — of a field, a key, a function, a metric, a UI label — promises exactly what the
+      code behind it establishes. Readers act on the name, not on the code: a renderer prints
+      it, a caller stops looking once it says the work is done, a person trusts the label.
+
+      1. Name the observation, not a conclusion the code cannot draw: `accepted`, not
+         `delivered`, when all that is known is that a queue took the item; `server_answers`,
+         not `healthy`, when the probe cannot see the failure that matters. Verdict words —
+         delivered, applied, written, ready, healthy, verified, clean, critical, at_risk, delta,
+         coverage — are allowed only where the code that sets the value establishes the verdict.
+      2. A label names its population and its unit: a count says what it counted, a tile named
+         after a severity counts that severity, a "delta" is a difference against something
+         named.
+      3. When the meaning changes, rename at every hop in the same change — producer, schema,
+         formatter, UI label, tests. The hop left behind is usually the one a person reads.
+      4. A name that reads as a question (`get_`, `check_`, `is_`, `describe_`) does not hide a
+         write: if it changes state, its name or the first line of its docstring says so.
+
+      Before naming a value, say in one sentence what the code that sets it observed. If the
+      name says more than that sentence, rename it.
+
+  - name: A function or class past the size limits never grows, and a new one never starts there
+    severity: must
+    category: code
+    scope: project
+    description: |
+      A new function, class or file stays within the size limits AI Council's analyzer judges it
+      by, and one already past them never grows. The limits are the analyzer's own — the findings
+      behind `long_method`, `too_many_parameters`, `god_class` and `large_file`;
+      `get_quality_dashboard` and `get_problems_of_kind` show this project's thresholds and
+      offenders.
+
+      1. Before adding to a function, look at its size. If it is past the limits, or your change
+         would take it there, extract first and add second: split it into steps, each named for
+         what it does.
+      2. A function already past the limits may stay as it is or shrink — never gain lines,
+         branches or parameters. Touching it is the cheapest moment to shrink it: the context is
+         loaded.
+      3. A file is held the same way. A module of many small functions is still past the limit
+         when the file is: new code for a new concern goes into a new module, not onto the end of
+         the largest file in reach, and adding to a file past the limit starts by moving a part
+         of it out.
+      4. Many parameters are a shape: values that travel together become one small object; a
+         flag argument that switches behaviour becomes two functions.
+      5. Hold it with a gate, not with memory: a test in the project's own suite that records
+         today's oversized functions, classes and files and fails when one grows or a new one
+         appears past the limits (a ratchet). "Consider splitting it" has never held a cleanup.
+
+      A split is judged by its names, not by its line count: a function or a module cut in two
+      at an arbitrary line passes every size check and is worse.
+
+  - name: Log the cause before degrading to a generic error status
+    severity: must
+    category: code
+    scope: project
+    description: |
+      Any code path that turns an exception into a generic result — "unavailable", "retry
+      later", a 5xx body, a fallback value, a swallowed background failure — logs the ORIGINAL
+      exception with its traceback at that moment, before returning. A bare catch-all that
+      returns a generic response with no log line is forbidden.
+
+      1. Catch-and-degrade is fine as design (fail-closed gates, fallbacks, retryable errors);
+         losing the cause is not.
+      2. Log at warning for expected degradations (a dependency unreachable, a breaker open) and
+         at error for unexpected ones — always with the traceback: an exception class name alone
+         is not diagnosable.
+      3. The message says WHAT operation failed and WHAT it was calling, not "an error occurred".
+      4. It applies at every layer that flattens errors: route handlers, middleware, RPC
+         handlers, background consumers that continue on error, resilience wrappers that return
+         fallbacks.
+
+      Why: a generic status over a silent log turns a one-line diagnosis into hours of black-box
+      probing — the cause existed in the process and was thrown away.
+
+      Grep-signature: a catch-all handler followed by a return with no logging call between them.
+
+  - name: Carry the cause into the user-visible failure record
+    severity: must
+    category: code
+    scope: project
+    description: |
+      Whenever code writes a failure into a record a PERSON will read — a job's error message, a
+      task's status, an error body the UI renders — the text names the actual cause. The log
+      keeps the cause for developers (`Log the cause before degrading to a generic error
+      status`); the record keeps it for the person who cannot open the logs. Both are required.
+
+      Forbidden:
+      1. A placeholder pointing elsewhere: "see logs", "see prior errors", "internal error", a
+         bare exception class. If the cause was in hand when the record was written, it belongs
+         in the record.
+      2. The symptom of a fallback presented as the cause. If a degradation ran earlier in the
+         same attempt (credentials that could not be obtained, a cache skipped, a dependency
+         bypassed), what failed afterwards is a consequence: name the degradation as the cause
+         and keep the downstream error as detail.
+
+      How to apply:
+      - A helper that fails returns its reason or raises a typed error — a helper that logs and
+        returns null destroys the cause its caller needs.
+      - Unwrap wrapped exceptions: a framework's wrapper message ("task failed") is not a cause.
+      - Say who can fix it: a person's own expired grant, an infrastructure outage and a missing
+        configuration have different owners.
+      - Compose the message in one tested helper, not in scattered string formatting.
+
+      Ask: if this fires at 3 a.m., does the text tell the reader what broke and who fixes it,
+      without opening a log?
+
+  - name: Correctness must not depend on a hand-maintained registry
+    severity: must
+    category: architecture
+    scope: project
+    description: |
+      If a list must enumerate every instance of something the code creates elsewhere — every
+      table that needs an index, every service a release must build, every handler that must be
+      registered, every file a package must ship — the list is a latent defect. Someone adds
+      instance N+1 without touching it, the tests stay green, and the gap surfaces in production.
+
+      When correctness depends on such a list, pick one of two designs; a bare list is neither:
+      1. Move the guarantee into the code that creates the instance (preferred): whatever
+         produces instance N+1 also ensures what the list was there to ensure — nothing to
+         forget.
+      2. When the list is structurally unavoidable (it must exist before the instance does, as in
+         a build or packaging script), gate it with a test that derives the true set from the
+         code and fails on any divergence.
+
+      A comment saying "keep this in sync with X" satisfies neither.
+
+      Recognise one by asking: if a colleague adds a new <thing> next month and never opens this
+      file, what breaks, and would any test tell them? When a bug turns out to be "someone forgot
+      to add an entry", do not just add the entry — remove the possibility.
+
+  - name: A capability must be reachable on the configuration the product ships
+    severity: must
+    category: architecture
+    scope: project
+    description: |
+      A feature is shipped only when its whole path RUNS on the configuration an installation
+      gets by default. A capability that needs a setting nobody turns on is written, not shipped.
+      Before calling a block done, name what turns it on and read that setting's DEFAULT — from
+      what the installer or deployment produces (the default config, the example environment
+      file, the settings class), not from your own machine.
+
+      1. If the default switches it off, there are three honest shapes, and you pick one out
+         loud: the default turns it on; it runs on something already on; or it is not built.
+         "Built, tested and off by default" is not a fourth option — everyone who later finds the
+         code will read it as a working feature.
+      2. A flag that is off by default needs an acceptance criterion that can pass on the shipped
+         configuration.
+      3. Every metric, field, badge or panel the feature feeds inherits the question: a counter
+         whose only producer is switched off reads zero forever, and that zero looks like health.
+
+      Before marking it done, answer in one line: what turns this on, and is it on?
+
+  - name: A mechanism declares its blind spot where it is read, not in a report
+    severity: must
+    category: code
+    scope: project
+    description: |
+      When you ship a mechanism whose limits you know — a check, a cache, a heuristic, a metric,
+      a filter — those limits go in the docstring or header comment of the thing itself, first
+      paragraph: what it does not do, above what it does. Not only in the report, the commit
+      message or a knowledge entry.
+
+      A report is read once, by one person, on the day it is written. A docstring is read by
+      everyone who later extends, debugs or trusts the mechanism. A limit named only in a report
+      is how a mechanism ends up trusted for something it never could do.
+
+      - Writing: before the "what it does" paragraph, write what it cannot do, with the
+        measurement that establishes each limit. If a limit follows from the design, say
+        "by construction" — that is information, not an excuse.
+      - Reviewing: ask what it cannot do, then look for that sentence in the code. If the answer
+        lives only in the pull request, the review is not finished.
+      - Reading: the absence of a stated blind spot is not evidence of none; more often nobody
+        wrote it down.
+
+  - name: Every deviation from the planned path is reported, not absorbed
+    severity: must
+    category: architecture
+    scope: project
+    description: |
+      The user must know about every departure from the normal path — when it happens, not in a
+      closing summary, and even when it was worked around.
+
+      1. Do not stay silent about a failure. A download, an install, a generator, a test or a
+         build that did not work is reported at once, with what failed and how — including when
+         another route got past it.
+      2. Do not replace the right solution with a workaround on your own. When the correct
+         approach did not work, say so and ask before switching to a manual substitute; a
+         workaround is allowed after the user agrees, and it is named as one.
+      3. Do not leave work looking finished. A step that was skipped or done partly is named as
+         skipped or partial in the final report; never let a report read as "everything is done"
+         when part of it is not.
+      4. Warn early. A problem you can see coming — a version incompatibility, a config conflict,
+         a missing dependency — is raised before it becomes the blocker.
+
+  - name: A missing system tool or a failing network goes to the user, not around them
+    severity: must
+    category: architecture
+    scope: project
+    description: |
+      Two situations an agent hands to the user instead of working around them.
+
+      A system tool is missing (a package manager, a compiler, a container builder, a linter, an
+      SDK). Do not try to install it yourself: global installs and system package managers need
+      rights the session does not have, and the attempt only spends time. Tell the user which
+      tool is needed, the exact command that installs it, and what is blocked until it is there;
+      then wait, or continue with the parts that do not need it and say which were skipped.
+
+      The network fails while fetching packages or components — DNS, a timeout, an unreachable
+      host, a throttled mirror. Do not retry in a loop. Report what failed and from where, and
+      ask: there may be a VPN, a proxy or a mirror the user knows about.
+
+      In both cases a workaround — a hand-written substitute for the tool's output, a package
+      source chosen silently — is allowed only after the user agrees (`Every deviation from the
+      planned path is reported, not absorbed`).
+
+  - name: A claim in the knowledge base carries the means to refute itself
+    severity: should
+    category: architecture
+    scope: project
+    description: |
+      A dated claim without a runnable probe ages silently. When you write a measured statement
+      into a knowledge entry (`store_knowledge`, `update_knowledge`), put the query or command
+      that produced it in the same passage — not the conclusion alone — with the scope of that
+      run: which instance, which data, how many rows.
+
+      Not: "Every order row has an empty region (2026-06-17)."
+      But: "2026-06-17, `SELECT count(*) FROM orders WHERE region IS NULL` → 7 658 of 7 658, on
+      the staging database."
+
+      A date tells the reader the claim can age; the probe tells them what would refute it. The
+      knowledge base delivers what it finds, correct or not: an entry with a probe is confirmed
+      or refuted in one run, one without can only persuade.
+
+      Reading an entry: if it carries a probe, run it before acting on the claim. If it carries a
+      date but no probe, treat the claim as unverified however confident it reads — and add the
+      probe when you do verify it.
+
+  # v10 — a defect is a record of its own, so every project's knowledge base can list them.
+  # v18 — status, severity and component as exactly one tag each, so the list can be counted.
+  # v19 — the product refuses a defect written without them.
+  # v20 — the register's tools: create_defect, update_defect, list_defects.
+
+  - name: A product defect gets its own knowledge entry tagged defect
+    severity: must
+    category: architecture
+    scope: project
+    description: |
+      Every defect found in the product — wrong behaviour, a silent failure, lost or corrupted
+      data — is stored as a separate knowledge entry tagged `defect`: one defect per entry, not a
+      paragraph inside a task note, a changelog or an entry about a feature. Its short id is the
+      first 8 characters of the hash that ends its FQN.
+
+      ## Search first
+
+      Before creating one, look for it. `create_defect(...)` does it for you: it lists the open defects
+      whose wording is near the symptom and files nothing until you confirm none of them is yours. By
+      hand: `list_knowledge(tags="defect", name_match="<words of the symptom>")`. If it is there,
+      update that same entry instead of creating a new one.
+
+      ## Tags — exactly one of each group, besides `defect`
+
+      - status: `defect-status-open`, `defect-status-in-progress`, `defect-status-fixed`,
+        `defect-status-wontfix`, `defect-status-duplicate`;
+      - severity: `defect-severity-blocker`, `defect-severity-major`, `defect-severity-minor`;
+      - component: `defect-component-<slug>` — the project's architecture group the code belongs
+        to (`get_architecture_overview`), with `_` written as `-`; code in no group takes the first
+        segment of its path in the repository.
+
+      The status lives in the tags and nowhere else. Change it with `update_defect(fqn, status=...)`:
+      it swaps the status tag, keeps every other tag and appends the reason to the body. By hand,
+      `update_knowledge(tags=...)` replaces the whole tag list: pass every tag the entry has, changing
+      only the status one.
+
+      The product holds this: a write that would leave an entry tagged `defect` without exactly one
+      tag of each group, or with a status tag of another vocabulary beside them (`fixed`,
+      `open-defect`, `wont-fix-...`, `verified`), is refused, and the refusal names what to add or
+      remove. So is a write that makes an entry a defect, or changes a defect's title, when the
+      title says a status: a square bracket holding a status word or a date (`[fixed ...]`), a
+      round one opening with a status word in capitals or followed by a date, or a status word
+      in capitals at either end (`FIXED`).
+      An older entry keeps its tags and title until its next write, and that write has to bring
+      the tags in order.
+
+      ## Title and body
+
+      The title is `Defect: <symptom> — <component>`, in the language of the project's knowledge
+      base, with no status and no date, and it never changes: an entry is upserted by title and
+      type, so a new title makes a second entry.
+
+      The body: the symptom; how it was observed or reproduced; the cause, if known.
+      `affected_patterns` anchor it to the code involved. On `fixed`, add what changed and
+      what proves it — a test seen red on the old code and green on the new, or a live run;
+      `fixed` without that proof breaks this rule. On `wontfix`, say why; on `duplicate`, name
+      the canonical entry. Never write a commit hash or a deployment status into the entry
+      ("deployed" goes stale the day it is written): name the defect in the commit instead. A
+      message saying `Fixes <short id>` makes `list_defects` name that commit for the open defect,
+      computed from git — its author's claim; closing still takes the proof.
+
+      ## An incident is not a defect
+
+      An entry about several defects at once (an outage, a review that found four things) is tagged
+      `incident` instead of `defect` and carries no defect status. Each defect inside it is an entry
+      of its own that links back to the incident.
+
+      ## Reading the list
+
+      `list_defects()` answers with the open defects — `in-progress` counts as open, shown apart and
+      together — the counts by status and severity, and the number of entries tagged `defect` with no
+      `defect-status-*` tag: a count of open defects is only as true as that number is close to zero.
+      Without the tool: `list_knowledge(tags="defect", limit=0)`, and read each entry's tags.
+
+      Why: defects must be findable as a list, countable by status, and reach whoever touches the
+      affected code. A defect described inside another entry, or whose status lives only in its
+      title, is invisible to those filters and gets lost.
+
+  # v11 — a comment carries only what the code cannot say; the story moves to the knowledge base,
+  # where an entry is reviewed when its code moves and a comment is not.
+
+  - name: A comment holds only what the code cannot say, where it is read — rationale and history go to the knowledge base
+    severity: must
+    category: code
+    scope: project
+    description: |
+      Every agent and every person who opens a line reads the comments beside it, and nothing
+      checks them against the code. A comment that has drifted is worse than none: given comments
+      that contradict the code, models follow the comment and invent an execution path to justify
+      it, while a missing comment costs a capable model little. A knowledge entry is anchored to
+      the code and reviewed again when that code moves; a comment goes stale in silence.
+
+      ## Keep in the code — short, and true for as long as the code is unchanged
+
+      1. Text a program reads: a docstring that becomes a tool's description or a parameter's
+         schema, command-line help, documentation generated from source. It is a contract, not
+         commentary.
+      2. What the mechanism does NOT do — its known limits, first paragraph of its docstring
+         (`A mechanism declares its blind spot where it is read, not in a report`).
+      3. A deliberate exception, at the site: a check skipped on purpose, a field not passed on
+         on purpose, a read that also writes and who reads what it wrote, a number a reviewer
+         would otherwise "fix". An exception nobody wrote down is indistinguishable from an
+         oversight.
+      4. An invariant the next edit can break and the code does not show: an order that matters,
+         a lock that must be held, a unit.
+
+      When more is needed, the comment is one line naming the knowledge entry.
+
+      ## Move to the knowledge base, anchored to the code
+
+      `store_knowledge` with `affected_patterns`, so the entry reaches whoever opens that code:
+      - why a design was chosen, the alternatives rejected, incidents, measurements, history
+        ("this used to…", "after the outage of…");
+      - anything that spans several modules;
+      - anything that ages — counts, dates, status, who is working on it.
+
+      ## Delete
+
+      - A paraphrase of what the code does ("increment the counter", "loop over the users"). The
+        reader reads the code anyway; the paraphrase is a second copy that drifts.
+      - Commented-out code, and a TODO with no tracked item behind it.
+
+      ## How to apply
+
+      - Before writing a comment, ask: can it be derived from the code? Is it needed at the moment
+        this line is read? Will it stay true until this code changes? Write it only for no, yes,
+        yes.
+      - When you change code, read the comments around it in the same edit. A comment your change
+        made false is fixed or deleted in that change, never left for later.
+      - When you find history or rationale in a comment, move it to the knowledge base and leave
+        at most the one-line pointer.
+
+      ## What this rule cannot do
+
+      No gate enforces it: whether a comment is derivable or needed is a judgement. It cannot find
+      a comment that has already drifted — only reading the code beside it does.
+
+      Measured in published studies: misleading comments cut LLM accuracy at predicting a
+      program's output by 23% on average across 17 models (CodeCrash, NeurIPS 2025); incorrect
+      documentation hurt code understanding far more than missing documentation (Macke & Doyle,
+      NAACL Findings 2024).
+
+  # v13 — a question to the owner is decidable from its own text: plain words, an example,
+  # options with pros and cons, one recommendation. Written in English like every default;
+  # the agent asks in the language the owner speaks.
+
+  - name: "A question to the owner stands on its own: plain words, a concrete example, options with pros and cons, one recommendation"
+    severity: must
+    category: code
+    scope: project
+    description: |
+      When an agent needs a decision from the owner — the person who directs this project — the
+      question is written so that someone who has read nothing else can decide from it alone: not
+      the task it belongs to, not the code, not the last hour of the session. A question the owner
+      has to decode before answering has not been asked; it has been handed back.
+
+      ## Before asking: is it the owner's at all?
+
+      The owner decides the product: what it promises; who sees what; what is built and when, and
+      what is put off; what a person must do by hand; how much protection is given up for
+      convenience; money and time. Everything else — how to build it, which file, which name, which
+      test — the agent decides itself, writes the choice down where the work is recorded and
+      mentions it in the report.
+
+      A question whose answer follows from a decision the owner already made is not asked: follow
+      the decision. If you cannot say in one sentence why the choice is the owner's, it is not.
+      Ask WHETHER before WHERE or HOW: where to show something is premature while it is unsettled
+      that it should be built.
+
+      ## What the question contains, in this order
+
+      1. **The situation, in plain words**: what the thing is, what happens today, what goes wrong.
+         No internal name carries the meaning — no task or item ids, no "part 2", no entry ids, no
+         file or function names, no option numbers from an earlier message. A name that helps the
+         owner find something later follows the plain explanation, never replaces it.
+      2. **One concrete example** with a person, a machine and what they see: "Anna exports the
+         monthly report on her office laptop; the file opens empty, and nothing says why."
+      3. **What is already done**, so the question is only about what is left.
+      4. **Why this is the owner's decision**, in one sentence.
+      5. **The options, 2–4.** Each says what will exist afterwards as a person sees it — the
+         screen, the page, the behaviour — then its pros, its cons and its cost in plain terms: how
+         much work, what it adds to maintain. A pro or con rests on a measurement or a source where
+         one exists; a guess says it is a guess. "Not now — and when to come back" is an option
+         whenever it is a real one, with its own cost and trigger.
+      6. **The trade-off, in one sentence**: what we give up for what.
+      7. **The recommendation and its reason**, in plain words.
+      8. **What happens until the answer**: what the agent does meanwhile, so waiting blocks nothing.
+      9. **The question itself, last**, answerable with an option's letter.
+
+      Write in the language the owner speaks to you, in short sentences and plain words; translate
+      the template's headings too. One decision per question: several decisions are several
+      questions, each complete on its own. Ask in the chat and also write the question into the
+      knowledge entry where the decision belongs; it records the decision later.
+
+      ## Template
+
+      **Question: <one line, plain words>**
+      - **What happens.** …
+      - **Example.** <a person, a machine, what they see>
+      - **Already done.** …
+      - **Why it is yours to decide.** …
+      - **Options.**
+        - **A — <what will exist>.** What it looks like: … Pros: … Cons: … Cost: …
+        - **B — …**
+      - **Trade-off.** …
+      - **I recommend <letter>**, because …
+      - **Until you answer**, I …
+      - **Which do you choose: A, B or …?**
+
+      ## How to apply
+
+      Reread the question as the owner — someone who knows the product and has not seen this work.
+      Replace every name they would have to look up with what it means; add an example if none is
+      there; an option with no cons has not been thought through yet.
+
+      Grep-signature of violations: an item id, "part N", an entry id or a code name left
+      unexplained; options without pros and cons; a recommendation like "1 + 3" with no plain
+      reason; where or how asked before whether.
+
+      Why: a question with options, pros and cons still could not be answered — what was being
+      built, and why, lived in an item the owner had never opened. No gate checks this rule; the
+      owner's answer is the test.
+
+  # v17 — a delete is never scripted and never in bulk: one file per command, its full path
+  # written out, after looking at it. The one exception is a scratch copy the session made itself.
+
+  - name: Nothing is deleted by a script or in bulk — one file per command, named in full
+    severity: must
+    category: code
+    scope: project
+    description: |
+      Files and directories are deleted one at a time, each by a command of its own that names
+      its full path. Never delete from a script, and never in bulk. A delete cannot be undone, and
+      a working tree is shared: other sessions' uncommitted edits live in it and exist nowhere else.
+
+      ## Forbidden
+
+      1. **Deleting from a script or a program**: a shell script, a heredoc, a one-liner in any
+         language, a file-system call (`unlink`, `rmtree`, `remove`) run to clean up.
+      2. **Deleting in bulk**: a wildcard (`rm *.log`, `rm -rf dir/*`), a recursive delete of a
+         directory that holds work, `find … -delete` or `-exec rm`, `xargs rm`, a loop over paths,
+         `git clean`.
+      3. **A delete chained after another command**: `cmd; rm …` runs the delete even when `cmd`
+         failed and the state the delete assumed does not exist. A delete is never chained after,
+         or before, anything.
+      4. **Discarding uncommitted work in bulk**: `git checkout -- <dir>`, `git checkout .`,
+         `git restore <dir>`, `git reset --hard`, `git stash drop` / `clear`. They delete edits
+         that exist nowhere else.
+
+      ## Allowed
+
+      - One command, one file, its full path written out: `rm -- path/to/file`; an empty
+        directory: `rmdir -- path/to/dir`.
+      - Before it, look at the target: what it is, when it last changed, and whether it holds
+        changes that are not yours — `git status --short -- <path>`, read whole, never through
+        `head` or a filter that can drop the line that matters.
+      - Restoring one file you changed yourself, after `git diff -- <file>` shows only your change.
+      - **The one exception: a scratch directory this session created itself**, outside the
+        working tree, for its own verification (a copy of the tree, a build directory, a test
+        run's temporary directory). It may be removed whole, in a command of its own, by its full
+        literal path, with no wildcard and no variable: `rm -rf -- /full/path/to/scratch/copy-01`.
+
+      ## When something must go in bulk
+
+      Stop and tell the user what should be deleted and why — the list of paths and their sizes.
+      They delete it, or you delete it one path at a time after they agree.
+
+      ## Why
+
+      A scripted or bulk delete removes what its author never looked at. A cleanup `rm -rf`
+      chained with `;` after a command that failed deleted two directories mid-move; restoring them
+      from git reverted another session's uncommitted edits — an unfiltered `git status` would have
+      shown them, a truncated one did not.
+
+      Grep-signature of violations: `rm` with a wildcard, `-r` on a directory inside the working
+      tree, a variable or a command substitution; `rm` after `;`, `&&` or `||`; `find … -delete`;
+      `git clean`, `git reset --hard`, `git checkout -- <dir>` in a session's commands; a cleanup
+      function in a script.

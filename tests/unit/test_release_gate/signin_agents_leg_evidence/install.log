@@ -1,0 +1,6 @@
+[ok] Cursor: <work>/home/.cursor/mcp.json: the ai-council server written
+[ok] Amp: <work>/home/.config/amp/settings.json: the ai-council server written
+[ok] Devin (Desktop, formerly Windsurf, and CLI): <work>/home/.config/devin/mcp_config.json: the ai-council server written
+  - Cursor (directory <work>/home/.cursor): Council installed hooks, mcp
+  - Amp (directory <work>/home/.config/amp): Council installed hooks, mcp, skill, rules
+  - Devin (Desktop, formerly Windsurf, and CLI) (directory <work>/home/.config/devin): Council installed hooks, mcp, skill, rules

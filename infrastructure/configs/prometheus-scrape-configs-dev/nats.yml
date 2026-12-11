@@ -1,0 +1,19 @@
+# NATS scrape job — DEVELOPMENT ONLY.
+#
+# Mounted into /etc/prometheus/scrape-configs/ by docker-compose.override.yml,
+# beside the `nats-exporter` service that lives there. Both are excluded from
+# the distribution: `natsio/prometheus-nats-exporter` is not one of the images
+# the customer's approved list allows, so the shipped stack has neither the
+# exporter nor this job. Shipping the job alone would leave a permanently
+# unreachable target on every install.
+#
+# Nothing consumes these metrics — no dashboard in configs/grafana and no rule
+# in configs/prometheus-rules references a `gnatsd_*` series. The exporter is
+# kept for development because NATS is the event bus and a backlog is worth
+# seeing locally; in the shipped stack the same numbers are reachable from the
+# NATS monitoring endpoint directly (`nats:8222/varz`).
+scrape_configs:
+  - job_name: "nats"
+    static_configs:
+      - targets: ["nats-exporter:7777"]
+    metrics_path: /metrics

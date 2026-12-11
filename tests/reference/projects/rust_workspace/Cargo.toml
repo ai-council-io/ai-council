@@ -1,0 +1,7 @@
+[workspace]
+members = ["core", "cli"]
+resolver = "2"
+
+[workspace.dependencies]
+diesel = { version = "2", features = ["postgres"] }
+sea-orm = "1"

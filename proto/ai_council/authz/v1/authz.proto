@@ -1,0 +1,449 @@
+syntax = "proto3";
+
+package ai_council.authz.v1;
+
+import "ai_council/common/v1/types.proto";
+
+// Authorization service (RBAC + multi-tenancy, ADR-041).
+//
+// Owns companies, roles, memberships and permissions (database ``ai_council_authz``)
+// and answers access checks over gRPC; other services call it for the
+// decision "may this subject perform this action on this resource".
+//
+// The contract grows by roadmap phase:
+//   * Company CRUD ......................... phase 1.1.a (below)
+//   * CompanyMember CRUD (M:N) ............. phase 1.1.b
+//   * Role / permission CRUD .............. phase 2.1
+//   * CheckPermission / BatchCheckPermission /
+//     GetEffectivePermissions (resolution)  phase 2.2
+service AuthzService {
+  // Service information: logical name + contract version. A lightweight
+  // gRPC connectivity probe; kept as a version/connectivity probe.
+  rpc GetServiceInfo(GetServiceInfoRequest) returns (GetServiceInfoResponse);
+
+  // --- Companies (tenants) — ADR-041, phase 1.1.a ---
+
+  // Create a tenant company.
+  rpc CreateCompany(CreateCompanyRequest) returns (CreateCompanyResponse);
+
+  // Get a company by ID.
+  rpc GetCompany(GetCompanyRequest) returns (GetCompanyResponse);
+
+  // List companies (platform-wide view) with pagination.
+  rpc ListCompanies(ListCompaniesRequest) returns (ListCompaniesResponse);
+
+  // Update a company's fields (partial patch; empty strings leave a field unchanged).
+  rpc UpdateCompany(UpdateCompanyRequest) returns (UpdateCompanyResponse);
+
+  // Soft-delete a company: ``status='deleted'`` + ``deleted_at`` (data is
+  // kept; a cascading hard delete is a separate operation, phase 10.2).
+  rpc SoftDeleteCompany(SoftDeleteCompanyRequest) returns (SoftDeleteCompanyResponse);
+
+  // --- Company members (M:N user↔company) — ADR-041, phase 1.1.b ---
+
+  // Add a user to a company (or reactivate a previously removed
+  // membership). user_id is a by-value reference to ``users.id`` (state-service);
+  // the caller checks that it exists (gateway, phase 1.5).
+  rpc AddCompanyMember(AddCompanyMemberRequest) returns (AddCompanyMemberResponse);
+
+  // Change a membership: the Company Manager flag and/or the status (active|suspended).
+  rpc UpdateCompanyMember(UpdateCompanyMemberRequest) returns (UpdateCompanyMemberResponse);
+
+  // Soft-remove a membership (``deleted_at``; data is kept).
+  rpc RemoveCompanyMember(RemoveCompanyMemberRequest) returns (RemoveCompanyMemberResponse);
+
+  // Members of a company.
+  rpc ListCompanyMembers(ListCompanyMembersRequest) returns (ListCompanyMembersResponse);
+
+  // Companies the user belongs to (for GET /companies and the membership
+  // in the JWT, phase 1.5). Returns the company + manager flag + membership status.
+  rpc ListCompaniesForUser(ListCompaniesForUserRequest) returns (ListCompaniesForUserResponse);
+
+  // --- Permission resolution — ADR-041, phase 2.2 ---
+
+  // May the subject perform the action on the resource (lattice deny-override).
+  rpc CheckPermission(CheckPermissionRequest) returns (CheckPermissionResponse);
+
+  // Batch check of a set of (resource, action) pairs for one subject — for a UI
+  // that needs the visibility of many features in one call.
+  rpc BatchCheckPermission(BatchCheckPermissionRequest) returns (BatchCheckPermissionResponse);
+
+  // The subject's effective permissions in a company — the frontend/MCP load them once
+  // and filter locally (menu rendering).
+  rpc GetEffectivePermissions(GetEffectivePermissionsRequest) returns (GetEffectivePermissionsResponse);
+
+  // --- Role CRUD — ADR-041, phase 6.1 (admin/manager tooling) ---
+
+  rpc CreateRole(CreateRoleRequest) returns (CreateRoleResponse);
+  rpc ListRoles(ListRolesRequest) returns (ListRolesResponse);
+  rpc UpdateRole(UpdateRoleRequest) returns (UpdateRoleResponse);
+  rpc SoftDeleteRole(SoftDeleteRoleRequest) returns (SoftDeleteRoleResponse);
+  // Soft-delete every project-scoped role of one project inside one company
+  // (ADR-045). Used when a project moves to another company: the source
+  // company's project-scoped roles (and their grants/assignments) are dropped
+  // so old-company members lose visibility and no orphaned grant lingers.
+  // Global/system roles are never touched. Idempotent; returns how many roles
+  // were removed.
+  rpc PurgeProjectRoles(PurgeProjectRolesRequest)
+      returns (PurgeProjectRolesResponse);
+
+  // --- Permission matrix — tri-state cells (allow=1 / deny=0 / absent=undefined) ---
+
+  // Upsert one (resource, action) cell for a role.
+  rpc SetPermission(SetPermissionRequest) returns (SetPermissionResponse);
+  // Clear a cell (return it to ``undefined``).
+  rpc DeletePermission(DeletePermissionRequest) returns (DeletePermissionResponse);
+  // Every grant of a role (for rendering the matrix).
+  rpc ListPermissions(ListPermissionsRequest) returns (ListPermissionsResponse);
+
+  // --- Role assignments (user ↔ role) ---
+
+  rpc AssignRole(AssignRoleRequest) returns (AssignRoleResponse);
+  rpc UnassignRole(UnassignRoleRequest) returns (UnassignRoleResponse);
+  // user_ids holding the role (for the role page).
+  rpc ListRoleMembers(ListRoleMembersRequest) returns (ListRoleMembersResponse);
+  // role_ids of the user in the company (for the user page).
+  rpc ListUserRoles(ListUserRolesRequest) returns (ListUserRolesResponse);
+}
+
+// Probe request — takes no parameters.
+message GetServiceInfoRequest {}
+
+message GetServiceInfoResponse {
+  // Logical service name (``authz-service``).
+  string service_name = 1;
+
+  // authz contract version (a semver string; bumped when this proto changes).
+  string contract_version = 2;
+}
+
+// A tenant company. Owns its projects/VMs/settings; no data is shared
+// between companies.
+message Company {
+  string id = 1;
+  string name = 2;
+  // Optional human-readable identifier (unique). Empty string =
+  // not set.
+  string slug = 3;
+  // "active" | "suspended" | "deleted".
+  string status = 4;
+  // UUID of the platform admin who created the company (empty string = unknown).
+  string created_by = 5;
+  ai_council.common.v1.Timestamp created_at = 6;
+  ai_council.common.v1.Timestamp updated_at = 7;
+  // Set on soft-delete; zero/unset otherwise.
+  ai_council.common.v1.Timestamp deleted_at = 8;
+  // ADR-041 phase 8.2: root filesystem prefix (relative to /projects) that members
+  // of this company may browse in "Create Project from disk". Empty string =
+  // no disk access (the tenant creates projects only from a forge). The platform admin
+  // browses all of /projects regardless of this field.
+  string disk_root = 9;
+}
+
+message CreateCompanyRequest {
+  string name = 1;
+  // Optional — an empty string means "no slug" (stored as NULL).
+  string slug = 2;
+  // Optional — UUID of the creator (the platform admin).
+  string created_by = 3;
+  // Optional — root filesystem prefix for disk browsing (ADR-041 phase 8.2).
+  string disk_root = 4;
+}
+message CreateCompanyResponse {
+  Company company = 1;
+}
+
+message GetCompanyRequest {
+  string id = 1;
+}
+message GetCompanyResponse {
+  Company company = 1;
+}
+
+message ListCompaniesRequest {
+  int32 offset = 1;
+  int32 limit = 2;
+  // Soft-deleted companies are excluded by default; true includes them.
+  bool include_deleted = 3;
+}
+message ListCompaniesResponse {
+  repeated Company companies = 1;
+  // Total number of companies matching the filter (for pagination).
+  int32 total = 2;
+}
+
+message UpdateCompanyRequest {
+  string id = 1;
+  // Partial patch: an empty string leaves the field unchanged.
+  string name = 2;
+  string slug = 3;
+  // One of "active" | "suspended" (use SoftDeleteCompany for "deleted").
+  string status = 4;
+  // ADR-041 phase 8.2: disk-root prefix. The field is optional to tell "leave as is"
+  // (None) from "clear" (empty string).
+  optional string disk_root = 5;
+  // ADR-041 phase 10.1.b: actor for authz_audit; the gateway stamps it from
+  // request.state.user_id.
+  string actor_user_id = 20;
+}
+message UpdateCompanyResponse {
+  Company company = 1;
+}
+
+message SoftDeleteCompanyRequest {
+  string id = 1;
+  string actor_user_id = 20;  // ADR-041 phase 10.1.b: audit actor (gateway-stamped).
+}
+message SoftDeleteCompanyResponse {
+  Company company = 1;
+}
+
+// A user's membership in a company (M:N).
+message CompanyMember {
+  string id = 1;
+  string company_id = 2;
+  // User UUID (a by-value reference to ``users.id`` in state-service).
+  string user_id = 3;
+  // Company Manager — full control inside their own company (ADR-041).
+  bool is_company_manager = 4;
+  // "active" | "suspended".
+  string status = 5;
+  ai_council.common.v1.Timestamp created_at = 6;
+  // Set on soft-remove; zero/unset for an active membership.
+  ai_council.common.v1.Timestamp deleted_at = 7;
+}
+
+// A company + the user's role in it (for ListCompaniesForUser).
+message CompanyMembershipView {
+  Company company = 1;
+  bool is_company_manager = 2;
+  // Membership status: "active" | "suspended".
+  string member_status = 3;
+}
+
+message AddCompanyMemberRequest {
+  string company_id = 1;
+  string user_id = 2;
+  bool is_company_manager = 3;
+  string actor_user_id = 20;  // ADR-041 phase 10.1.b: audit actor (gateway-stamped).
+}
+message AddCompanyMemberResponse {
+  CompanyMember member = 1;
+}
+
+message UpdateCompanyMemberRequest {
+  string company_id = 1;
+  string user_id = 2;
+  // Explicit presence: when absent, the manager flag is not changed.
+  optional bool is_company_manager = 3;
+  // One of "active" | "suspended"; an empty string leaves the status unchanged.
+  string status = 4;
+  string actor_user_id = 20;  // ADR-041 phase 10.1.b: audit actor (gateway-stamped).
+}
+message UpdateCompanyMemberResponse {
+  CompanyMember member = 1;
+}
+
+message RemoveCompanyMemberRequest {
+  string company_id = 1;
+  string user_id = 2;
+  string actor_user_id = 20;  // ADR-041 phase 10.1.b: audit actor (gateway-stamped).
+}
+message RemoveCompanyMemberResponse {
+  CompanyMember member = 1;
+}
+
+message ListCompanyMembersRequest {
+  string company_id = 1;
+  // Soft-removed memberships are excluded by default; true includes them.
+  bool include_removed = 2;
+}
+message ListCompanyMembersResponse {
+  repeated CompanyMember members = 1;
+}
+
+message ListCompaniesForUserRequest {
+  string user_id = 1;
+  // Soft-removed memberships are excluded by default; true includes them.
+  bool include_removed = 2;
+}
+message ListCompaniesForUserResponse {
+  repeated CompanyMembershipView memberships = 1;
+}
+
+// Address of the resource + action being checked.
+message PermissionCheck {
+  // project_feature | settings | vm | project_create | (extensible).
+  string resource_type = 1;
+  // project_id | vm_id | '*' (wildcard) | '' (not applicable, e.g. settings).
+  string scope_id = 2;
+  // sub-feature (code|knowledge|user_management|disk…); '' if the resource has none.
+  string feature = 3;
+  // view | edit | run | … (open-ended string).
+  string action = 4;
+}
+
+message CheckPermissionRequest {
+  string user_id = 1;
+  string company_id = 2;
+  PermissionCheck check = 3;
+  // Platform super-admin flag — the gateway sets it from the role in the token
+  // (authz does not know the global role). true → ALLOW immediately.
+  bool is_platform_admin = 4;
+  // Resource owner flag (e.g. the project's creator) — the gateway sets it from
+  // state-service. true → ALLOW (project-scoped bypass).
+  bool is_resource_owner = 5;
+}
+message CheckPermissionResponse {
+  bool allowed = 1;
+}
+
+message BatchCheckPermissionRequest {
+  string user_id = 1;
+  string company_id = 2;
+  bool is_platform_admin = 3;
+  repeated PermissionCheck checks = 4;
+}
+message BatchCheckPermissionResponse {
+  // One bool per check, in input order.
+  repeated bool allowed = 1;
+}
+
+message GetEffectivePermissionsRequest {
+  string user_id = 1;
+  string company_id = 2;
+}
+// One effective permission (for rendering the UI).
+message EffectivePermission {
+  string resource_type = 1;
+  string scope_id = 2;
+  string feature = 3;
+  string action = 4;
+  // true = allow, false = deny.
+  bool allow = 5;
+}
+message GetEffectivePermissionsResponse {
+  bool is_company_manager = 1;
+  repeated EffectivePermission permissions = 2;
+  // owner_project_ids is NOT returned by authz (it is state-service data) —
+  // the gateway combines it with project ownership on its side.
+  // access_enabled = membership is active AND the company is active. When false (removed
+  // from the company / company suspended/deleted), the gateway must refuse BEFORE any
+  // bypass (owner/manager), otherwise an owner/manager breaks through a tenant freeze.
+  bool access_enabled = 3;
+}
+
+// --- Role / Permission entities (ADR-041, phase 6.1) ---
+
+message Role {
+  string id = 1;
+  string company_id = 2;
+  string name = 3;
+  string description = 4;
+  // System roles (e.g. "Full Access") are admin-managed; the UI may forbid
+  // renaming/deleting them.
+  bool is_system = 5;
+  ai_council.common.v1.Timestamp created_at = 6;
+  ai_council.common.v1.Timestamp updated_at = 7;
+  // Project this role is tied to; its grants auto-scope to that project.
+  // '' (empty) = global (company-wide) role, e.g. "Full Access" (ADR-041 phase 6.2).
+  string project_id = 8;
+}
+
+message Permission {
+  string id = 1;
+  string role_id = 2;
+  string resource_type = 3;  // project_feature | settings | project_create | vm
+  string scope_id = 4;       // project_id | '*' | '' (settings)
+  string feature = 5;
+  string action = 6;         // view | edit | create | ...
+  int32 effect = 7;          // 1 = allow, 0 = deny
+}
+
+message CreateRoleRequest {
+  string company_id = 1;
+  string name = 2;
+  string description = 3;
+  // Tie the role to a project (its grants auto-scope to it); '' = global role.
+  string project_id = 4;
+  string actor_user_id = 20;  // ADR-041 phase 10.1.b: audit actor (gateway-stamped).
+}
+message CreateRoleResponse { Role role = 1; }
+
+message ListRolesRequest {
+  string company_id = 1;
+  bool include_deleted = 2;
+}
+message ListRolesResponse { repeated Role roles = 1; }
+
+message UpdateRoleRequest {
+  string role_id = 1;
+  // Empty string = unchanged (proto3 has no field presence here by design).
+  string name = 2;
+  string description = 3;
+  string actor_user_id = 20;  // ADR-041 phase 10.1.b: audit actor (gateway-stamped).
+}
+message UpdateRoleResponse { Role role = 1; }
+
+message SoftDeleteRoleRequest {
+  string role_id = 1;
+  string actor_user_id = 20;  // ADR-041 phase 10.1.b: audit actor (gateway-stamped).
+}
+message SoftDeleteRoleResponse { Role role = 1; }
+
+message PurgeProjectRolesRequest {
+  string company_id = 1;
+  string project_id = 2;
+  string actor_user_id = 20;  // ADR-041 phase 10.1.b: audit actor (gateway-stamped).
+}
+message PurgeProjectRolesResponse {
+  // Number of project-scoped roles soft-deleted by this call.
+  int32 removed_count = 1;
+}
+
+message SetPermissionRequest {
+  string role_id = 1;
+  string resource_type = 2;
+  string scope_id = 3;
+  string feature = 4;
+  string action = 5;
+  int32 effect = 6;  // 1 = allow, 0 = deny
+  string actor_user_id = 20;  // ADR-041 phase 10.1.b: audit actor (gateway-stamped).
+}
+message SetPermissionResponse { Permission permission = 1; }
+
+message DeletePermissionRequest {
+  string role_id = 1;
+  string resource_type = 2;
+  string scope_id = 3;
+  string feature = 4;
+  string action = 5;
+  string actor_user_id = 20;  // ADR-041 phase 10.1.b: audit actor (gateway-stamped).
+}
+message DeletePermissionResponse { bool deleted = 1; }
+
+message ListPermissionsRequest { string role_id = 1; }
+message ListPermissionsResponse { repeated Permission permissions = 1; }
+
+message AssignRoleRequest {
+  string role_id = 1;
+  string user_id = 2;
+  string actor_user_id = 20;  // ADR-041 phase 10.1.b: audit actor (gateway-stamped).
+}
+message AssignRoleResponse {}
+
+message UnassignRoleRequest {
+  string role_id = 1;
+  string user_id = 2;
+  string actor_user_id = 20;  // ADR-041 phase 10.1.b: audit actor (gateway-stamped).
+}
+message UnassignRoleResponse { bool removed = 1; }
+
+message ListRoleMembersRequest { string role_id = 1; }
+message ListRoleMembersResponse { repeated string user_ids = 1; }
+
+message ListUserRolesRequest {
+  string user_id = 1;
+  string company_id = 2;
+}
+message ListUserRolesResponse { repeated string role_ids = 1; }

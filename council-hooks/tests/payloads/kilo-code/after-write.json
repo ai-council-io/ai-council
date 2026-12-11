@@ -1,0 +1,16 @@
+{
+  "hook_event_name": "tool.execute.after",
+  "session_id": "ses_dc84391f9ffer7AHDpPWnS3VuS",
+  "cwd": "/work",
+  "event": {
+    "tool": "write",
+    "sessionID": "ses_dc84391f9ffer7AHDpPWnS3VuS",
+    "callID": "call_1",
+    "args": {
+      "filePath": "new.md",
+      "content": "hello\n"
+    },
+    "title": "work/new.md",
+    "output": "Wrote file successfully."
+  }
+}

@@ -1,0 +1,60 @@
+# Executable gate for the schedule-liveness alert. Run every case file in this
+# directory with:
+#
+#   bash scripts/run-tests.sh e2e      (the alert leg runs first, offline)
+#   uv run pytest tests/unit/test_infrastructure/test_alert_rules_pass_promtool.py
+#
+# Cases live outside ../prometheus-rules because Prometheus loads that directory
+# with a glob and would try to parse a test file as a rule file.
+rule_files:
+  - ../prometheus-rules/schedules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # 1. THE MEASURED OUTAGE. A schedule whose next action has been due for an hour and stays
+  #    due — which is what nineteen days of not firing looks like from outside.
+  - interval: 1m
+    input_series:
+      - series: 'ai_council_temporal_schedule_overdue_seconds{schedule_id="rollup-knowledge-access"}'
+        values: '3600+60x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: TemporalScheduleNotFiring
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              schedule_id: rollup-knowledge-access
+            exp_annotations:
+              summary: "Temporal schedule rollup-knowledge-access is not firing"
+              description: >-
+                Its next action has been due for 1h 30m 0s and has not run. A schedule can
+                stop permanently: Temporal creates a timer task only for the earliest pending
+                timer, so one lost task blocks every later one and the schedule never re-arms.
+                Deleting and recreating it is what clears that state — the orchestrator
+                recreates every schedule from code on startup. Do NOT diagnose with `temporal
+                schedule describe`: it signals the scheduler workflow and makes it act, which
+                repairs the symptom and hides the fault.
+
+  # 2. THE CONTROL. A healthy schedule publishes 0 and must raise nothing — without this an
+  #    alert that fires unconditionally would pass test 1.
+  - interval: 1m
+    input_series:
+      - series: 'ai_council_temporal_schedule_overdue_seconds{schedule_id="healthy"}'
+        values: '0+0x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: TemporalScheduleNotFiring
+        exp_alerts: []
+
+  # 3. THE SECOND CONTROL, and the one that decides the threshold. A schedule momentarily
+  #    late — the gap between its scheduled instant and the scheduler acting — must not
+  #    alarm, or the channel fills with noise and stops being read.
+  - interval: 1m
+    input_series:
+      - series: 'ai_council_temporal_schedule_overdue_seconds{schedule_id="just-late"}'
+        values: '60 120 180 0 60 120 0 60 0 30 0 60 0 0 0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: TemporalScheduleNotFiring
+        exp_alerts: []

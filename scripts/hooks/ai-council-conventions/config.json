@@ -1,0 +1,20 @@
+{
+  "api_url": "http://localhost:8000",
+  "mcp_url": "http://localhost:8090/mcp",
+  "timeout": 5,
+  "connect_timeout": 2,
+  "retries": 5,
+  "retry_delay": 1,
+  "api_token": "",
+  "exclude_patterns": "node_modules|\\.git/|__pycache__|\\.pyc$|\\.lock$|\\.min\\.|\\.map$",
+  "reanalyze_dedup_seconds": 10,
+  "reanalyze_enabled": true,
+  "batch_debounce_minutes": 5,
+  "projects": {},
+  "self_update_enabled": true,
+  "kb_gate_enabled": true,
+  "kb_gate_max_denials": 3,
+  "recall_enabled": true,
+  "recall_threshold": 5,
+  "recall_depth": 5
+}

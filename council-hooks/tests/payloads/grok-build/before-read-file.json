@@ -1,0 +1,24 @@
+{
+ "hookEventName": "pre_tool_use",
+ "sessionId": "01a2049c-86a3-7b61-97cd-df933e11d798",
+ "cwd": "/work",
+ "workspaceRoot": "/work",
+ "timestamp": "2026-11-22T18:54:57.057288274+00:00",
+ "transcriptPath": "/home/.grok/sessions/%2Fwork/01a2049c-86a3-7b61-97cd-df933e11d798/updates.jsonl",
+ "permissionMode": "bypassPermissions",
+ "toolName": "read_file",
+ "toolUseId": "toolu_0005",
+ "toolInput": {
+  "target_file": "probe.txt"
+ },
+ "toolInputTruncated": false,
+ "hook_event_name": "PreToolUse",
+ "session_id": "01a2049c-86a3-7b61-97cd-df933e11d798",
+ "transcript_path": "/home/.grok/sessions/%2Fwork/01a2049c-86a3-7b61-97cd-df933e11d798/updates.jsonl",
+ "permission_mode": "bypassPermissions",
+ "tool_name": "read_file",
+ "tool_input": {
+  "target_file": "probe.txt"
+ },
+ "tool_use_id": "toolu_0005"
+}

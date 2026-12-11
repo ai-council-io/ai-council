@@ -1,0 +1,8 @@
+{
+    "name": "test/bookshop",
+    "autoload": {
+        "psr-4": {
+            "Bookshop\\": "src/"
+        }
+    }
+}

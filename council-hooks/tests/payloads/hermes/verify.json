@@ -1,0 +1,20 @@
+{
+ "hook_event_name": "pre_verify",
+ "tool_name": null,
+ "tool_input": null,
+ "session_id": "local-e6447d91bbcdd4b898ec6b3ea002ac417a6d4afae0cc9a3f31943eae7fe7f158",
+ "cwd": "/opt/hermes-agent",
+ "profile": "default",
+ "extra": {
+  "platform": "cli",
+  "model": "fake-model",
+  "coding": false,
+  "attempt": 0,
+  "final_response": "all four done",
+  "changed_paths": [
+   "/work/notes.md"
+  ],
+  "telemetry_schema_version": "hermes.observer.v1",
+  "kanban_task_id": ""
+ }
+}

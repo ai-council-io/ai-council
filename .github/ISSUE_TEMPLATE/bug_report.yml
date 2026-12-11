@@ -1,0 +1,56 @@
+name: Bug report
+description: Something in AI Council does not work as described.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        To report a security vulnerability, do not open an issue: follow SECURITY.md.
+  - type: input
+    id: release
+    attributes:
+      label: Release
+      description: The release of AI Council, as passed to `scripts/quickstart.sh --tag`.
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Where it happens
+      options:
+        - Installation or upgrade
+        - Project analysis
+        - Web interface
+        - MCP server or hooks in a coding agent
+        - AI chat
+        - Workspace tasks
+        - Knowledge base or knowledge review
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What you did, step by step, from a state someone else can reach.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead
+      description: Paste error messages and log lines as text. Remove tokens, passwords and private addresses.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system, Docker and Docker Compose versions, memory and CPU of the machine.

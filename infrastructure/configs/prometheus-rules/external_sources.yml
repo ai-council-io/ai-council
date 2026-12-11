@@ -1,0 +1,67 @@
+# "AI Council is connected to an external analyzer, and the connection does not work."
+#
+# Measured 2026-09-17 on production: SonarQube's volumes had been recreated on 2026-08-28,
+# the token Council held was minted by the instance that no longer existed, and EVERY scan
+# and pull for three weeks answered HTTP 401 at /api/v2/analysis/version. Each analysis ended
+# "completed with errors" and System Health read "Nothing is firing" the whole time: the
+# probe that would have said UNAUTHORIZED existed, but only behind a Test connection button.
+#
+# analysis-worker now runs that same probe — same endpoint, same stored token — every five
+# minutes (analysis_worker/source_health.py, ADR-094) and exports the verdict as a label.
+# Two things it deliberately does NOT export, and these rules rely on both:
+#   * a source whose stored connection could not be READ gets no verdict series at all
+#     ("could not look" is not a verdict), and its probe timestamp stops advancing;
+#   * a source this stack does not ship and nobody connected has no series either.
+#
+# WHAT THESE RULES DO NOT SEE, first, because a quiet page will be read as a healthy one:
+#   * a token SonarQube accepts while a scan still fails later (a build error, a compute-engine
+#     failure) — that cause is in the analysis job's own record;
+#   * the first 15 minutes of a failure: a SonarQube restarting during a deploy is not paged;
+#   * an external SonarQube that is healthy for Council but serves a different project key.
+groups:
+  - name: external-sources
+    interval: 1m
+    rules:
+      # `max by` + `unless`: analysis-worker runs two replicas, each probing on its own. A verdict
+      # both agree on pages; one replica still saying UP while the other does not is a moment of
+      # disagreement (a probe mid-restart), not an outage (case 3 in the tests).
+      - alert: ExternalAnalysisSourceNotOperational
+        expr: >-
+          max by (source, verdict) (ai_council_external_source_verdict{verdict!="UP"} == 1)
+          unless on (source)
+          max by (source) (ai_council_external_source_verdict{verdict="UP"} == 1)
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'The {{ $labels.source }} analysis source is not working ({{ $labels.verdict }})'
+          description: >-
+            AI Council's own probe of {{ $labels.source }} answered {{ $labels.verdict }}, so every
+            scan and every pull of that analyzer fails and analyses finish without its findings.
+            {{ if eq $labels.verdict "UNAUTHORIZED" }}The server rejects the token AI Council holds —
+            typically the analyzer's data was reset and the token died with it. Redeploy
+            (scripts/deploy-stack.sh, or the offline bundle's upgrade): the stack's provisioning step mints a
+            new one.{{ else if eq $labels.verdict "NOT_CONFIGURED" }}This stack ships {{ $labels.source }} but AI Council holds no
+            connection to it. Redeploy: the stack's provisioning step connects it.{{ else if eq $labels.verdict "DB_MIGRATION_NEEDED" }}The server was upgraded and waits for its database
+            migration: Settings -> Analysis Sources offers "Run database migration" (back up first).{{ else }}Settings -> Analysis Sources -> Test connection shows the full message.{{ end }}
+            Details and recipes: the troubleshooting guide, under this alert's name.
+
+      # The probe never ran to a verdict for a SonarQube this stack SHIPS — its connection store
+      # is unreadable, or analysis-worker is not probing at all. Without this rule the first rule
+      # would stay silent through exactly that, because an unmeasured source has no verdict.
+      - alert: ExternalAnalysisSourceNotJudged
+        expr: >-
+          max by (source) (ai_council_external_source_bundled == 1)
+          unless on (source)
+          (time() - max by (source) (ai_council_external_source_probe_timestamp_seconds) < 1800)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Nobody has been able to check the bundled {{ $labels.source }} for 30 minutes'
+          description: >-
+            This stack ships {{ $labels.source }}, but analysis-worker has not reached a verdict about
+            it for at least 30 minutes, so the "not working" alert cannot fire even if it is broken.
+            Usually the stored connection cannot be read (state-service down, or
+            AI_COUNCIL_TOKEN_ENCRYPTION_KEYS cannot decrypt it): see
+            `docker compose logs analysis-worker | grep "source health"`.

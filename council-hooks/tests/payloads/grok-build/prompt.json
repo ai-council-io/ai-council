@@ -1,0 +1,15 @@
+{
+ "hookEventName": "user_prompt_submit",
+ "sessionId": "01a2049c-86a3-7b61-97cd-df933e11d798",
+ "cwd": "/work",
+ "workspaceRoot": "/work",
+ "timestamp": "2026-11-22T18:54:56.827605660+00:00",
+ "transcriptPath": "/home/.grok/sessions/%2Fwork/01a2049c-86a3-7b61-97cd-df933e11d798/updates.jsonl",
+ "promptId": "d0da009c-7c1c-4a7d-956b-a217fe095626",
+ "permissionMode": "bypassPermissions",
+ "prompt": "go",
+ "hook_event_name": "UserPromptSubmit",
+ "session_id": "01a2049c-86a3-7b61-97cd-df933e11d798",
+ "transcript_path": "/home/.grok/sessions/%2Fwork/01a2049c-86a3-7b61-97cd-df933e11d798/updates.jsonl",
+ "permission_mode": "bypassPermissions"
+}

@@ -1,0 +1,1 @@
+{"hook_event_name":"tools/pre-execute","session_id":"session-7ffe1b7f-e7be-491d-85e8-bdab8fd2db30","cwd":"/work","event":{"name":"read","arguments":{"file_path":"b.txt"},"callId":"toolu_2"}}

@@ -1,0 +1,10 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "/work/home/.qwen/projects/-tmp-claude-1000--home-user-projects-ai-council-00000000-0000-4000-8000-000000000002-scratchpad-qwen-probe-run2-cwd/chats/00000000-0000-4000-8000-000000000001.jsonl",
+  "cwd": "/work/cwd",
+  "hook_event_name": "UserPromptSubmit",
+  "timestamp": "2026-11-18T05:43:52.547Z",
+  "permission_mode": "yolo",
+  "prompt_id": "00000000-0000-4000-8000-000000000001########0",
+  "prompt": ""
+}

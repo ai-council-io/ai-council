@@ -1,0 +1,180 @@
+@import "tailwindcss";
+@plugin "@tailwindcss/typography";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-background: oklch(1 0 0);
+  --color-foreground: oklch(0.145 0 0);
+  --color-card: oklch(1 0 0);
+  --color-card-foreground: oklch(0.145 0 0);
+  --color-popover: oklch(1 0 0);
+  --color-popover-foreground: oklch(0.145 0 0);
+  --color-primary: oklch(0.205 0.042 265.755);
+  --color-primary-foreground: oklch(0.985 0 0);
+  --color-secondary: oklch(0.97 0 0);
+  --color-secondary-foreground: oklch(0.205 0 0);
+  --color-muted: oklch(0.97 0 0);
+  --color-muted-foreground: oklch(0.556 0 0);
+  --color-accent: oklch(0.97 0 0);
+  --color-accent-foreground: oklch(0.205 0 0);
+  /* Danger has TWO roles and needs two tokens (AF-78).
+   *
+   * `destructive` is the danger COLOUR — text, borders, and the `/5…/20` tints built
+   * from it. `destructive-surface` is the solid danger BACKGROUND a button or badge
+   * paints, with `destructive-surface-foreground` written on top of it.
+   *
+   * They were one token, carrying shadcn's older dark palette where `--destructive` is a
+   * button background. As a TEXT colour in dark mode that value scored 1.97:1 on a card
+   * — and 174 `text-destructive` usages across 81 files inherited it, which is why this
+   * is a token change and not 174 `dark:` patches. The destructive button was no better:
+   * a red foreground on a dark-red background, 2.63:1. */
+  --color-destructive: oklch(0.577 0.245 27.325);
+  --color-destructive-surface: oklch(0.577 0.245 27.325);
+  --color-destructive-surface-foreground: oklch(0.985 0 0);
+  /* Kept as an alias so shadcn components generated later keep working; prefer
+   * `destructive-surface-foreground`, which says which surface it sits on. */
+  --color-destructive-foreground: oklch(0.985 0 0);
+  --color-border: oklch(0.922 0 0);
+  --color-input: oklch(0.922 0 0);
+  --color-ring: oklch(0.708 0.165 254.624);
+  --color-chart-1: oklch(0.646 0.222 41.116);
+  --color-chart-2: oklch(0.6 0.118 184.704);
+  --color-chart-3: oklch(0.398 0.07 227.392);
+  --color-chart-4: oklch(0.828 0.189 84.429);
+  --color-chart-5: oklch(0.769 0.188 70.08);
+  --color-sidebar: oklch(0.985 0 0);
+  --color-sidebar-foreground: oklch(0.145 0 0);
+  --color-sidebar-primary: oklch(0.205 0.042 265.755);
+  --color-sidebar-primary-foreground: oklch(0.985 0 0);
+  --color-sidebar-accent: oklch(0.97 0 0);
+  --color-sidebar-accent-foreground: oklch(0.205 0 0);
+  --color-sidebar-border: oklch(0.922 0 0);
+  --color-sidebar-ring: oklch(0.708 0.165 254.624);
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.75rem;
+}
+
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-border);
+  }
+  html {
+    overflow: hidden;
+    overscroll-behavior: none;
+    /* Native controls (radio, checkbox, a <select>'s popup, scrollbars) are drawn by the
+     * browser in the page's colour SCHEME, not in its tokens. The theme is a class, so the
+     * scheme has to follow it by hand: without this a dark page drew light native radios —
+     * an unchecked one a solid white disc that read as "chosen" (ADR-165, measured on
+     * Settings > Code review). `.dark` below switches it. */
+    color-scheme: light;
+  }
+  body {
+    @apply bg-background text-foreground;
+    overflow: hidden;
+    /* The frame scrolls inside <main>; a rubber-band pull on the document would drag the header
+     * under the phone's status bar. */
+    overscroll-behavior: none;
+    font-family: system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+/* Under 16 px iOS zooms the page into a field on focus and leaves it zoomed (measured 2026-10-21:
+ * every <select> and multi-line field of the app was 12–14 px on a phone). One rule instead of a
+ * class on each field: it stands outside the cascade layers, so it outranks the `text-sm` /
+ * `text-xs` utilities a field carries — and only below md, where the desktop sizes stay. */
+@media (max-width: 767px) {
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color']),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+.dark {
+  color-scheme: dark;
+  --color-background: oklch(0.145 0 0);
+  --color-foreground: oklch(0.985 0 0);
+  --color-card: oklch(0.145 0 0);
+  --color-card-foreground: oklch(0.985 0 0);
+  --color-popover: oklch(0.145 0 0);
+  --color-popover-foreground: oklch(0.985 0 0);
+  --color-primary: oklch(0.985 0 0);
+  --color-primary-foreground: oklch(0.205 0.042 265.755);
+  --color-secondary: oklch(0.269 0 0);
+  --color-secondary-foreground: oklch(0.985 0 0);
+  --color-muted: oklch(0.269 0 0);
+  --color-muted-foreground: oklch(0.708 0 0);
+  --color-accent: oklch(0.269 0 0);
+  --color-accent-foreground: oklch(0.985 0 0);
+  /* Legible as TEXT here: 6.84:1 on the card, against 1.97:1 before. The tints
+   * (`bg-destructive/10`, `border-destructive/40`) come out of the same value and stop
+   * being invisible on a near-black background as a side effect. */
+  --color-destructive: oklch(0.704 0.191 22.216);
+  /* The button keeps exactly the colour it had — this is the value that used to be
+   * `--color-destructive` — so nothing about the destructive button's look changes
+   * except that its label becomes readable: 9.63:1 instead of 2.63:1. */
+  --color-destructive-surface: oklch(0.396 0.141 25.723);
+  --color-destructive-surface-foreground: oklch(0.985 0 0);
+  --color-destructive-foreground: oklch(0.985 0 0);
+  --color-border: oklch(0.269 0 0);
+  --color-input: oklch(0.269 0 0);
+  --color-ring: oklch(0.551 0.027 264.364);
+  --color-chart-1: oklch(0.488 0.243 264.376);
+  --color-chart-2: oklch(0.696 0.17 162.48);
+  --color-chart-3: oklch(0.769 0.188 70.08);
+  --color-chart-4: oklch(0.627 0.265 303.9);
+  --color-chart-5: oklch(0.645 0.246 16.439);
+  --color-sidebar: oklch(0.175 0 0);
+  --color-sidebar-foreground: oklch(0.985 0 0);
+  --color-sidebar-primary: oklch(0.488 0.243 264.376);
+  --color-sidebar-primary-foreground: oklch(0.985 0 0);
+  --color-sidebar-accent: oklch(0.269 0 0);
+  --color-sidebar-accent-foreground: oklch(0.985 0 0);
+  --color-sidebar-border: oklch(0.269 0 0);
+  --color-sidebar-ring: oklch(0.551 0.027 264.364);
+}
+
+/* --------------------------------------------------------------------------
+   Typography plugin (@tailwindcss/typography) — bind `prose` colors to the
+   app's design tokens instead of the plugin's default gray scale. The shared
+   <Markdown> component (src/components/common/Markdown.tsx) renders every
+   markdown surface (chat, knowledge, conventions, explain panels) with
+   `prose dark:prose-invert`; without these overrides headings/body/quotes
+   would use Tailwind gray and clash with the oklch theme. Tokens already
+   flip in `.dark`, so the base and invert variants point at the same vars —
+   the result reads correctly in both themes. Unlayered on purpose so it wins
+   over the plugin's layered defaults. Vars handled by the component's own
+   element overrides (links, code, tables) are omitted.
+   -------------------------------------------------------------------------- */
+.prose {
+  --tw-prose-body: var(--color-foreground);
+  --tw-prose-headings: var(--color-foreground);
+  --tw-prose-lead: var(--color-muted-foreground);
+  --tw-prose-bold: var(--color-foreground);
+  --tw-prose-counters: var(--color-muted-foreground);
+  --tw-prose-bullets: var(--color-muted-foreground);
+  --tw-prose-hr: var(--color-border);
+  --tw-prose-quotes: var(--color-foreground);
+  --tw-prose-quote-borders: var(--color-border);
+  --tw-prose-captions: var(--color-muted-foreground);
+
+  --tw-prose-invert-body: var(--color-foreground);
+  --tw-prose-invert-headings: var(--color-foreground);
+  --tw-prose-invert-lead: var(--color-muted-foreground);
+  --tw-prose-invert-bold: var(--color-foreground);
+  --tw-prose-invert-counters: var(--color-muted-foreground);
+  --tw-prose-invert-bullets: var(--color-muted-foreground);
+  --tw-prose-invert-hr: var(--color-border);
+  --tw-prose-invert-quotes: var(--color-foreground);
+  --tw-prose-invert-quote-borders: var(--color-border);
+  --tw-prose-invert-captions: var(--color-muted-foreground);
+}

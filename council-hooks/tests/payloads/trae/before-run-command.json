@@ -1,0 +1,14 @@
+{
+ "session_id": "0d4c5f8e-trae-session-from-the-docs",
+ "cwd": "/work/cwd",
+ "workspace_roots": [
+  "/work/cwd"
+ ],
+ "hook_event_name": "PreToolUse",
+ "tool_use_id": "toolcall-1",
+ "tool_name": "RunCommand",
+ "llm_tool_name": "RunCommand",
+ "tool_input": {
+  "command": "echo hi > out.txt"
+ }
+}

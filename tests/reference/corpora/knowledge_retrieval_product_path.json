@@ -1,0 +1,294 @@
+{
+  "name": "knowledge_retrieval_product_path",
+  "project": "a live stand, named by AI_COUNCIL_SWEEP_PROJECT_ID",
+  "_how_gold_is_named": "Each gold item is {fqn, title}. The fqn is the key: the knowledge part of the entry's fqn, without the project id, which is stable when an entry is retitled. The title is for the person reading this file — a `sources` row carries fqn / source / file_path / score and NO title, and a knowledge fqn is a hash. Until 2026-09-22 gold was a title alone (A `sources` row carries fqn / source / file_path / score and NO title, while a knowledge FQN is a hash. Naming gold by title keeps this file readable and reviewable by a person), and two of 21 went unresolved: one entry was retitled with an appended correction, the other merged into a broader one. The harness reports a stored title that differs from the one here as DRIFT, and an fqn the index does not hold as UNRESOLVED — only the second is an instrument failure.",
+  "_what_this_is_for": "Ranking the knowledge base on the PRODUCT path — `ask_question` end to end (routing, both retrieval halves, the assembler, RRF, merge, the token trim), not on a raw vector search. Run it with tests/integration/test_ask_question_product_path.py. AF-D2 asked for a corpus that exercises this path; every rank recorded below was measured on it.",
+  "_how_the_questions_were_written": "Domain vocabulary is allowed, the words of the gold entry's title are not — the same boundary knowledge_retrieval_live.json draws. Each question describes a SITUATION a developer would actually be in. 94 candidate questions were written and measured; the ones below were selected from that pool by their measured position, and every question in the `band` group additionally held its position across two trivial paraphrases.",
+  "_the_distribution_this_corpus_is_built_around": {
+    "measured": "94 freshly written questions on the product path, 2026-08-27",
+    "rank_1": "31 (33%)",
+    "band_2_4": "12 (13%)",
+    "ranks_5_15": "16 (17%)",
+    "no_gold_on_the_page": "35 (37%)",
+    "reading": "The path is BIMODAL, not continuous: a cosine floor plus a 15-row page make the middle thin. A corpus built only of band-2-4 questions would therefore sit in the least stable region and measure phrasing luck. This corpus is deliberately three-part instead."
+  },
+  "_kinds": {
+    "band": "Gold measured at ranks 2-4 AND held there under two paraphrases. Moves in BOTH directions, so these carry the reordering signal.",
+    "head": "Gold measured at rank 1. Can only fall — these detect a REGRESSION.",
+    "tail": "Gold measured as absent from the whole 15-row page. Can only rise — these detect an IMPROVEMENT, and they are where the headroom is (37% of all candidates landed here)."
+  },
+  "_the_tail_group_carries_its_own_positive_control": {
+    "why": "A `tail` question is only an improvement detector if its gold CAN be retrieved at all. Without this control, an unreachable entry and a hard question look identical, and the group would be dead weight presented as headroom.",
+    "how": "Each tail gold was asked again with a deliberately on-the-nose question built from the entry's own vocabulary — a control, not a corpus question.",
+    "measured_2026_08_27": "8 of 8 came back inside the page: ranks 1, 7, 1, 1, 1, 2, 1, 3.",
+    "reading": "Every tail entry is reachable. These questions miss because they are phrased in a developer's words rather than the entry's, which is exactly the gap the group exists to measure."
+  },
+  "_limits": [
+    "Every `measured_rank` below is a calibration against the index of 2026-08-27. It ages: re-measure before reading a movement as a retrieval change.",
+    "Rank is bounded by the product's own page (evidence_answer.MAX_SOURCES). A gold below it is indistinguishable from one never retrieved, so no k above that page may be reported.",
+    "All gold here has a Latin title, deliberately. Gold with a Cyrillic title is measured 1/4 findable against 7/8 for Latin on this path, so mixing them in would put the language boundary (AF-260) inside a retrieval-quality number.",
+    "The `tail` group cannot distinguish 'this question will never retrieve its gold' from 'retrieval has not improved yet'. That is the price of having an improvement detector at all, and it is why the group is named rather than blended in."
+  ],
+  "ks": [
+    1,
+    5,
+    10,
+    15
+  ],
+  "questions": [
+    {
+      "id": "q-authorship-by-grep",
+      "kind": "band",
+      "measured_rank": 3,
+      "question": "why do grep based provenance answers about authorship come out wrong",
+      "gold": [
+        {
+          "fqn": "knowledge/note/913b932eaa5242eba25291d752fd343e",
+          "title": "Matching a substring where a field was meant answers \"who did this\" with confidence and gets it wrong"
+        }
+      ]
+    },
+    {
+      "id": "q-workflow-silent-retry",
+      "kind": "band",
+      "measured_rank": 3,
+      "question": "a temporal workflow retries forever and reports no exception text, what class of mistake does that",
+      "gold": [
+        {
+          "fqn": "knowledge/note/021c891ca0a442d4abae25a8b1858920",
+          "title": "Wrong arity inside a Temporal workflow body: WorkflowFailureError timeout instead of TypeError, and pyright is the only instrument that names it"
+        }
+      ]
+    },
+    {
+      "id": "q-one-side-always-first",
+      "kind": "band",
+      "measured_rank": 2,
+      "question": "why did structural results always come first before we changed the ordering",
+      "gold": [
+        {
+          "fqn": "knowledge/decision/2590f3d4e9a4426c90870f8f00c62353",
+          "title": "The context assembler ranked a constant against a cosine — every graph chunk beat every vector chunk"
+        }
+      ]
+    },
+    {
+      "id": "q-parent-cost-per-pair",
+      "kind": "band",
+      "measured_rank": 3,
+      "question": "working out a branch parent costs three git processes per pair",
+      "gold": [
+        {
+          "fqn": "knowledge/decision/83461459446f441a97716e0696881e14",
+          "title": "Branch parent inference: quadratic cost, plus three ways its chains can loop (absorbed-branch, twins, siblings)"
+        }
+      ]
+    },
+    {
+      "id": "q-installer-skipped-gates",
+      "kind": "band",
+      "measured_rank": 4,
+      "question": "the installer skipped the storage checks so an operator never saw the refusal",
+      "gold": [
+        {
+          "fqn": "knowledge/changelog/91029ab502ea4df29f9a330da60e5cb1",
+          "title": "install.sh do_install ran no store gates — run_store_gates() now serves both paths, and the postgres-preflight refusal finally reaches the operator"
+        }
+      ]
+    },
+    {
+      "id": "q-extra-term-narrows",
+      "kind": "band",
+      "measured_rank": 4,
+      "question": "does adding a term to a query narrow the result set or widen it",
+      "gold": [
+        {
+          "fqn": "knowledge/decision/318070a49cd14341a21931535babb334",
+          "title": "A multi-word query is a conjunction: expansion widens positions, never the question (AF-30)"
+        }
+      ]
+    },
+    {
+      "id": "q-untracked-bound",
+      "kind": "head",
+      "measured_rank": 1,
+      "question": "how many untracked files may a change set carry before we cut it off",
+      "gold": [
+        {
+          "fqn": "knowledge/decision/ed41cb048fae4c3194d96af3fbadd009",
+          "title": "A working tree is not a change set — untracked expansion must be bounded, and its bound reported"
+        }
+      ]
+    },
+    {
+      "id": "q-worktree-ate-disk",
+      "kind": "head",
+      "measured_rank": 1,
+      "question": "a worktree left inside the container ate the stand's free space",
+      "gold": [
+        {
+          "fqn": "knowledge/decision/ee3d8b66cd4d454ca15b7f66e7609d38",
+          "title": "Stand disk leak: reclaim the worktree from inside the container before teardown"
+        }
+      ]
+    },
+    {
+      "id": "q-our-own-base-worst",
+      "kind": "head",
+      "measured_rank": 1,
+      "question": "our own project has the worst knowledge coverage of all the ones we host",
+      "gold": [
+        {
+          "fqn": "knowledge/decision/42e136dbbe0644c49ff73b78fcd8e29f",
+          "title": "Why ai_council's own knowledge base is the most degraded of 28 projects: the forge credential stops the workflow before Step 2.6"
+        }
+      ]
+    },
+    {
+      "id": "q-vm-disk-never-returned",
+      "kind": "head",
+      "measured_rank": 1,
+      "question": "the windows machine disk grew and never gave the space back to the host",
+      "gold": [
+        {
+          "fqn": "knowledge/note/aaaa519759c04750803c1c90d2bccb8a",
+          "title": "Windows scan VM disk: growing it live, and the discard ratchet that ate 39 GB of host space"
+        }
+      ]
+    },
+    {
+      "id": "q-annotation-lied",
+      "kind": "head",
+      "measured_rank": 1,
+      "question": "a helper annotated as a list of strings quietly returned integers and dicts",
+      "gold": [
+        {
+          "fqn": "knowledge/decision/eb5dde409c9147be8674ca5f465bc9fb",
+          "title": "json.loads yields Any, so a list[str] helper leaks ints and dicts — pyright is blind, a static sweep is blind, only executing both spellings sees it (AF-326)"
+        }
+      ]
+    },
+    {
+      "id": "q-author-lookup-empty",
+      "kind": "head",
+      "measured_rank": 1,
+      "question": "the author lookup for the export quietly returns an empty mapping",
+      "gold": [
+        {
+          "fqn": "knowledge/decision/apoc-on-mutation-export-uses-plain-cypher-via-graph-service-query-rpc",
+          "title": "T0.3 Export Pipeline Design: Cypher over APOC, author resolver degrade semantics, boto3 upload — with open items"
+        }
+      ],
+      "_gold_moved": "2026-09-22: the calibrated entry, 'Author resolver for APOC export degrades silently to empty dict', was merged into this one (its section 'Decision 2'), so the answer now lives here. measured_rank was recorded against the old, narrower entry and may drift."
+    },
+    {
+      "id": "q-merge-reversible",
+      "kind": "head",
+      "measured_rank": 1,
+      "question": "what gets written down so a combined entry can be pulled apart later",
+      "gold": [
+        {
+          "fqn": "knowledge/diagram/1348b0ad7ea549068484c583f71d8b4f",
+          "title": "What a merge writes down so it can be taken back, and the three refusals on the way out (AF-231, ADR-082)"
+        }
+      ]
+    },
+    {
+      "id": "q-second-body-lost",
+      "kind": "tail",
+      "measured_rank": null,
+      "question": "when two retrievers return the same identity, what happens to the second body",
+      "gold": [
+        {
+          "fqn": "knowledge/decision/0af3359e494a4e5aa38ea7d6419013a7",
+          "title": "Rank fusion may reorder and merge, but never delete — and the proto knew the shape before the code did"
+        }
+      ]
+    },
+    {
+      "id": "q-model-on-the-path",
+      "kind": "tail",
+      "measured_rank": null,
+      "question": "does the product call a language model when answering a question",
+      "gold": [
+        {
+          "fqn": "knowledge/decision/00d2dd82276340368a2a4bdb64eed701",
+          "title": "Council synthesizes nothing: the API-key LLM substrate was removed, not repaired (ADR-072)"
+        }
+      ]
+    },
+    {
+      "id": "q-typecheck-minutes",
+      "kind": "tail",
+      "measured_rank": null,
+      "question": "the type check takes tens of minutes instead of seconds, what causes that",
+      "gold": [
+        {
+          "fqn": "knowledge/note/7f85de6287d248d285f6c94555275d5e",
+          "title": "Pyright took 40+ min: dist/ kit venv joined the analysis set; uv run pyright hangs on the uv lock [БАЗЛАЙН ПРЕДУПРЕЖДЕНИЙ В ТЕЛЕ УСТАРЕЛ ДВАЖДЫ — 43, потом 69/66; на 2026-09-11 это 0 errors, 0 warnings, см. knowledge/decision/42ab142c955a49ca820d20b4067ae4ca. Про ВРЕМЯ прогона и uv-лок запись верна]"
+        }
+      ],
+      "_gold_renamed": "2026-09-22: the same entry, with a correction appended to its title since calibration. Found by the title key going unresolved — the reason gold is keyed by fqn now."
+    },
+    {
+      "id": "q-citations-showed-zero",
+      "kind": "tail",
+      "measured_rank": null,
+      "question": "every citation showed zero for its weight where did the value get lost",
+      "gold": [
+        {
+          "fqn": "knowledge/note/5379bf39bb3042d08b71948ff92ad149",
+          "title": "QA no-LLM fallback contract and the relevance/score field mismatch (M7)"
+        }
+      ]
+    },
+    {
+      "id": "q-schema-drops-a-key",
+      "kind": "tail",
+      "measured_rank": null,
+      "question": "how do we notice when the gateway schema silently discards a key the producer returned",
+      "gold": [
+        {
+          "fqn": "knowledge/decision/239028987d5b4d30abc687301de54303",
+          "title": "declare_response_model_drops in api_gateway.main: response_model losses are declared at runtime because 96 of 127 routes are unreadable statically (AF-117)"
+        }
+      ]
+    },
+    {
+      "id": "q-embedder-base-image",
+      "kind": "tail",
+      "measured_rank": null,
+      "question": "why is the embedding service not built on a smaller base image",
+      "gold": [
+        {
+          "fqn": "knowledge/decision/73158f31991944b388a1749dd6cbfe2c",
+          "title": "vector-service went to Ubuntu, not Alpine — the blocker was musl, but the CVEs were Debian's refusal to patch"
+        }
+      ]
+    },
+    {
+      "id": "q-channel-state-shared",
+      "kind": "tail",
+      "measured_rank": null,
+      "question": "holding channel state on the instance broke under concurrent calls",
+      "gold": [
+        {
+          "fqn": "knowledge/decision/one-shot-grpc-stubs-must-use-locals-for-channel-state-concurrency-invariant",
+          "title": "One-shot gRPC stubs must use locals for channel state — concurrency invariant"
+        }
+      ]
+    },
+    {
+      "id": "q-unbound-became-silence",
+      "kind": "tail",
+      "measured_rank": null,
+      "question": "a variable read before assignment turned into silence when someone defaulted it to zero",
+      "gold": [
+        {
+          "fqn": "knowledge/note/29cb1347ee794d6eb77aedd41ee20f5c",
+          "title": "frozen_days in get_search_quality: two of three mutants are green for pyright, and the tempting `= 0` patch turns UnboundLocalError into silence (AF-192)"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+import { useQuery } from '@tanstack/react-query'
+import { apiClient } from '@/lib/api-client'
+import type { EntityContextResponse } from '@/types/api'
+
+export function useEntityContext(
+  projectId: string | undefined,
+  fqn: string | null,
+) {
+  return useQuery({
+    queryKey: ['entity-context', projectId, fqn],
+    queryFn: async () => {
+      const resp = await apiClient.get<EntityContextResponse>(
+        `/projects/${projectId}/entity-context/${fqn}`,
+      )
+      return resp.data
+    },
+    enabled: !!projectId && !!fqn,
+    staleTime: 60_000,
+  })
+}

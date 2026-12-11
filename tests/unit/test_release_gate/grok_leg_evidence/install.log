@@ -1,0 +1,5 @@
+[ok] Grok Build: /work/home/.grok/hooks/ai-council.json: the update-notice hook registered
+[ok] Grok Build: /work/home/.grok/config.toml: written
+Agents on this machine (found by the hook program from its registry of agents):
+  - Grok Build (directory /work/home/.grok): Council installed hooks, mcp
+  - Grok Build: add to /work/home/.grok/config.toml

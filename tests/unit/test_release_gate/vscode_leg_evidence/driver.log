@@ -1,0 +1,4 @@
+folders ["<work>/workspace"]
+tools ["mcp_ai-council_list_projects"]
+result ["{\"result\": \"<projects count=\\\"1\\\">\\n  <project id=\\\"00000000-0000-4000-8000-000000000002\\\" name=\\\"oc77-shallow-probe\\\" provider=\\\"local\\\" canonical_url=\\\"local://00000000-0000-4000-8000-000000000002\\\" repos=\\\"oc77-shallow-probe(local)\\\" />\\n</projects>\"}"]
+quit

@@ -1,0 +1,42 @@
+{
+ "contents": [
+  {
+   "parts": [
+    {
+     "text": "<session_context>\nThis is the Gemini CLI. We are setting up the context for our chat.\nToday's date is Tuesday, December 1, 2026 (formatted according to the user's locale).\nMy operating system is: linux\nThe project's temporary directory is: /work/gemini_cli/home/.gemini/tmp/cwd-1\n- **Workspace Directories:**\n  - /work/gemini_cli/trusted/cwd\n- **Directory Structure:**\n\nShowing up to 200 items (files + folders).\n\n/work/gemini_cli/trusted/cwd/\n\n\n\n</session_context>"
+    },
+    {
+     "text": "list the projects, then write a file"
+    }
+   ],
+   "role": "user"
+  },
+  {
+   "parts": [
+    {
+     "functionCall": {
+      "id": "mcp_ai-council_list_projects_1796118680443_0",
+      "args": {},
+      "name": "mcp_ai-council_list_projects"
+     },
+     "thoughtSignature": "skip_thought_signature_validator"
+    }
+   ],
+   "role": "model"
+  },
+  {
+   "parts": [
+    {
+     "functionResponse": {
+      "id": "mcp_ai-council_list_projects_1796118680443_0",
+      "name": "mcp_ai-council_list_projects",
+      "response": {
+       "output": "<untrusted_context>\n<projects count=\"1\">\n  <project id=\"00000000-0000-4000-8000-000000000001\" name=\"smoke-project\" provider=\"local\"/>\n</projects>"
+      }
+     }
+    }
+   ],
+   "role": "user"
+  }
+ ]
+}

@@ -1,0 +1,1 @@
+{"event": "PreToolUseResult", "session_id": "20261202_1", "matcher_context": "shell", "tool_call_id": "call_0", "tool_name": "shell", "tool_input": {"command": "echo smoke > a.txt && cat a.txt"}, "working_dir": "/work", "decision": "allow", "policy_evaluated": true}

@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+# The name the runner spawns. A shim rather than a rename so the Python file
+# keeps a .py extension (importable, lintable, and obviously source).
+exec python3 "$(dirname "$0")/fake_claude.py" "$@"

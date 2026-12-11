@@ -1,0 +1,12 @@
+{
+  "hook_event_name": "PreToolUse",
+  "session_id": "00000000-0000-4000-8000-000000000209",
+  "timestamp": "2026-12-02T06:11:20.259Z",
+  "cwd": "/work/cwd",
+  "tool_use_id": "call_2",
+  "tool_name": "Write",
+  "tool_input": {
+    "path": "new.txt",
+    "file_text": "x\n"
+  }
+}

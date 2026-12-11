@@ -1,0 +1,1751 @@
+name: ai-council
+
+# The one knob that governs how long ANY inter-service gRPC call may take before the
+# transport cuts it (`ai_council_shared.grpc_client.DEFAULT_GRPC_TIMEOUT_S`). It has a
+# default in code, so nothing breaks without it — but a knob that exists only in code is a
+# knob operations cannot find, and this one is the difference between "the install is slow"
+# and "the install is broken" on a large repository.
+#
+# Merged INTO each service's `environment:` mapping rather than into `x-app-common`: a
+# service that declares its own `environment:` key REPLACES a merged one wholesale, so a
+# variable placed in the top-level anchor would vanish from every service that has any env
+# of its own — which is all of them.
+#
+# `${VAR-120}`, not `${VAR:-120}`: an explicitly empty value must stay expressible, because
+# empty means "no deadline at all" to the code that reads it.
+x-grpc-client-env: &grpc-client-env
+  AI_COUNCIL_GRPC_DEFAULT_TIMEOUT_S: ${AI_COUNCIL_GRPC_DEFAULT_TIMEOUT_S-120}
+
+# Every container's log is bounded. Docker's default json-file driver keeps every line
+# a container ever printed, for the container's whole life, on the disk every database
+# writes to; measured on production 2026-10-06 nothing here set a bound and the host had
+# no daemon.json. `local` rotates and compresses: at most 5 files of 50 MB per container,
+# which still holds two weeks of the chattiest service (ui, api-gateway ~100 MB a week) —
+# `docker logs --since 168h` is how production is diagnosed.
+x-bounded-logging: &bounded-logging
+  driver: local
+  options:
+    max-size: "50m"
+    max-file: "5"
+
+x-app-common: &app-common
+  restart: unless-stopped
+  logging: *bounded-logging
+  # Run tini as PID 1 instead of the service itself. PID 1 of a namespace
+  # inherits every orphan in it, and our services are not inits: Python waits
+  # only for processes it spawned, so a grandchild that outlives its parent
+  # (``git index-pack`` after its ``git fetch`` was killed) becomes a zombie for
+  # the life of the container. Measured 2026-08-10: 436 zombie ``git`` under the
+  # orchestrator. ``subprocess_reap`` keeps orphans from being created; this
+  # reaps the ones that happen anyway.
+  init: true
+  networks:
+    - ai-council
+
+services:
+  # ---------------------------------------------------------------------------
+  # Infrastructure
+  # ---------------------------------------------------------------------------
+  neo4j:
+    logging: *bounded-logging
+    restart: unless-stopped
+    # CPU caps for the three services that saturate the host during an analysis
+    # (Neo4j queries, ONNX embedding in vector-service, analysis-worker). The
+    # defaults impose NOTHING: `cpus: 0` is Docker's "no limit" (cgroup cpu.max
+    # = max) and `cpu_shares: 0` keeps the default weight — measured 2026-10-01
+    # with `docker inspect … HostConfig.NanoCpus` and /sys/fs/cgroup/cpu.max.
+    # A host that must stay responsive while analyses run sets them in .env,
+    # e.g. AI_COUNCIL_NEO4J_CPUS=4 (cores) and AI_COUNCIL_NEO4J_CPU_SHARES=512
+    # (relative weight under contention; Docker's default is 1024). Neo4j's cap
+    # lives in `deploy.resources.limits` below: compose refuses `cpus` in both.
+    cpu_shares: ${AI_COUNCIL_NEO4J_CPU_SHARES:-0}
+    # The UBI variant, not `5-community`, and this is a CVE fix rather than an
+    # upgrade: Neo4j is 5.26.30 either way. The Debian image ships `libc6-dev`
+    # and, through it, `linux-libc-dev` — the Linux kernel headers — because its
+    # own Dockerfile purges the VIRTUAL name `libc-dev`, which apt does not
+    # resolve to a real package. Measured 2026-09-01, trivy 0.74.0,
+    # CRITICAL+HIGH: trixie 112, of which that one package is 91; ubi10 0. The
+    # jar layer is 237 packages and zero findings in BOTH, so the whole count
+    # was the OS layer.
+    #
+    # Stateful-image rule, answer 1 (the format is compatible) — and the source
+    # is a measurement, not a claim: sha256 over the whole
+    # /var/lib/neo4j/{lib,bin,labs,products} tree is the SAME in both images,
+    # 7a2f753db9ccc3730c6ab90bbac822fa2351c3bc8f66840799e7dcbd6093cc4e, so the
+    # binaries that own the on-disk format are byte-identical and this volume
+    # needs no migration in either direction. uid/gid 7474, the entrypoint, the
+    # declared volumes and the bundled apoc-5.26.30-core.jar all match, and
+    # `wget` is present — which is what the healthcheck below runs on.
+    #
+    # The floating tag went with it deliberately: on an image that never
+    # changed, `5-community` reported 60 -> 72 -> 73 -> 133 findings in four
+    # days. That is a reason to name the version, not to re-measure it.
+    #
+    # WHAT THIS IMAGE COSTS: RHEL 10 is built for the x86-64-v3
+    # microarchitecture (AVX2/BMI2/FMA), so its glibc declares that requirement
+    # and the dynamic loader refuses to start ANY process in this image on an
+    # older CPU. Measured with scripts/internal/image_cpu_baseline.py: this
+    # image -> x86-64-v3, the Debian build -> baseline.
+    #
+    # A host that old is not a compose problem and must not be fixed by editing
+    # this literal — the release build rewrites the compose by MATCHING it, so moving
+    # it points a pull-only host at Docker Hub. Cut the release with
+    # `--cpu-baseline x86-64-v2` instead: it pulls the Debian variant (same
+    # 5.26.30, same store, nothing to migrate) under a release name that says
+    # so. The release build's table of CPU alternatives carries the CVE
+    # cost of that trade.
+    image: neo4j:5.26.30-community-ubi10
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:-password}
+      NEO4J_PLUGINS: '["apoc"]'
+      # The stack is built for a closed network; the image reports usage to Neo4j
+      # unless told not to (tests/unit/test_infrastructure/test_no_bundled_image_reports_usage_to_its_vendor.py).
+      NEO4J_dbms_usage__report_enabled: "false"
+      # Memory is stated, not inherited. Left unset, Neo4j derives the heap
+      # from what it sees at boot and then caps DBMS-wide transaction memory at
+      # 70% of it: on this 3G container that came out at 537.6 MiB, and a
+      # 11.7k-file project hit the ceiling mid-analysis
+      # (Neo.TransientError.General.MemoryPoolOutOfMemoryError, 2026-07-27).
+      # A derived limit nobody chose is a limit nobody can reason about.
+      #
+      # The four numbers below must be read together, and they must keep
+      # ~0.75G of headroom inside the container limit for JVM metaspace,
+      # network buffers and native allocations — raise `memory:` first if you
+      # raise these, or the kernel OOM-kills the container instead.
+      NEO4J_server_memory_heap_initial__size: ${NEO4J_HEAP_SIZE:-1500m}
+      NEO4J_server_memory_heap_max__size: ${NEO4J_HEAP_SIZE:-1500m}
+      NEO4J_server_memory_pagecache_size: ${NEO4J_PAGECACHE_SIZE:-768m}
+      NEO4J_dbms_memory_transaction_total_max: ${NEO4J_TX_MEMORY_MAX:-1g}
+    volumes:
+      - neo4j-data:/data
+      # The image declares /logs a VOLUME. Left unmounted, compose gave it an anonymous
+      # volume, and every time the container was removed rather than recreated the old
+      # one stayed behind with no owner. Neo4j's own logs are derived and start empty
+      # in a new volume; the named one is reused by every later container.
+      - neo4j-logs:/logs
+    # Probe cost is the whole point here, not the query. `cypher-shell` is a Java
+    # program: a trivial `RETURN 1` through it costs 1.70-1.75 s on an IDLE host
+    # (measured 2026-08-20 on this image), essentially all of it JVM startup, and
+    # 7.2 s on a loaded one (AF-215). Against `timeout: 5s` that is a probe which
+    # reports a perfectly healthy database as `unhealthy` under load — and
+    # graph-service, which waits for `service_healthy`, then refuses to start.
+    # Worse, every 10 s the probe itself started a JVM, adding the very load it
+    # died of.
+    #
+    # The HTTP Query API runs the SAME `RETURN 1` against the SAME database in
+    # 13-23 ms — no JVM, ~100x cheaper, and still real proof the database answers.
+    # That last part is why this is not the cheaper bolt-port ping: an
+    # unauthenticated GET to http://localhost:7474/ exits 0 without touching any
+    # database, so a port/discovery probe can report healthy while the database is
+    # unavailable — exactly the state `depends_on: service_healthy` exists to wait
+    # out. Exit codes measured on this image: answering database 0, missing or
+    # unavailable database 8, bad password 6.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--tries=1", "--timeout=4", "--auth-no-challenge",
+             "--http-user=neo4j", "--http-password=${NEO4J_PASSWORD:-password}",
+             "--header=Content-Type: application/json",
+             '--post-data={"statement":"RETURN 1"}',
+             "-O", "/dev/null", "http://localhost:7474/db/neo4j/query/v2"]
+      interval: 10s
+      # 5 s against a 0.02 s probe: ~250x head-room, not the 3x the JVM left.
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: ${NEO4J_CONTAINER_MEMORY:-3G}
+          cpus: ${AI_COUNCIL_NEO4J_CPUS:-0}
+    networks:
+      - ai-council
+
+  # Reads the store while the OLD server is still up — the last moment anything
+  # can — and stages a dump if the incoming version cannot open it. See the
+  # header of infrastructure/docker/qdrant-migrator/store_generation.py.
+  qdrant-preflight:
+    logging: *bounded-logging
+    # Our program is PID 1 here and not an init: without one, orphans are never reaped and
+    # `docker stop` waits out its grace while the program keeps running
+    # (tests/unit/test_infrastructure/test_every_open_app_container_runs_an_init.py).
+    init: true
+    image: ai-council/qdrant-migrator:latest
+    # Never pulled, only built — the name is a local coordinate, not a registry
+    # one, and compose's default `missing` policy would try Docker Hub and fail
+    # "pull access denied" before it ever reached the build. Same reasoning as
+    # vector-base. The release build rewrites both this line and the build: block
+    # into the registry tag, so a release pulls instead.
+    pull_policy: build
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/qdrant-migrator/Dockerfile
+    command: ["preflight"]
+    restart: "no"
+    environment:
+      AI_COUNCIL_QDRANT_URL: http://qdrant:6333
+      # MUST match the image pin below. tests/unit/test_infrastructure/
+      # test_qdrant_compose_gate.py fails the build if the two drift: a stale
+      # value here makes the gate reason about a version that is not shipping.
+      AI_COUNCIL_QDRANT_TARGET_VERSION: "1.17.0"
+      AI_COUNCIL_QDRANT_STORE_GEN: ${AI_COUNCIL_QDRANT_STORE_GEN-g3}
+    volumes:
+      # The WHOLE volume, not one generation: the gate has to see the previous
+      # store to know there is something to carry across.
+      - qdrant-data:/storage
+      - qdrant-migration:/migration
+    networks:
+      - ai-council
+
+  qdrant:
+    logging: *bounded-logging
+    restart: unless-stopped
+    # MOVING AN EXISTING DEPLOYMENT TO ANOTHER VERSION? The stack does it itself
+    # — this is here so you know what you are looking at when it does.
+    #
+    # Qdrant guarantees storage compatibility across ONE minor version, FORWARD.
+    # Everything else panics during collection load and crash-loops, taking
+    # vector-service and every analysis with it. That includes going BACKWARDS,
+    # which is what this pin is: 1.17.0 is two minors below the 1.19.0 the
+    # previous release ran, chosen from the customer's approved-image list rather
+    # than by us. A 1.19 store is simply not openable here, and the gate says so
+    # instead of letting the server discover it.
+    #
+    # So the storage path is VERSIONED. A server that cannot read the previous
+    # layout gets an empty generation directory beside it, and the points are
+    # carried across logically:
+    #
+    #   qdrant-preflight  export from the old server
+    #   qdrant            starts on the empty generation
+    #   qdrant-restore    import + verify by SHA-256 over every point
+    #
+    # Deploy with `scripts/deploy-stack.sh` (or the offline bundle's upgrade). It brings
+    # qdrant-preflight up BY NAME first, because the export needs the old server
+    # alive and a bare `compose up` destroys it before dependencies run — compose
+    # removes a container whose image changed in its CREATE phase. The depends_on
+    # below is the safety net for a bare `up`: the gate refuses, qdrant is never
+    # recreated, and the old container keeps serving.
+    #
+    # Nothing is deleted. The previous generation IS the rollback point: set
+    # AI_COUNCIL_QDRANT_STORE_GEN back to its old value (empty string = the
+    # pre-generation layout, store directly at /qdrant/storage) and `compose
+    # up -d` returns to it — together with the image pin of the release that
+    # wrote it. Bump this variable whenever the pin crosses more than one minor
+    # in EITHER direction (g2 was 1.19.0, g3 is 1.17.0); forget to, and
+    # qdrant-preflight refuses the deploy BEFORE this container is recreated, so
+    # the old one keeps serving.
+    #
+    # scripts/qdrant_migrate.py does the moving. It works for ANY source→target
+    # pair and needs no intermediate Qdrant images, which is why it replaced the
+    # vendor's in-place one-minor-at-a-time upgrade: that path needs an image
+    # per minor and a hand-maintained list of them that grows with every Qdrant
+    # release.
+    #
+    # Do NOT try to unblock a panic by editing shard_key_mapping.json: that
+    # makes qdrant start, report every collection `green`, and serve a store
+    # that has silently lost 99% of its points.
+    image: qdrant/qdrant:v1.17.0
+    environment:
+      QDRANT__STORAGE__STORAGE_PATH: /qdrant/storage/${AI_COUNCIL_QDRANT_STORE_GEN-g3}
+      # No telemetry to telemetry.qdrant.io: the stack is built for a closed network.
+      QDRANT__TELEMETRY_DISABLED: "true"
+    depends_on:
+      qdrant-preflight:
+        condition: service_completed_successfully
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant-data:/qdrant/storage
+      # Snapshots default to /qdrant/snapshots, which without this mount lives
+      # in the container's writable layer and is DESTROYED by `compose up`
+      # recreating the container. That silently breaks the only supported way
+      # to back up and restore this store (`POST /collections/{c}/snapshots`
+      # → `PUT .../snapshots/recover`). Verified restorable 1.13.6 → 1.13.6 on
+      # 2026-08-11. Note that a snapshot is a SAME-VERSION restore point, not a
+      # migration: restoring a snapshot into a server two minors away silently
+      # drops almost all of the data (measured 1.13.6 → 1.19.0). Cross-version
+      # moves go through scripts/qdrant_migrate.py, in either direction.
+      - qdrant-snapshots:/qdrant/snapshots
+    # Qdrant opens many fds: per-segment RocksDB (SST + WAL + manifest),
+    # tantivy payload indexes, plus N actix workers (= CPU count) and
+    # gRPC/HTTP sockets. The Docker default of 1024 is reached on prod
+    # right after collection recovery and the process aborts with
+    # EMFILE. 65536 matches the qdrant production guidance.
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/localhost/6333'"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ai-council
+
+  # Loads a staged dump into the new generation and re-hashes every point against
+  # it. Also stamps the generation with the version that opened it, on EVERY boot
+  # — that stamp is what lets the next deploy refuse precisely instead of guessing.
+  #
+  # vector-service waits for this to finish. A failed import or a failed
+  # verification therefore holds the app down on purpose: a store that answers
+  # queries with 1% of its points is worse than one that does not answer at all,
+  # and that failure mode has been measured, not imagined.
+  qdrant-restore:
+    logging: *bounded-logging
+    init: true
+    image: ai-council/qdrant-migrator:latest
+    # Never pulled, only built — the name is a local coordinate, not a registry
+    # one, and compose's default `missing` policy would try Docker Hub and fail
+    # "pull access denied" before it ever reached the build. Same reasoning as
+    # vector-base. The release build rewrites both this line and the build: block
+    # into the registry tag, so a release pulls instead.
+    pull_policy: build
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/qdrant-migrator/Dockerfile
+    command: ["restore"]
+    restart: "no"
+    environment:
+      AI_COUNCIL_QDRANT_URL: http://qdrant:6333
+      AI_COUNCIL_QDRANT_STORE_GEN: ${AI_COUNCIL_QDRANT_STORE_GEN-g3}
+    volumes:
+      - qdrant-data:/storage
+      - qdrant-migration:/migration
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    networks:
+      - ai-council
+
+  # Reads the cluster while the OLD server is still up — the last moment anything
+  # can — and stages a logical dump if the incoming version cannot open it. See
+  # the header of infrastructure/docker/pg-migrator/pg_generation.py.
+  postgres-preflight:
+    logging: *bounded-logging
+    # The image (postgres, or pg-migrator built FROM it) declares the data directory a
+    # VOLUME this one-shot never uses; without a mount there, every container gets an
+    # anonymous volume that outlives it. tmpfs takes the path, so none is created.
+    tmpfs:
+      - /var/lib/postgresql/data
+    init: true
+    image: ai-council/pg-migrator:latest
+    # Never pulled, only built — the name is a local coordinate, not a registry
+    # one, and compose's default `missing` policy would try Docker Hub and fail
+    # "pull access denied" before it ever reached the build. The release build rewrites
+    # this line and the build: block into the registry tag, so a release pulls.
+    pull_policy: build
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/pg-migrator/Dockerfile
+    command: ["preflight"]
+    restart: "no"
+    environment:
+      PGHOST: postgres
+      PGUSER: council
+      PGPASSWORD: ${POSTGRES_PASSWORD:-password}
+      # MUST match the image pin below. tests/unit/test_infrastructure/
+      # test_postgres_compose_gate.py fails the build if the two drift: a stale
+      # value here makes the gate reason about a version that is not shipping.
+      AI_COUNCIL_PG_TARGET_MAJOR: "15"
+      AI_COUNCIL_PG_STORE_GEN: ${AI_COUNCIL_PG_STORE_GEN-g1}
+      AI_COUNCIL_PG_LABEL: postgres
+    volumes:
+      # The WHOLE volume, not one generation: the gate has to see the previous
+      # cluster to know there is something to carry across.
+      - postgres-data:/storage
+      - postgres-migration:/migration
+    networks:
+      - ai-council
+
+  postgres:
+    logging: *bounded-logging
+    restart: unless-stopped
+    # MOVING AN EXISTING DEPLOYMENT TO ANOTHER MAJOR? The stack does it itself —
+    # this is here so you know what you are looking at when it does.
+    #
+    # A PostgreSQL data directory belongs to the major version that created it,
+    # and `pg_upgrade` only goes FORWARD. This pin is a DOWNGRADE (17 → 15, from
+    # the customer's approved-image list), so there is no vendor path at all: 15
+    # started on a 17 directory refuses to boot with
+    #   FATAL: database files are incompatible with server
+    # — honest, non-destructive, and the end of the deploy.
+    #
+    # So PGDATA is VERSIONED. A server that cannot open the previous layout gets
+    # an empty generation directory beside it, and the databases are carried
+    # across logically:
+    #
+    #   postgres-preflight  dump from the old server
+    #   postgres            starts on the empty generation
+    #   postgres-restore    restore + verify row counts and checksums
+    #   postgres-bootstrap  reconciles roles/passwords with .env, as always
+    #
+    # Deploy with `scripts/deploy-stack.sh` (or the offline bundle's upgrade). It brings
+    # postgres-preflight up BY NAME first, because the dump needs the old server
+    # alive and a bare `compose up` destroys it before dependencies run — compose
+    # removes a container whose image changed in its CREATE phase. The depends_on
+    # below is the safety net for a bare `up`: the gate refuses, postgres is never
+    # recreated, and the old container keeps serving.
+    #
+    # Nothing is deleted. The previous generation IS the rollback point: put
+    # AI_COUNCIL_PG_STORE_GEN back to its old value (empty string = the
+    # pre-generation layout, cluster directly at /var/lib/postgresql/data) and
+    # redeploy the release whose pin wrote it.
+    image: postgres:15-alpine
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: ai_council
+      POSTGRES_USER: council
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+      PGDATA: /var/lib/postgresql/data/${AI_COUNCIL_PG_STORE_GEN-g1}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    depends_on:
+      postgres-preflight:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U council -d ai_council"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ai-council
+
+  # Loads a staged dump into the new generation and re-counts + re-checksums every
+  # table against it.
+  #
+  # postgres-bootstrap waits for this, and so (through it) does every service that
+  # touches the database. That ordering is not cosmetic: each service creates its
+  # schema with Alembic on startup, so a service reaching an empty generation
+  # first would build a fresh schema and the restore would then refuse — correctly
+  # — because the database already holds tables.
+  postgres-restore:
+    logging: *bounded-logging
+    # The data directory the image declares is not used here — tmpfs, so no anonymous volume.
+    tmpfs:
+      - /var/lib/postgresql/data
+    init: true
+    image: ai-council/pg-migrator:latest
+    pull_policy: build
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/pg-migrator/Dockerfile
+    command: ["restore"]
+    restart: "no"
+    environment:
+      PGHOST: postgres
+      PGUSER: council
+      PGPASSWORD: ${POSTGRES_PASSWORD:-password}
+      AI_COUNCIL_PG_TARGET_MAJOR: "15"
+      AI_COUNCIL_PG_STORE_GEN: ${AI_COUNCIL_PG_STORE_GEN-g1}
+      AI_COUNCIL_PG_LABEL: postgres
+    volumes:
+      - postgres-data:/storage
+      - postgres-migration:/migration
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - ai-council
+
+  # Init-container that reconciles telemetry roles / database with .env on every
+  # `docker compose up`. Runs once, then exits — dependent services wait via
+  # `service_completed_successfully`. Unlike /docker-entrypoint-initdb.d/ scripts
+  # (which only execute on first-time volume init), this handles password
+  # rotation and upgrades on existing volumes too. See docs/setup-guide.md §4.2.
+  postgres-bootstrap:
+    logging: *bounded-logging
+    # The data directory the image declares is not used here — tmpfs, so no anonymous volume.
+    tmpfs:
+      - /var/lib/postgresql/data
+    image: postgres:15-alpine
+    restart: "no"
+    entrypoint: ["/bin/bash", "/bootstrap.sh"]
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_USER: council
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+      TELEMETRY_USER_PASSWORD: ${TELEMETRY_USER_PASSWORD:-telemetry_pw}
+      TELEMETRY_READER_PASSWORD: ${TELEMETRY_READER_PASSWORD:-telemetry_reader_pw}
+      # T-WD-013, ADR-034 — task-workspace-service owns its own DB.
+      TASK_WORKSPACE_USER_PASSWORD: ${TASK_WORKSPACE_USER_PASSWORD:-task_workspace_pw}
+      # ADR-041 — authz-service owns its own DB (database-per-service).
+      AUTHZ_USER_PASSWORD: ${AUTHZ_USER_PASSWORD:-authz_pw}
+    volumes:
+      - ./postgres/bootstrap.sh:/bootstrap.sh:ro
+    depends_on:
+      # The RESTORE, not the server. Waiting on `postgres: service_healthy` would
+      # let this — and every service that waits on this — reach a generation the
+      # restore has not filled yet.
+      postgres-restore:
+        condition: service_completed_successfully
+    networks:
+      - ai-council
+
+  nats:
+    logging: *bounded-logging
+    restart: unless-stopped
+    image: nats:2.14.4-alpine
+    command: -c /etc/nats/nats.conf
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+    volumes:
+      - nats-data:/data
+      - ./configs/nats.conf:/etc/nats/nats.conf:ro
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8222/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - ai-council
+
+  # Same cluster gate as the application database, same image, different volume.
+  # Temporal's databases hold running workflow histories: losing them does not
+  # merely lose "derived data", it strands every analysis that was in flight and
+  # leaves state-service rows pointing at executions that no longer exist.
+  temporal-db-preflight:
+    logging: *bounded-logging
+    # The data directory the image declares is not used here — tmpfs, so no anonymous volume.
+    tmpfs:
+      - /var/lib/postgresql/data
+    init: true
+    image: ai-council/pg-migrator:latest
+    pull_policy: build
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/pg-migrator/Dockerfile
+    command: ["preflight"]
+    restart: "no"
+    environment:
+      PGHOST: temporal-db
+      PGUSER: temporal
+      PGPASSWORD: ${TEMPORAL_DB_PASSWORD:-temporal}
+      AI_COUNCIL_PG_TARGET_MAJOR: "15"
+      AI_COUNCIL_PG_STORE_GEN: ${AI_COUNCIL_PG_STORE_GEN-g1}
+      AI_COUNCIL_PG_LABEL: temporal-db
+    volumes:
+      - temporal-data:/storage
+      - temporal-db-migration:/migration
+    networks:
+      - ai-council
+
+  temporal-db:
+    logging: *bounded-logging
+    restart: unless-stopped
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: temporal
+      POSTGRES_USER: temporal
+      POSTGRES_PASSWORD: ${TEMPORAL_DB_PASSWORD:-temporal}
+      PGDATA: /var/lib/postgresql/data/${AI_COUNCIL_PG_STORE_GEN-g1}
+    volumes:
+      - temporal-data:/var/lib/postgresql/data
+    depends_on:
+      temporal-db-preflight:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U temporal -d temporal"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ai-council
+
+  temporal-db-restore:
+    logging: *bounded-logging
+    # The data directory the image declares is not used here — tmpfs, so no anonymous volume.
+    tmpfs:
+      - /var/lib/postgresql/data
+    init: true
+    image: ai-council/pg-migrator:latest
+    pull_policy: build
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/pg-migrator/Dockerfile
+    command: ["restore"]
+    restart: "no"
+    environment:
+      PGHOST: temporal-db
+      PGUSER: temporal
+      PGPASSWORD: ${TEMPORAL_DB_PASSWORD:-temporal}
+      AI_COUNCIL_PG_TARGET_MAJOR: "15"
+      AI_COUNCIL_PG_STORE_GEN: ${AI_COUNCIL_PG_STORE_GEN-g1}
+      AI_COUNCIL_PG_LABEL: temporal-db
+    volumes:
+      - temporal-data:/storage
+      - temporal-db-migration:/migration
+    depends_on:
+      temporal-db:
+        condition: service_healthy
+    networks:
+      - ai-council
+
+  temporal:
+    logging: *bounded-logging
+    restart: unless-stopped
+    # The vendor's auto-setup: it creates and upgrades the Temporal schema in
+    # temporal-db on boot. Its last tag is 1.29.7 -- moving past it means a server
+    # image plus a separate schema step, and Temporal upgrades one minor at a time.
+    #
+    # Stateful-image rule, answer 2 -- this service owns NO volume; all Temporal
+    # state lives in temporal-db (Postgres). The SCHEMA belongs to the server
+    # version, so a change of this pin is a schema migration, not a tag edit.
+    image: temporalio/auto-setup:1.29.7
+    ports:
+      # Loopback ONLY (ADR-237): no off-host component polls Temporal any more — the Windows scan
+      # worker asks AI Council's gateway for work and never sees this port, and the host workers
+      # run on this machine. Temporal carries every workflow history and has no transport
+      # authentication, so publishing it to a network was the hole this closes. Declare the
+      # mapping ONCE: compose concatenates `ports:` across -f files.
+      - "127.0.0.1:7233:7233"
+    environment:
+      DB: postgres12
+      DB_PORT: 5432
+      POSTGRES_USER: temporal
+      POSTGRES_PWD: ${TEMPORAL_DB_PASSWORD:-temporal}
+      POSTGRES_SEEDS: temporal-db
+      # Enable the Temporal server's own Prometheus metrics listener (T13.1.b).
+      # The auto-setup config_template gates the prometheus block on this env;
+      # all single-container roles (frontend/history/matching/worker) export to
+      # this endpoint. Scraped by the ``temporal`` job in prometheus.yml. Gives
+      # the queue-backlog signal (temporal_task_schedule_to_start_latency) for
+      # the load test's "Temporal queue depth" (roadmap §13.1).
+      PROMETHEUS_ENDPOINT: 0.0.0.0:9091
+    healthcheck:
+      test: ["CMD-SHELL", "temporal operator namespace describe --address $(hostname -i):7233"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    depends_on:
+      # The RESTORE, not the server: auto-setup creates/upgrades the Temporal
+      # schema on boot, and doing that against a generation the restore has not
+      # filled yet would collide with the restore.
+      temporal-db-restore:
+        condition: service_completed_successfully
+    networks:
+      - ai-council
+
+  temporal-init:
+    logging: *bounded-logging
+    # The vendor's admin-tools of the server's version; only its `temporal` CLI is used.
+    image: temporalio/admin-tools:1.29.7-tctl-1.18.4-cli-1.7.2
+    entrypoint: ["/bin/sh", "-c"]
+    environment:
+      TEMPORAL_CLI_ADDRESS: temporal:7233
+      # NOTE: the nightly full-analysis sweep, the project main-branch commit
+      # poll (hot pipeline) and the task MR-status poll are all created
+      # code-side by the orchestrator on startup (``ensure_*_schedule`` in
+      # ``main.py``) — always on, self-gating — so there are no temporal-init
+      # stanzas or env gates for them here. Intervals are tunable via
+      # ``AI_COUNCIL_PROJECT_MAIN_POLL_INTERVAL_SECONDS`` /
+      # ``AI_COUNCIL_TASK_MR_POLL_INTERVAL_SECONDS`` on the orchestrator.
+    command:
+      - |
+        # Everything below is the `temporal` CLI; tctl reached End of Support on 2025-09-30.
+        #
+        # The address is still resolved to an IP rather than passed as the compose
+        # short name. That workaround was added when the CLI could not resolve
+        # "temporal:7233"; measured 2026-09-01 it now resolves on both the old and
+        # the rebuilt CLI, so the reason is gone -- but an IP works either way and
+        # removing it is a separate change with its own live check.
+        TEMPORAL_IP=$(getent hosts temporal | awk '{print $1}' | head -1)
+        TEMPORAL_ADDR="$${TEMPORAL_IP}:7233"
+        echo "Resolved temporal -> $${TEMPORAL_ADDR}"
+        until temporal --address "$${TEMPORAL_ADDR}" operator namespace describe -n default >/dev/null 2>&1; do
+          echo "Waiting for Temporal server..."
+          sleep 2
+        done
+        # Idempotent by ASKING, not by swallowing the error: `|| true` on a create
+        # cannot tell "already there" from "the server refused", and this stanza
+        # runs on every `compose up`.
+        if temporal --address "$${TEMPORAL_ADDR}" operator namespace describe -n ai-council >/dev/null 2>&1; then
+          echo "Temporal namespace ai-council already exists."
+        else
+          temporal --address "$${TEMPORAL_ADDR}" operator namespace create \
+            --namespace ai-council --retention 72h \
+          && echo "Temporal namespace ai-council created."
+        fi
+        # Asked with a namespace-scoped call, as the schedule calls below are: `operator namespace
+        # describe` reads the store and answers at once, while they go through the frontend's
+        # namespace cache, which learns a new namespace seconds later ("Namespace ai-council is
+        # not found").
+        until temporal --address "$${TEMPORAL_ADDR}" --namespace ai-council schedule list >/dev/null 2>&1; do
+          echo "Waiting for ai-council namespace to be queryable..."
+          sleep 2
+        done
+        if temporal --address "$${TEMPORAL_ADDR}" --namespace ai-council schedule describe \
+            --schedule-id evaluate-session-outcomes-hourly >/dev/null 2>&1; then
+          echo "Schedule evaluate-session-outcomes-hourly already exists."
+        else
+          temporal --address "$${TEMPORAL_ADDR}" --namespace ai-council schedule create \
+            --schedule-id evaluate-session-outcomes-hourly \
+            --workflow-id evaluate-session-outcomes \
+            --task-queue ai-council-orchestrator \
+            --type EvaluateSessionOutcomesWorkflow \
+            --interval 1h \
+            --input '{"max_sessions":50,"start_rework_checks":true}' \
+            --overlap-policy Skip \
+          && echo "Schedule evaluate-session-outcomes-hourly created."
+        fi
+        # The nightly full-analysis sweep, the project main-branch commit poll
+        # (hot pipeline) and the task MR-status poll are created code-side by
+        # the orchestrator on startup (``ensure_*_schedule`` in ``main.py``),
+        # not here — they always run and need no env gate. The orchestrator
+        # also deletes the legacy CLI-created schedule ids
+        # (``project-main-poll-sweep`` / ``task-mr-poll-sweep``) on startup.
+    depends_on:
+      temporal:
+        condition: service_healthy
+    networks:
+      - ai-council
+    restart: "no"
+
+  redis:
+    logging: *bounded-logging
+    restart: unless-stopped
+    image: redis:7.4-alpine
+    ports:
+      - "6379:6379"
+    # The image declares /data a VOLUME; unmounted it became an anonymous volume that
+    # outlived each removed container. Redis is a cache here — the data is derived and
+    # an empty volume costs nothing — so the point is only that it has ONE owner.
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - ai-council
+
+  # ---------------------------------------------------------------------------
+  # Observability
+  # ---------------------------------------------------------------------------
+  # Jaeger v2 (jaegertracing/jaeger), not the v1 all-in-one image. The v1 line
+  # is abandoned: 1.76.0 shipped 2025-12-03 and nothing has followed, while its
+  # image accumulated 52 CRIT/HIGH — upstream is not patching it. v2 is a
+  # different image, not a new tag on the old one.
+  #
+  # Nothing else had to change. v2 speaks OTLP natively on 4317 (gRPC) and 4318
+  # (HTTP) and serves the UI on 16686, so every AI_COUNCIL_OTEL_ENDPOINT below
+  # keeps working untouched. COLLECTOR_OTLP_ENABLED is gone because it was a v1
+  # switch for a v1 default; in v2 OTLP is not optional. Verified 2026-08-11 by
+  # exporting a real span over gRPC and reading it back from /api/services.
+  #
+  # Storage is the in-memory store of v2's embedded all-in-one config, bounded at
+  # `max_traces: 100000` (read out of the 2.20.0 binary on 2026-09-15) and gone on
+  # restart. That bound was never exercised before 2026-09-15: no service had ever
+  # started tracing, so the collector held a handful of spans. Prometheus scrapes and
+  # container probes are excluded where the spans are made
+  # (ai_council_shared.telemetry.bootstrap.EXCLUDED_URLS) so they cannot fill it. If
+  # traces must outlive a restart, that is a --config file with a persistent backend,
+  # not a flag — and a new bind mount the distribution kit has to carry.
+  jaeger:
+    logging: *bounded-logging
+    restart: unless-stopped
+    image: jaegertracing/jaeger:2.20.0
+    ports:
+      - "16686:16686"
+      - "4317:4317"
+    # The image declares /tmp a VOLUME. Traces are in memory (see above), so nothing
+    # lasting lands there; named so a removed container does not leave one behind.
+    volumes:
+      - jaeger-tmp:/tmp
+    networks:
+      - ai-council
+
+  prometheus:
+    logging: *bounded-logging
+    restart: unless-stopped
+    image: prom/prometheus:v3.13.2
+    # The image's own default command, plus the retention said out loud. Time alone
+    # (the image default, 15 days) bounds the store only while the number of series is
+    # steady; the size bound holds when a new label explodes it. 15 days of this stack
+    # measured 2.3 GiB on production (2026-10-08). A `command:` REPLACES the image's
+    # default arguments, so the config and storage paths are repeated here.
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=3GB
+    ports:
+      - "9090:9090"
+    volumes:
+      # The TSDB, named. It lived in the anonymous volume the image declares, and every
+      # time the container was removed rather than recreated Prometheus started empty
+      # while the old store stayed on disk with no owner: 24 such stores, 11.3 GiB, on
+      # production (April–September 2026). An existing deployment's history is carried
+      # into this volume once, by both deploy paths (stack_carry_prometheus_history in
+      # scripts/lib/stack-steps.sh); the anonymous volume it came from is never deleted.
+      - prometheus-data:/prometheus
+      - ./configs/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      # Alert rules live in their own directory so adding one is a file, not
+      # an edit to the scrape config (and not a forgotten mount).
+      - ./configs/prometheus-rules:/etc/prometheus/rules:ro
+      # Same shape for scrape jobs that are not part of the shipped stack.
+      # Empty here on purpose; the dev override drops the NATS job into it.
+      - ./configs/prometheus-scrape-configs:/etc/prometheus/scrape-configs:ro
+    # claude-bridge and agent-job-worker run on the host, not in compose; their scrape
+    # jobs name host.docker.internal (prometheus.yml, RN-1.0).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - ai-council
+
+  # Version fixed by the customer's approved-image list, not chosen here — see
+  # knowledge/note/4471213f220a4869b9d055db580260ac (tooling decisions). Downgrading Grafana across majors is safe in THIS
+  # stack for one specific reason: there is no grafana volume. Everything the
+  # server persists (its SQLite at /var/lib/grafana, users, starred dashboards,
+  # alert state) lives in the container's writable layer and dies with it, so
+  # there is no forward-only schema to walk back. All state that matters is
+  # provisioned from ./configs/grafana on every boot.
+  #
+  # Do NOT add a named volume here without also solving the downgrade: Grafana's
+  # own migrations only run forward, and an older server started on a database a
+  # newer one migrated refuses to boot.
+  grafana:
+    logging: *bounded-logging
+    restart: unless-stopped
+    image: grafana/grafana:10.2.3
+    ports:
+      - "3002:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      TELEMETRY_READER_PASSWORD: ${TELEMETRY_READER_PASSWORD:-telemetry_reader_pw}
+      # No usage reports, no update checks and no plugin key download against
+      # grafana.com: the stack is built for a closed network. The image carries the
+      # plugin signing key, so verification does not need the download.
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PUBLIC_KEY_RETRIEVAL_DISABLED: "true"
+    volumes:
+      - ./configs/grafana:/etc/grafana/provisioning
+    depends_on:
+      prometheus:
+        condition: service_started
+      postgres-bootstrap:
+        condition: service_completed_successfully
+    networks:
+      - ai-council
+
+  # ---------------------------------------------------------------------------
+  # Application Services
+  # ---------------------------------------------------------------------------
+  api-gateway:
+    <<: *app-common
+    build:
+      context: ..
+      dockerfile: services/api-gateway/Dockerfile
+    ports:
+      - "8000:8000"
+    volumes:
+      - ${AI_COUNCIL_PROJECTS_DIR:-..}:/projects:ro
+    environment:
+      <<: *grpc-client-env
+      AI_COUNCIL_SERVICE_NAME: api-gateway
+      AI_COUNCIL_JWT_SECRET: ${AI_COUNCIL_JWT_SECRET}
+      AI_COUNCIL_REDIS_URL: redis://redis:6379/1
+      AI_COUNCIL_NATS_URL: nats://nats:4222
+      AI_COUNCIL_OTEL_ENDPOINT: http://jaeger:4317
+      AI_COUNCIL_LOG_LEVEL: ${AI_COUNCIL_LOG_LEVEL:-info}
+      AI_COUNCIL_ANALYSIS_WORKER_URL: analysis-worker:8007
+      # Absolute UI origin used to redirect browsers home after a forge
+      # OAuth callback. The callback hits api-gateway on port 8000, but
+      # the UI is hosted on a different port / origin (default :80 in
+      # this compose). Without this prefix, the post-callback 302 would
+      # land the browser on api-gateway root and 401.
+      AI_COUNCIL_UI_BASE_URL: ${AI_COUNCIL_UI_BASE_URL:-http://localhost}
+      AI_COUNCIL_PROMETHEUS_URL: ${AI_COUNCIL_PROMETHEUS_URL:-http://prometheus:9090}
+      # P6.5, T6.10.f — workspace WS handler subscribes to
+      # ``StreamPromptEvents`` on agent-gateway's cluster-private port.
+      AI_COUNCIL_AGENT_GATEWAY_HOST: agent-gateway:50101
+      # T10.4.d dev-server preview URL composition.  Both vars MUST
+      # match the orchestrator's settings so api-gateway-built
+      # ``preview_url`` lines up with Caddy-routed traffic.
+      AI_COUNCIL_PREVIEW_DOMAIN: ${AI_COUNCIL_PREVIEW_DOMAIN:-preview.localhost}
+      AI_COUNCIL_PREVIEW_SCHEME: ${AI_COUNCIL_PREVIEW_SCHEME:-http}
+      # Local-dev: Caddy's published HTTP port, so the composed preview URL
+      # reaches Caddy (not the UI on :80). Empty in prod (Caddy on 80/443).
+      AI_COUNCIL_PREVIEW_PORT: ${AI_COUNCIL_PREVIEW_PORT:-8081}
+      # T10.2: mark auth cookies Secure when the gateway/preview is served
+      # over HTTPS. Keep in lockstep with AI_COUNCIL_PREVIEW_TLS_MODE +
+      # AI_COUNCIL_PREVIEW_SCHEME=https. Default false for local HTTP dev.
+      AI_COUNCIL_COOKIE_SECURE: ${AI_COUNCIL_COOKIE_SECURE:-false}
+      # T10.3 preview-gate cookie scope. Set to the shared parent domain
+      # (e.g. ``.example.com``) in production so the access-token cookie
+      # spans ``*.preview.<domain>``. Empty (local) → gateway-host scope.
+      AI_COUNCIL_PREVIEW_COOKIE_DOMAIN: ${AI_COUNCIL_PREVIEW_COOKIE_DOMAIN:-}
+      # Password sign-in limits and the proxies whose X-Real-IP names the client (OC-6.11).
+      # Empty means the gateway's own default (api_gateway/config.py); .env.example says what each is.
+      AI_COUNCIL_LOGIN_FAILURE_RATE_LIMIT: ${AI_COUNCIL_LOGIN_FAILURE_RATE_LIMIT:-}
+      AI_COUNCIL_LOGIN_RATE_LIMIT: ${AI_COUNCIL_LOGIN_RATE_LIMIT:-}
+      AI_COUNCIL_TRUSTED_PROXY_NETWORKS: ${AI_COUNCIL_TRUSTED_PROXY_NETWORKS:-}
+    depends_on:
+      nats:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  graph-service:
+    <<: *app-common
+    build:
+      context: ..
+      dockerfile: services/graph-service/Dockerfile
+    environment:
+      AI_COUNCIL_SERVICE_NAME: graph-service
+      # ADR-061 B2.5: narrow knowledge reads to the reader's branch. One lever
+      # for the whole product — a rule applied to some readers and not others
+      # lies selectively. Turn on only once the branch graph is populated for
+      # the deployment; instantly reversible.
+      AI_COUNCIL_BRANCH_SCOPED_READS: ${AI_COUNCIL_BRANCH_SCOPED_READS:-true}
+      AI_COUNCIL_NEO4J_URI: bolt://neo4j:7687
+      AI_COUNCIL_NEO4J_USER: neo4j
+      AI_COUNCIL_NEO4J_PASSWORD: ${NEO4J_PASSWORD:-password}
+      AI_COUNCIL_NATS_URL: nats://nats:4222
+      AI_COUNCIL_OTEL_ENDPOINT: http://jaeger:4317
+      AI_COUNCIL_LOG_LEVEL: ${AI_COUNCIL_LOG_LEVEL:-info}
+      # Knowledge bodies are validated on write against the same mermaid the UI
+      # renders with. Unset the URL to store bodies unvalidated (they are then
+      # stamped validation_state=unvalidated, never silently accepted as clean).
+      AI_COUNCIL_DIAGRAM_VALIDATOR_URL: ${AI_COUNCIL_DIAGRAM_VALIDATOR_URL:-http://diagram-validator:8080}
+    depends_on:
+      neo4j:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      # service_started, NOT service_healthy: graph-service is deliberately fail-open
+      # about the validator (unreachable → the body is stored and stamped
+      # 'unvalidated'). Gating startup on the sidecar's health would throw that away
+      # and let a lint service keep the whole graph — and everything behind it — from
+      # booting.
+      diagram-validator:
+        condition: service_started
+
+  # The only Node service in the stack, and deliberately so: mermaid's grammar is
+  # JS, and a validator written in anything else would drift from the renderer and
+  # start lying. See ADR-054.
+  diagram-validator:
+    <<: *app-common
+    build:
+      context: ..
+      dockerfile: services/diagram-validator/Dockerfile
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:8080/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # Builds the embedding-model base that vector-service `FROM`s. Not a server:
+  # it runs /bin/true and exits, and exists as a service purely so `docker
+  # compose build` produces the base BEFORE the image that depends on it.
+  #
+  # Before this, the base was a bare image name resolved from whatever the local
+  # daemon happened to hold. On a machine that had run scripts/build-vector-base.sh
+  # it worked; anywhere else — every task stand, every fresh clone — it resolved
+  # to Docker Hub and failed "pull access denied", taking the whole stack with it.
+  vector-base:
+    logging: *bounded-logging
+    # The tag names the BAKED SET's generation, not a model: the set is
+    # `ARG MODEL_NAMES` in Dockerfile.base, kept in step with the registry by
+    # tests/unit/test_vector/test_the_image_bakes_what_the_registry_names.py.
+    # It used to spell one model name, which had to be kept identical in five
+    # places — including a literal perl regex in the release build that would have
+    # stopped matching, silently shipping a release compose with a live build:.
+    image: ai-council/vector-base:models-3
+    # Never pulled, only built. The `image:` name exists so vector-service's
+    # `FROM` can find it locally — it is not a registry coordinate, and compose's
+    # default `missing` policy would try Docker Hub and fail "pull access denied"
+    # before it ever reached the build. Layer cache makes the repeat builds cheap.
+    pull_policy: build
+    build:
+      context: ../services/vector-service
+      dockerfile: Dockerfile.base
+    command: ["/bin/true"]
+    restart: "no"
+
+  vector-service:
+    <<: *app-common
+    # CPU caps: no limit by default — see the note at the neo4j service.
+    cpus: ${AI_COUNCIL_VECTOR_SERVICE_CPUS:-0}
+    cpu_shares: ${AI_COUNCIL_VECTOR_SERVICE_CPU_SHARES:-0}
+    build:
+      context: ..
+      dockerfile: services/vector-service/Dockerfile
+    environment:
+      AI_COUNCIL_SERVICE_NAME: vector-service
+      AI_COUNCIL_QDRANT_URL: http://qdrant:6333
+      AI_COUNCIL_NATS_URL: nats://nats:4222
+      AI_COUNCIL_OTEL_ENDPOINT: http://jaeger:4317
+      AI_COUNCIL_LOG_LEVEL: ${AI_COUNCIL_LOG_LEVEL:-info}
+      # ONNX intra-op threads for embedding. 0 = auto (min(8, cpu_count)) —
+      # the measured sweet spot; unbounded all-core ONNX oversubscribes on
+      # many-core hosts (~1.5x slower). Override only to tune for the host.
+      AI_COUNCIL_EMBEDDING_THREADS: ${AI_COUNCIL_EMBEDDING_THREADS:-0}
+    depends_on:
+      qdrant:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      # Build ordering AND a real precondition: if the base did not build, the
+      # app image is stale or absent and starting it would fail later and less
+      # legibly.
+      vector-base:
+        condition: service_completed_successfully
+      # The store may still be filling. Serving searches against a
+      # half-imported generation would return confident, wrong, mostly-empty
+      # answers — the exact silent-success failure the migration exists to avoid.
+      qdrant-restore:
+        condition: service_completed_successfully
+
+  state-service:
+    <<: *app-common
+    build:
+      context: ..
+      dockerfile: services/state-service/Dockerfile
+    environment:
+      <<: *grpc-client-env
+      AI_COUNCIL_SERVICE_NAME: state-service
+      AI_COUNCIL_DATABASE_URL: postgresql+asyncpg://council:${POSTGRES_PASSWORD:-password}@postgres:5432/ai_council
+      AI_COUNCIL_NATS_URL: nats://nats:4222
+      AI_COUNCIL_OTEL_ENDPOINT: http://jaeger:4317
+      AI_COUNCIL_LOG_LEVEL: ${AI_COUNCIL_LOG_LEVEL:-info}
+      # T1.11.a/b: Fernet keys used to encrypt ``system_config`` values
+      # (operator-level GitLab/GitHub OAuth App credentials) at rest.
+      # Same key set forge-service uses for ``user_oauth_token``
+      # ciphertext — one deployment secret covers both surfaces.
+      # Generate with: python3 -c "from forge_service.crypto import generate_token_encryption_key; print(generate_token_encryption_key().decode())"
+      AI_COUNCIL_TOKEN_ENCRYPTION_KEYS: ${AI_COUNCIL_TOKEN_ENCRYPTION_KEYS:-[]}
+      # A computer with Council's hooks silent longer than this shows as not heard from (HK-7.11).
+      AI_COUNCIL_HOOK_MACHINE_SILENT_AFTER_HOURS: ${AI_COUNCIL_HOOK_MACHINE_SILENT_AFTER_HOURS:-72}
+      # First-boot admin seed (empty DB only). Defaults are the well-known
+      # local-dev credentials — ANY real deployment (incl. the customer
+      # distribution installer) must override both via .env.
+      AI_COUNCIL_SEED_ADMIN_EMAIL: ${AI_COUNCIL_SEED_ADMIN_EMAIL:-admin@ai-council.local}
+      AI_COUNCIL_SEED_ADMIN_PASSWORD: ${AI_COUNCIL_SEED_ADMIN_PASSWORD:-admin}
+    volumes:
+      # state-service computes ``current_branch`` for ``provider=local``
+      # rows by reading ``<repo_path>/.git/HEAD`` directly. Without this
+      # mount the read silently fails (OSError → empty string) and the
+      # New Task dialog falls back to the meaningless column-default
+      # ``default_branch='main'``. Same mount api-gateway / orchestrator
+      # / parser-service / analysis-worker already carry — read-only.
+      - ${AI_COUNCIL_PROJECTS_DIR:-..}:/projects:ro
+    depends_on:
+      postgres-bootstrap:
+        condition: service_completed_successfully
+      nats:
+        condition: service_healthy
+
+  # T1.11.d: forge-service finally joins the compose graph.  After
+  # T1.11.b made provider creds runtime-editable via state-service
+  # ``system_config``, the only secret forge-service needs at boot is
+  # ``AI_COUNCIL_TOKEN_ENCRYPTION_KEYS`` (Fernet root, shared with
+  # state-service so the same ciphertext both writes encrypt and reads
+  # decrypt).  GitLab/GitHub OAuth App credentials live in
+  # ``system_config`` and are written via /admin/forge-providers
+  # (T1.11.c.ii).
+  forge-service:
+    <<: *app-common
+    build:
+      context: ..
+      dockerfile: services/forge-service/Dockerfile
+    # The forge a user connects to is a per-user ``base_url`` in the DB, so it
+    # can point at the host — which is how the e2e legs reach their
+    # scripted forges without a real one.
+    # Costs nothing in production: the name simply resolves to the host, and
+    # nothing points at it unless someone configures a base_url that does.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      <<: *grpc-client-env
+      AI_COUNCIL_SERVICE_NAME: forge-service
+      # state-service is the source of truth for both encrypted user
+      # OAuth tokens AND the system_config rows that drive the lazy
+      # OAuthFlowProvider (T1.11.b).
+      AI_COUNCIL_STATE_SERVICE_HOST: state-service
+      AI_COUNCIL_STATE_SERVICE_PORT: "50054"
+      # SAME Fernet keys as state-service — the encryption boundary is
+      # symmetric: state-service encrypts on write, forge-service
+      # receives plaintext over in-cluster gRPC.  Empty default keeps
+      # ``docker compose config`` valid for first-boot demos; provision
+      # via ``.env`` before any forge feature actually works.
+      AI_COUNCIL_TOKEN_ENCRYPTION_KEYS: ${AI_COUNCIL_TOKEN_ENCRYPTION_KEYS:-[]}
+      # SSRF guard (roadmap tier E item 116): the forge base_url comes from a
+      # user, so internal addresses are refused unless an operator opens them
+      # here. Comma-separated hosts and/or CIDRs, e.g. "10.0.0.0/8" for an
+      # on-prem forge. The cloud metadata address can never be opened.
+      AI_COUNCIL_OUTBOUND_ALLOWED_INTERNAL: ${AI_COUNCIL_OUTBOUND_ALLOWED_INTERNAL:-}
+      # The OAuth callback URL is NOT configured here. The api-gateway is the
+      # single source of truth for the deployment's public origin (it holds
+      # AI_COUNCIL_UI_BASE_URL) and derives the redirect_uri, passing the same
+      # value to forge-service on the start and callback RPCs.
+      AI_COUNCIL_GITHUB_API_BASE_URL: ${AI_COUNCIL_GITHUB_API_BASE_URL:-https://api.github.com}
+      # File-fallback for the GitHub App PEM — used only when the
+      # ``forge.github.app_private_key_pem`` ``system_config`` row is
+      # absent.  Unset by default; operators who prefer mounted
+      # secrets can point this at /run/secrets/github-app.pem.
+      AI_COUNCIL_GITHUB_APP_PRIVATE_KEY_PATH: ${AI_COUNCIL_GITHUB_APP_PRIVATE_KEY_PATH:-}
+      AI_COUNCIL_NATS_URL: nats://nats:4222
+      AI_COUNCIL_OTEL_ENDPOINT: http://jaeger:4317
+      AI_COUNCIL_LOG_LEVEL: ${AI_COUNCIL_LOG_LEVEL:-info}
+    # A dead forge-service is invisible from the outside: nothing user-facing
+    # calls it directly, so its failures surface hours later as "clone failed"
+    # on unrelated projects. On 2026-07-23 it ran out of file descriptors and
+    # broke every forge RPC for 17h while ``docker ps`` still said "Up".
+    # The probe needs an accepted connection, so fd exhaustion — the failure
+    # mode that has actually happened — turns the container unhealthy.
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8009/health/ready')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    depends_on:
+      state-service:
+        condition: service_started
+      nats:
+        condition: service_healthy
+
+  # Google Drive document-source integration — ADR-055. Thin, stateless adapter:
+  # resolves per-user Google OAuth-app creds from state-service, drives the
+  # OAuth flow, lists/downloads Drive documents. The folder bindings /
+  # review-service (tracker: knowledge/note/087fdfbe49804b07ac45a2a1721c2350). STATELESS: a line's review
+  # state lives in its BRANCH OVERLAY and is read through graph-service, so there
+  # is no volume, no database and no migration here. A store of its own would be
+  # a second answer to "is this line still alive" — the divergence D3 cost this
+  # project months, and `_drop_overlays_of_vanished` already answers it once.
+  review-service:
+    <<: *app-common
+    build:
+      context: ..
+      dockerfile: services/review-service/Dockerfile
+    environment:
+      <<: *grpc-client-env
+      AI_COUNCIL_SERVICE_NAME: review-service
+      AI_COUNCIL_GRAPH_SERVICE_HOST: graph-service
+      AI_COUNCIL_GRAPH_SERVICE_PORT: "50052"
+      AI_COUNCIL_FORGE_SERVICE_HOST: forge-service:50059
+      # Each project's choice of review model and language lives in its settings
+      # (ADR-165), which state-service owns.
+      AI_COUNCIL_STATE_SERVICE_HOST: state-service:50054
+      # The models a project may choose its reviewer from, first = default (ADR-166).
+      # Empty offers the built-in Claude list; an installation whose claude CLI talks
+      # to its own model gateway (ANTHROPIC_BASE_URL) names the gateway's models here.
+      AI_COUNCIL_REVIEW_MODELS: ${AI_COUNCIL_REVIEW_MODELS:-}
+      AI_COUNCIL_NATS_URL: nats://nats:4222
+      AI_COUNCIL_OTEL_ENDPOINT: http://jaeger:4317
+      AI_COUNCIL_LOG_LEVEL: ${AI_COUNCIL_LOG_LEVEL:-info}
+    depends_on:
+      graph-service:
+        condition: service_started
+      state-service:
+        condition: service_started
+
+  # Ticket-system integration — ADR-056. Thin, stateless adapter: resolves
+  # per-user API keys from state-service and pulls tickets; the source bindings / watermark / journal
+  # live in state-service, the :Ticket graph projection is written via
+  # graph-service, and distillation runs on the host agent-job-worker.
+  ticketing-service:
+    <<: *app-common
+    build:
+      context: ..
+      dockerfile: services/ticketing-service/Dockerfile
+    # A tracker's address is a per-user base_url, so it can point at the host — which is how the
+    # smoke's GitHub leg (17g) reaches its scripted GitHub without a real one, the way forge-service
+    # reaches the scripted GitLab. Costs nothing in production: the SSRF guard refuses the name (it
+    # resolves to a private address) until an operator opens it in AI_COUNCIL_OUTBOUND_ALLOWED_INTERNAL.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      <<: *grpc-client-env
+      AI_COUNCIL_SERVICE_NAME: ticketing-service
+      AI_COUNCIL_GRPC_PORT: "50063"
+      AI_COUNCIL_HTTP_PORT: "8014"
+      AI_COUNCIL_STATE_SERVICE_HOST: state-service
+      AI_COUNCIL_STATE_SERVICE_PORT: "50054"
+      # SAME Fernet keys as state-service — symmetric encryption boundary:
+      # state-service encrypts on write, ticketing-service receives the API key
+      # in plaintext over in-cluster gRPC. Empty default keeps
+      # ``docker compose config`` valid for first-boot demos.
+      AI_COUNCIL_TOKEN_ENCRYPTION_KEYS: ${AI_COUNCIL_TOKEN_ENCRYPTION_KEYS:-[]}
+      # SSRF guard: a tracker's base_url comes from a user (TicketCredential),
+      # and ``factory.build_adapter`` refuses internal addresses unless an
+      # operator opens them here — the SAME variable forge-service reads, so one
+      # line in .env opens an on-prem Redmine or GitHub Enterprise for both.
+      # Held by tests/unit/test_shared/test_outbound_chokepoints.py.
+      AI_COUNCIL_OUTBOUND_ALLOWED_INTERNAL: ${AI_COUNCIL_OUTBOUND_ALLOWED_INTERNAL:-}
+      AI_COUNCIL_NATS_URL: nats://nats:4222
+      AI_COUNCIL_OTEL_ENDPOINT: http://jaeger:4317
+      AI_COUNCIL_LOG_LEVEL: ${AI_COUNCIL_LOG_LEVEL:-info}
+    depends_on:
+      state-service:
+        condition: service_started
+
+  telemetry-service:
+    <<: *app-common
+    build:
+      context: ..
+      dockerfile: services/telemetry-service/Dockerfile
+    environment:
+      AI_COUNCIL_SERVICE_NAME: telemetry-service
+      AI_COUNCIL_DATABASE_URL: postgresql+asyncpg://telemetry_user:${TELEMETRY_USER_PASSWORD:-telemetry_pw}@postgres:5432/telemetry
+      AI_COUNCIL_GRPC_PORT: "50058"
+      AI_COUNCIL_HTTP_PORT: "8008"
+      AI_COUNCIL_NATS_URL: nats://nats:4222
+      AI_COUNCIL_OTEL_ENDPOINT: http://jaeger:4317
+      AI_COUNCIL_LOG_LEVEL: ${AI_COUNCIL_LOG_LEVEL:-info}
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8008/health/ready')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    depends_on:
+      postgres-bootstrap:
+        condition: service_completed_successfully
+
+  # authz-service — RBAC + multi-tenancy authorization (ADR-041). Owns its own
+  # Postgres database (``ai_council_authz``) per ADR-010 «database per service»,
+  # mirroring the telemetry / task-workspace precedent. Other services call it
+  # over gRPC to resolve "may this subject perform this action on this resource".
+  authz-service:
+    <<: *app-common
+    build:
+      context: ..
+      dockerfile: services/authz-service/Dockerfile
+    environment:
+      AI_COUNCIL_SERVICE_NAME: authz-service
+      AI_COUNCIL_DATABASE_URL: postgresql+asyncpg://authz_user:${AUTHZ_USER_PASSWORD:-authz_pw}@postgres:5432/ai_council_authz
+      AI_COUNCIL_GRPC_PORT: "50061"
+      AI_COUNCIL_HTTP_PORT: "8012"
+      AI_COUNCIL_NATS_URL: nats://nats:4222
+      AI_COUNCIL_OTEL_ENDPOINT: http://jaeger:4317
+      AI_COUNCIL_LOG_LEVEL: ${AI_COUNCIL_LOG_LEVEL:-info}
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8012/health/ready')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    depends_on:
+      postgres-bootstrap:
+        condition: service_completed_successfully
+
+  # task-workspace-service — Council-side intelligence layer over per-task
+  # git diff (ADR-034, T-WD-001..012).  Owns its own Postgres database
+  # (``ai_council_task_workspace``) per ADR-010 «database per service»,
+  # mirroring the telemetry-service precedent.  Consumes Redis db 2 for
+  # the hot diff + enrichment cache (rag-service uses db 0,
+  # api-gateway uses db 1).
+  task-workspace-service:
+    <<: *app-common
+    build:
+      context: ..
+      dockerfile: services/task-workspace-service/Dockerfile
+    environment:
+      AI_COUNCIL_SERVICE_NAME: task-workspace-service
+      AI_COUNCIL_DATABASE_URL: postgresql+asyncpg://task_workspace_user:${TASK_WORKSPACE_USER_PASSWORD:-task_workspace_pw}@postgres:5432/ai_council_task_workspace
+      AI_COUNCIL_REDIS_URL: redis://redis:6379/2
+      AI_COUNCIL_GRPC_PORT: "50059"
+      AI_COUNCIL_HTTP_PORT: "8009"
+      AI_COUNCIL_NATS_URL: nats://nats:4222
+      AI_COUNCIL_OTEL_ENDPOINT: http://jaeger:4317
+      AI_COUNCIL_LOG_LEVEL: ${AI_COUNCIL_LOG_LEVEL:-info}
+      # Downstream Council services this one calls.
+      AI_COUNCIL_STATE_SERVICE_ADDRESS: state-service:50054
+      AI_COUNCIL_GRAPH_SERVICE_ADDRESS: graph-service:50052
+      AI_COUNCIL_AGENT_GATEWAY_ADDRESS: agent-gateway:50101
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8009/health/ready')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    depends_on:
+      postgres-bootstrap:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+
+  orchestrator:
+    <<: *app-common
+    build:
+      context: ..
+      dockerfile: services/orchestrator/Dockerfile
+    # The orchestrator clones and fetches every forge repository it analyses, from the
+    # project's canonical_url — so a forge reachable at the host's own name has to resolve
+    # here too, as it does for forge-service below. Without it forge-service reached a
+    # host-side forge and the analysis of the same repository could not (measured 2026-09-23:
+    # `getent hosts host.docker.internal` rc=2 in this container, `git ls-remote` over the
+    # gateway address answered). The e2e leg 17c clones its scripted forge through this name.
+    # Costs nothing in production: nothing points at it unless a canonical_url does.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      AI_COUNCIL_SERVICE_NAME: orchestrator
+      AI_COUNCIL_TEMPORAL_HOST: temporal:7233
+      AI_COUNCIL_NATS_URL: nats://nats:4222
+      AI_COUNCIL_OTEL_ENDPOINT: http://jaeger:4317
+      AI_COUNCIL_LOG_LEVEL: ${AI_COUNCIL_LOG_LEVEL:-info}
+      # Free space a branch-overlay export must leave on the clones filesystem, which on a
+      # single-host install is the databases' disk (ADR-200). The export refuses below it.
+      AI_COUNCIL_BRANCH_OVERLAY_MIN_FREE_GIB: ${AI_COUNCIL_BRANCH_OVERLAY_MIN_FREE_GIB:-10}
+      # Filesystem path (on the AGENT's machine) the orchestrator tells each
+      # workspace claude session to load MCP servers from via ``--mcp-config``
+      # (worker + mentor). The production default targets the VM's installed
+      # location written by install-council-agent.sh. Local dogfooding (running
+      # the agent on this host via start-council-agent.sh) overrides this to
+      # a $HOME path the launcher writes — export the same value here before
+      # ``docker compose up``. The prod default is preserved when unset.
+      AI_COUNCIL_WORKSPACE_MCP_CONFIG_PATH: ${AI_COUNCIL_WORKSPACE_MCP_CONFIG_PATH:-/var/lib/council-agent/mcp.json}
+      # T10.4.c.2 dev-server preview wiring.  Defaults match T10.1's
+      # cluster-internal Caddy admin endpoint + the preview.localhost
+      # wildcard.  Override per deployment to match the production
+      # domain wired into T10.2's wildcard cert.
+      AI_COUNCIL_CADDY_ADMIN_URL: ${AI_COUNCIL_CADDY_ADMIN_URL:-http://caddy-preview:2019}
+      AI_COUNCIL_PREVIEW_DOMAIN: ${AI_COUNCIL_PREVIEW_DOMAIN:-preview.localhost}
+      AI_COUNCIL_PREVIEW_SCHEME: ${AI_COUNCIL_PREVIEW_SCHEME:-http}
+      # Local-dev preview URL port (Caddy's published HTTP port); empty in prod.
+      AI_COUNCIL_PREVIEW_PORT: ${AI_COUNCIL_PREVIEW_PORT:-8081}
+      AI_COUNCIL_DEV_SERVER_PORT_RANGE_START: ${AI_COUNCIL_DEV_SERVER_PORT_RANGE_START:-30000}
+      AI_COUNCIL_DEV_SERVER_PORT_RANGE_END: ${AI_COUNCIL_DEV_SERVER_PORT_RANGE_END:-30999}
+      # T10.4.c.2.b reconciliation sweep cadence.  60s default — max
+      # UI latency before a stale ``running`` row flips to ``crashed``
+      # after the agent restarts.  Operators can dial down for tighter
+      # reactivity or up to reduce state-service load.
+      AI_COUNCIL_DEV_SERVER_RECONCILIATION_INTERVAL_SECONDS: ${AI_COUNCIL_DEV_SERVER_RECONCILIATION_INTERVAL_SECONDS:-60}
+      # Poll-sweep cadences (schedules are created code-side via
+      # ensure_*_schedule on startup; the interval is read at first creation —
+      # retune an existing schedule via the Temporal UI). Main poll bounds the
+      # push → hot-re-analysis latency; MR poll bounds merge → UI latency.
+      AI_COUNCIL_PROJECT_MAIN_POLL_INTERVAL_SECONDS: ${AI_COUNCIL_PROJECT_MAIN_POLL_INTERVAL_SECONDS:-300}
+      AI_COUNCIL_TASK_MR_POLL_INTERVAL_SECONDS: ${AI_COUNCIL_TASK_MR_POLL_INTERVAL_SECONDS:-120}
+      # The deployment-wide JWT secret (same value api-gateway signs login tokens
+      # with — NOT a new variable). The document-source poll mints a short-lived
+      # session token AS the binding owner here in-stack (ADR-055), so the host
+      # agent-job-worker never holds this secret.
+      AI_COUNCIL_JWT_SECRET: ${AI_COUNCIL_JWT_SECRET}
+      # Orphan task-analysis snapshot cleanup (T11.5.c.3.a). The sweep deletes
+      # snapshot tarballs left on the /clones volume by cancelled/crashed
+      # TaskAnalysisWorkflow runs. Interval = how often it runs; orphan-max-age
+      # = how old a tarball must be before it's swept (must exceed the longest
+      # legitimate snapshot lifetime so in-flight runs are never touched).
+      AI_COUNCIL_TASK_SNAPSHOT_CLEANUP_INTERVAL_SECONDS: ${AI_COUNCIL_TASK_SNAPSHOT_CLEANUP_INTERVAL_SECONDS:-1800}
+      AI_COUNCIL_TASK_SNAPSHOT_ORPHAN_MAX_AGE_SECONDS: ${AI_COUNCIL_TASK_SNAPSHOT_ORPHAN_MAX_AGE_SECONDS:-3600}
+      AI_COUNCIL_REVIEW_MATERIAL_CLEANUP_INTERVAL_SECONDS: ${AI_COUNCIL_REVIEW_MATERIAL_CLEANUP_INTERVAL_SECONDS:-3600}
+      AI_COUNCIL_MR_REVIEW_SWEEP_INTERVAL_SECONDS: ${AI_COUNCIL_MR_REVIEW_SWEEP_INTERVAL_SECONDS:-300}
+      AI_COUNCIL_REVIEW_MATERIAL_STALE_MAX_AGE_SECONDS: ${AI_COUNCIL_REVIEW_MATERIAL_STALE_MAX_AGE_SECONDS:-1209600}
+      # Orphan TaskLifecycleWorkflow reconciliation (T14.3, KI-2). Deleting a
+      # task row from state-DB does NOT terminate its task-lifecycle-<id>
+      # workflow, so it lingers Running forever. This sweep terminates such
+      # orphans (task-row-absent AND older than the age floor). ON by default
+      # (ADR-145): shipped off, it ran on no install — 258 orphans on the local
+      # stand, 1 on production (2026-09-23). `false` is the operator's brake.
+      AI_COUNCIL_TASK_LIFECYCLE_RECONCILIATION_ENABLED: ${AI_COUNCIL_TASK_LIFECYCLE_RECONCILIATION_ENABLED:-true}
+      AI_COUNCIL_TASK_LIFECYCLE_RECONCILIATION_INTERVAL_SECONDS: ${AI_COUNCIL_TASK_LIFECYCLE_RECONCILIATION_INTERVAL_SECONDS:-3600}
+      AI_COUNCIL_TASK_LIFECYCLE_ORPHAN_MIN_AGE_SECONDS: ${AI_COUNCIL_TASK_LIFECYCLE_ORPHAN_MIN_AGE_SECONDS:-3600}
+      # Orphan analysis-queue sweep (ADR-164). Deleting a project never ends its
+      # immortal analysis-queue-<project_id> workflow: 166 of 194 running queues on
+      # the local stand belonged to deleted projects (2026-09-24). Terminates a queue
+      # only when its project row is gone, it is older than the floor and it holds no
+      # job. ON by default; `false` removes the schedule (the operator's brake).
+      AI_COUNCIL_ANALYSIS_QUEUE_RECONCILIATION_ENABLED: ${AI_COUNCIL_ANALYSIS_QUEUE_RECONCILIATION_ENABLED:-true}
+      AI_COUNCIL_ANALYSIS_QUEUE_RECONCILIATION_INTERVAL_SECONDS: ${AI_COUNCIL_ANALYSIS_QUEUE_RECONCILIATION_INTERVAL_SECONDS:-3600}
+      AI_COUNCIL_ANALYSIS_QUEUE_ORPHAN_MIN_AGE_SECONDS: ${AI_COUNCIL_ANALYSIS_QUEUE_ORPHAN_MIN_AGE_SECONDS:-3600}
+      # Knowledge review (ADR-195, KC-2.3): hourly, graph-service raises a review request for every
+      # knowledge position whose entry or code moved since it was checked. ON by default; `false`
+      # removes the schedule.
+      AI_COUNCIL_CLAIM_REVIEW_SWEEP_ENABLED: ${AI_COUNCIL_CLAIM_REVIEW_SWEEP_ENABLED:-true}
+      AI_COUNCIL_CLAIM_REVIEW_SWEEP_INTERVAL_SECONDS: ${AI_COUNCIL_CLAIM_REVIEW_SWEEP_INTERVAL_SECONDS:-3600}
+      AI_COUNCIL_CLAIM_REVIEW_QUIET_WINDOW_SECONDS: ${AI_COUNCIL_CLAIM_REVIEW_QUIET_WINDOW_SECONDS:-600}
+      AI_COUNCIL_CLAIM_REVIEW_CODE_QUIET_WINDOW_SECONDS: ${AI_COUNCIL_CLAIM_REVIEW_CODE_QUIET_WINDOW_SECONDS:-21600}
+      AI_COUNCIL_CLAIM_REVIEW_DELIVERY_WINDOW_DAYS: ${AI_COUNCIL_CLAIM_REVIEW_DELIVERY_WINDOW_DAYS:-14}
+      # Knowledge review runs (ADR-195, KC-2.4, KC-2.0): every interval the dispatch fills free
+      # slots — up to RUNS_IN_FLIGHT runs at once, round the projects, the most urgent change
+      # first; the host agent-job-worker reviews each run's entries. ON by default; `false`
+      # removes the schedule. The reviewer, the second opinion, the daily budget and whether a
+      # project is reviewed at all are each project's settings (Settings > Knowledge review).
+      AI_COUNCIL_KNOWLEDGE_REVIEW_DISPATCH_ENABLED: ${AI_COUNCIL_KNOWLEDGE_REVIEW_DISPATCH_ENABLED:-true}
+      AI_COUNCIL_KNOWLEDGE_REVIEW_DISPATCH_INTERVAL_SECONDS: ${AI_COUNCIL_KNOWLEDGE_REVIEW_DISPATCH_INTERVAL_SECONDS:-120}
+      AI_COUNCIL_KNOWLEDGE_REVIEW_RUNS_IN_FLIGHT: ${AI_COUNCIL_KNOWLEDGE_REVIEW_RUNS_IN_FLIGHT:-4}
+      AI_COUNCIL_KNOWLEDGE_REVIEW_ENTRIES_PER_RUN: ${AI_COUNCIL_KNOWLEDGE_REVIEW_ENTRIES_PER_RUN:-4}
+      # Orphan project-data report (ADR-180). Graph data whose project is gone —
+      # 1.58 M nodes of 18 deleted projects on the local stand (2026-09-28). REPORTS
+      # ONLY: System Health shows each scope with its verdict, a purge is a person's
+      # click. ON by default; `false` removes the schedule.
+      AI_COUNCIL_ORPHAN_DATA_SWEEP_ENABLED: ${AI_COUNCIL_ORPHAN_DATA_SWEEP_ENABLED:-true}
+      AI_COUNCIL_ORPHAN_DATA_SWEEP_INTERVAL_SECONDS: ${AI_COUNCIL_ORPHAN_DATA_SWEEP_INTERVAL_SECONDS:-21600}
+      AI_COUNCIL_ORPHAN_DATA_QUIET_SECONDS: ${AI_COUNCIL_ORPHAN_DATA_QUIET_SECONDS:-604800}
+      # P9 cost tracking — daily LLM pricing refresh (T9.1.b). Public,
+      # credential-free LiteLLM table; fetch failure degrades to a no-op
+      # (state-service seeds a vendored fallback). Operator can repoint the URL
+      # (e.g. an internal mirror) or change the cadence.
+      AI_COUNCIL_LITELLM_PRICING_URL: ${AI_COUNCIL_LITELLM_PRICING_URL:-https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json}
+      AI_COUNCIL_PRICING_REFRESH_INTERVAL_SECONDS: ${AI_COUNCIL_PRICING_REFRESH_INTERVAL_SECONDS:-86400}
+      # APOC on-mutation export config (ADR-023 durability layer 2).
+      # Off by default — leave bucket empty to disable the upload activity.
+      AI_COUNCIL_APOC_EXPORT_BUCKET: ${AI_COUNCIL_APOC_EXPORT_BUCKET:-}
+      AI_COUNCIL_APOC_EXPORT_REGION: ${AI_COUNCIL_APOC_EXPORT_REGION:-us-east-1}
+      AI_COUNCIL_APOC_EXPORT_ENDPOINT_URL: ${AI_COUNCIL_APOC_EXPORT_ENDPOINT_URL:-}
+      AI_COUNCIL_APOC_EXPORT_KEY_PREFIX: ${AI_COUNCIL_APOC_EXPORT_KEY_PREFIX:-conventions-knowledge}
+      # AWS credentials are scoped to this service ONLY — do NOT promote to
+      # the top-level compose `environment:` or `env_file:` block. Leaking
+      # S3 keys to rag/parser/analysis-worker containers has no value and
+      # multiplies the attack surface if any of those are compromised.
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+    volumes:
+      # Council-side working tree for forge-based projects (T2.5.b, ADR-024).
+      # orchestrator's clone activity (T2.5.c) writes here; parser-service +
+      # analysis-worker mount the same path read-only. Host BIND MOUNT (not a
+      # named volume) so the host-side Claude bridge can read forge checkouts
+      # for project AI Chat: a clone written here INSIDE the container appears
+      # at ${AI_COUNCIL_CLONES_DIR} on the host — the SAME files (no copy/sync),
+      # and fetch+checkout updates are visible live.
+      - ${AI_COUNCIL_CLONES_DIR:-${HOME}/.ai-council/clones}:/clones
+      # ADR-033: workspace tasks for ``provider=local`` projects need
+      # read-only access to the user's on-disk project tree to discover
+      # ``origin`` remotes and build ``git bundle`` archives.  Same mount
+      # already present on parser-service / analysis-worker / rag-service
+      # for the L1-L10 analysis path; orchestrator joins them.
+      - ${AI_COUNCIL_PROJECTS_DIR:-..}:/projects:ro
+    depends_on:
+      temporal-init:
+        condition: service_completed_successfully
+      nats:
+        condition: service_healthy
+
+  rag-service:
+    <<: *app-common
+    build:
+      context: ..
+      dockerfile: services/rag-service/Dockerfile
+    environment:
+      AI_COUNCIL_SERVICE_NAME: rag-service
+      AI_COUNCIL_REDIS_URL: redis://redis:6379/0
+      # No AI_COUNCIL_LLM_* here: Council holds no LLM key and synthesizes no answers
+      # (ADR-072). Model work runs on the host agent-job-worker (ADR-055/071).
+      AI_COUNCIL_NATS_URL: nats://nats:4222
+      AI_COUNCIL_OTEL_ENDPOINT: http://jaeger:4317
+      AI_COUNCIL_LOG_LEVEL: ${AI_COUNCIL_LOG_LEVEL:-info}
+    depends_on:
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+
+  parser-service:
+    <<: *app-common
+    build:
+      context: ..
+      dockerfile: services/parser-service/Dockerfile
+    environment:
+      AI_COUNCIL_SERVICE_NAME: parser-service
+      AI_COUNCIL_NATS_URL: nats://nats:4222
+      AI_COUNCIL_OTEL_ENDPOINT: http://jaeger:4317
+      AI_COUNCIL_LOG_LEVEL: ${AI_COUNCIL_LOG_LEVEL:-info}
+    volumes:
+      # Legacy local-flow projects walked at /projects (provider='local'
+      # rows where ``repository_url`` is the on-host filesystem path).
+      - ${AI_COUNCIL_PROJECTS_DIR:-..}:/projects:ro
+      # Forge-flow clones written by orchestrator (T2.5.b, ADR-024).
+      # Read-only here — only orchestrator mutates this bind mount.
+      - ${AI_COUNCIL_CLONES_DIR:-${HOME}/.ai-council/clones}:/clones:ro
+    depends_on:
+      nats:
+        condition: service_healthy
+
+  analysis-worker:
+    <<: *app-common
+    # CPU caps: no limit by default — see the note at the neo4j service.
+    cpus: ${AI_COUNCIL_ANALYSIS_WORKER_CPUS:-0}
+    cpu_shares: ${AI_COUNCIL_ANALYSIS_WORKER_CPU_SHARES:-0}
+    build:
+      context: ..
+      dockerfile: services/analysis-worker/Dockerfile
+    environment:
+      <<: *grpc-client-env
+      AI_COUNCIL_SERVICE_NAME: analysis-worker
+      AI_COUNCIL_TEMPORAL_HOST: temporal:7233
+      AI_COUNCIL_STATE_SERVICE_HOST: state-service:50054
+      # AM-2.3.b-2: knowledge-access report reads the aggregate from telemetry.
+      AI_COUNCIL_TELEMETRY_SERVICE_HOST: telemetry-service:50058
+      AI_COUNCIL_GRAPH_SERVICE_HOST: graph-service:50052
+      AI_COUNCIL_VECTOR_SERVICE_HOST: vector-service:50053
+      AI_COUNCIL_NATS_URL: nats://nats:4222
+      AI_COUNCIL_OTEL_ENDPOINT: http://jaeger:4317
+      AI_COUNCIL_LOG_LEVEL: ${AI_COUNCIL_LOG_LEVEL:-info}
+    volumes:
+      # Legacy local-flow source tree (provider='local').
+      - ${AI_COUNCIL_PROJECTS_DIR:-..}:/projects:ro
+      # Forge-flow clones written by orchestrator (T2.5.b, ADR-024).
+      - ${AI_COUNCIL_CLONES_DIR:-${HOME}/.ai-council/clones}:/clones:ro
+    deploy:
+      replicas: 2
+    depends_on:
+      temporal-init:
+        condition: service_completed_successfully
+      state-service:
+        condition: service_started
+      graph-service:
+        condition: service_started
+      vector-service:
+        condition: service_started
+      nats:
+        condition: service_healthy
+
+  agent-gateway:
+    # Council-side BFF for VM agents (T3.6, ADR-025 Ingress topology).
+    # Sibling of api-gateway — terminates CouncilAgentService.ControlChannel
+    # from VM agents on the PUBLIC port (50100) and hosts AgentGatewayService
+    # on a cluster-private port (50101, NOT published to host) so orchestrator
+    # can dispatch ops to agents without the public JWT gate.  Only the public
+    # port + the HTTP health port are exposed to the host.
+    <<: *app-common
+    build:
+      context: ..
+      dockerfile: services/agent-gateway/Dockerfile
+    ports:
+      - "50100:50100"
+      - "8010:8010"
+    environment:
+      <<: *grpc-client-env
+      AI_COUNCIL_SERVICE_NAME: agent-gateway
+      AI_COUNCIL_AGENT_GATEWAY_PUBLIC_GRPC_PORT: "50100"
+      AI_COUNCIL_AGENT_GATEWAY_INTERNAL_GRPC_PORT: "50101"
+      AI_COUNCIL_AGENT_GATEWAY_HTTP_PORT: "8010"
+      AI_COUNCIL_AGENT_GATEWAY_STATE_SERVICE_HOST: state-service
+      AI_COUNCIL_AGENT_GATEWAY_STATE_SERVICE_PORT: "50054"
+      # Shared with api-gateway — agent-gateway validates the vm_agent
+      # JWTs api-gateway mints at ``Settings → Developer VMs``.
+      AI_COUNCIL_AGENT_GATEWAY_JWT_SECRET: ${AI_COUNCIL_JWT_SECRET:-change-me-in-production}
+      # T-WD-010 push channel: the file-watcher's `task_diff_changed`
+      # ack handler publishes to NATS so task-workspace-service can
+      # fan out to UI/MCP subscribers via WatchTaskDiff.  Without this
+      # env var the gateway falls back to localhost:4222, NATS connect
+      # fails at startup, the handler never registers, and the agent's
+      # events fall on the floor («no handler registered for op
+      # task_diff_changed»).  agent-gateway overrides BaseServiceSettings'
+      # ``AI_COUNCIL_`` prefix with ``AI_COUNCIL_AGENT_GATEWAY_``, so
+      # the var name carries the service-specific tail unlike other
+      # services in this stack.
+      AI_COUNCIL_AGENT_GATEWAY_NATS_URL: nats://nats:4222
+      # Under ITS prefix, like the NATS URL above: agent-gateway's settings read
+      # AI_COUNCIL_AGENT_GATEWAY_*, so the shared AI_COUNCIL_OTEL_ENDPOINT this block carried
+      # was never read and its spans went to localhost. Gated by
+      # tests/unit/test_shared/test_every_service_starts_tracing.py.
+      AI_COUNCIL_AGENT_GATEWAY_OTEL_ENDPOINT: http://jaeger:4317
+      AI_COUNCIL_LOG_LEVEL: ${AI_COUNCIL_LOG_LEVEL:-info}
+    depends_on:
+      state-service:
+        condition: service_started
+      nats:
+        condition: service_healthy
+
+  mcp-server:
+    <<: *app-common
+    build:
+      context: ..
+      dockerfile: services/mcp-server/Dockerfile
+    ports:
+      - "8090:8080"
+    environment:
+      AI_COUNCIL_GATEWAY_URL: http://api-gateway:8000
+      # No server token: the mcp-server forwards each caller's Authorization
+      # header to api-gateway (per-user auth). See ADR / setup-guide §13.5.
+      AI_COUNCIL_DEFAULT_PROJECT: ${AI_COUNCIL_DEFAULT_PROJECT:-}
+      AI_COUNCIL_SERVICE_NAME: mcp-server
+      AI_COUNCIL_OTEL_ENDPOINT: http://jaeger:4317
+      AI_COUNCIL_LOG_LEVEL: ${AI_COUNCIL_LOG_LEVEL:-info}
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8080/health/ready')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    depends_on:
+      api-gateway:
+        condition: service_started
+
+  # ---------------------------------------------------------------------------
+  # UI
+  # ---------------------------------------------------------------------------
+  # ---------------------------------------------------------------------------
+  # Preview reverse proxy (T10.1, P10 Dev server preview)
+  # ---------------------------------------------------------------------------
+  # Caddy 2 fronts ``<task-id>.preview.<domain>`` URLs to the council-agent's
+  # dev-server port on the developer's VM.  Per-task routes are added at
+  # runtime by T10.4 (StartDevServer / StopDevServer RPCs) via the admin
+  # API on :2019.
+  #
+  # T10.2: built from infrastructure/caddy/Dockerfile (custom Caddy with
+  # the caddy-dns/cloudflare + caddy-dns/route53 plugins — DNS-01 wildcard
+  # certs need a plugin-enabled binary the stock image lacks).  The
+  # Caddyfile is RENDERED from Caddyfile.template by the image entrypoint
+  # per ``AI_COUNCIL_PREVIEW_TLS_MODE`` (off | internal | acme) — no bind
+  # mount, so a config change is a rebuild.
+  #
+  # Host port 8081 (HTTP) because the ui nginx container owns :80. 8443
+  # (HTTPS) is published for internal/acme modes. Operators access preview
+  # URLs as ``http://<task-id>.preview.localhost:8081/`` (off) or
+  # ``https://<task-id>.preview.<domain>/`` (acme, behind a real :443).
+  #
+  # Admin API on :2019 stays INTERNAL — only exposed on the ai-council
+  # network, never published to the host.
+  caddy-preview:
+    <<: *app-common
+    build:
+      context: ./caddy
+      dockerfile: Dockerfile
+    ports:
+      # Public proxy ports (operator-facing for preview URLs).
+      - "${AI_COUNCIL_PREVIEW_HTTP_PORT:-8081}:80"
+      # HTTPS — only has a listener in internal/acme TLS modes; harmless
+      # (no bind) in off mode.
+      - "${AI_COUNCIL_PREVIEW_HTTPS_PORT:-8443}:443"
+    volumes:
+      # Certs + ACME account persist here across restarts (T10.2).
+      - caddy-preview-data:/data
+      - caddy-preview-config:/config
+    environment:
+      # ---- Preview host (default works locally: browsers auto-resolve
+      # ``*.localhost`` to 127.0.0.1 with no DNS / hosts edits).
+      AI_COUNCIL_PREVIEW_DOMAIN: ${AI_COUNCIL_PREVIEW_DOMAIN:-preview.localhost}
+      # ---- TLS mode (T10.2): off (local HTTP, iframe-friendly default) |
+      # internal (local-CA HTTPS, for curl-verifying the TLS path) | acme
+      # (Let's Encrypt DNS-01 wildcard + auto-renew, production).
+      AI_COUNCIL_PREVIEW_TLS_MODE: ${AI_COUNCIL_PREVIEW_TLS_MODE:-off}
+      # ---- acme only: DNS provider + credentials (read by Caddy at
+      # runtime; never baked into the image). Empty unless deploying acme.
+      AI_COUNCIL_PREVIEW_DNS_PROVIDER: ${AI_COUNCIL_PREVIEW_DNS_PROVIDER:-cloudflare}
+      AI_COUNCIL_ACME_EMAIL: ${AI_COUNCIL_ACME_EMAIL:-}
+      AI_COUNCIL_ACME_CA: ${AI_COUNCIL_ACME_CA:-}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_REGION: ${AWS_REGION:-}
+    healthcheck:
+      # Use wget (alpine has it via busybox) to hit the dedicated
+      # /healthz endpoint — does not depend on the wildcard host
+      # being resolvable inside the container.
+      test: ["CMD", "wget", "-qO-", "http://localhost:80/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+  ui:
+    <<: *app-common
+    build:
+      # Repo-root context so the Dockerfile's `agent-files` stage can read
+      # infrastructure/scripts/, scripts/hooks/ and the workspace build context —
+      # they're outside ui/ but are served to developer VMs under /agent/.
+      context: ..
+      dockerfile: ui/Dockerfile
+      # The host-runtime archive a developer VM installs (RN-D25): the directory
+      # the release build writes it to. Empty by default, and then this ui serves
+      # the agent's sources and a VM builds its runtime from the network. The release build passes its own
+      # with --build-context and rewrites this whole block to `image:`.
+      additional_contexts:
+        agent-runtime: ${AI_COUNCIL_AGENT_RUNTIME_DIR:-./agent-runtime}
+    ports:
+      - "80:80"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # ADR-025 VM-bootstrap artefacts (install script + agent files)
+    # are baked into the image by ui/Dockerfile's agent-files
+    # stage; the bind-mount for ./agent-artifacts dropped so a stale
+    # host-side artefact dir can't shadow the freshly-built ones.
+    # docker-compose.override.yml may re-add it for fast dev iteration
+    # without a UI rebuild.
+    depends_on:
+      api-gateway:
+        condition: service_started
+
+networks:
+  ai-council:
+    driver: bridge
+    driver_opts:
+      # Lower than default 1500 so the docker bridge doesn't emit packets
+      # larger than the upstream PMTU on flaky routes (real incident
+      # 2026-04-29: TLS handshake to a self-hosted forge hung from this network
+      # because middleboxes silently dropped 1500-byte TLS ServerHellos
+      # and never sent ICMP "fragmentation needed" — PMTUD blackhole).
+      # PMTU probe from this host (ping -M do -s N to 79.142.84.153) showed
+      # the real path PMTU sits at ~1380 bytes. 1370 leaves a small safety
+      # margin, and MSS auto-clamps to MTU-40 = 1330-byte TCP segments
+      # which pass cleanly. The 130-byte hit on max packet size has no
+      # measurable effect on internal RPC throughput; the win is reliable
+      # outbound TLS to flaky upstreams.
+      com.docker.network.driver.mtu: "1370"
+
+volumes:
+  neo4j-data:
+  # Paths the images themselves declare as VOLUMEs. Each used to get an anonymous
+  # volume, orphaned whenever its container was removed (`down`, `rm`) instead of
+  # recreated; named, one volume per service lives as long as the stack does.
+  # prometheus-data holds the metric history (carried over once, see the service);
+  # the other three hold only derived data and start empty.
+  prometheus-data:
+  neo4j-logs:
+  redis-data:
+  jaeger-tmp:
+  qdrant-data:
+  # Kept OUT of qdrant-data on purpose: a snapshot must survive the storage
+  # volume being replaced, which is exactly what a restore or a version
+  # migration does to it.
+  qdrant-snapshots:
+  # Staging area between qdrant-preflight (export, while the old server lives)
+  # and qdrant-restore (import + verify, once the new one is healthy). Separate
+  # from qdrant-data so a dump is never at the mercy of the store it describes.
+  # Holds the completed dumps and a `restored-*.json` record per migration; both
+  # are kept on purpose — remove them once the upgrade has proven itself.
+  qdrant-migration:
+  postgres-data:
+  # Staging area between postgres-preflight (dump, while the old server lives)
+  # and postgres-restore (restore + verify, once the new one is up). Separate
+  # from postgres-data so a dump is never at the mercy of the cluster it
+  # describes. Holds completed dumps and a `restored-*.json` record per
+  # migration; both are kept on purpose — remove them once the upgrade has
+  # proven itself.
+  postgres-migration:
+  nats-data:
+  temporal-data:
+  temporal-db-migration:
+  # Council-side working tree for forge-based projects (T2.5.b, ADR-024).
+  # Forge clones now live on a host BIND MOUNT
+  # (${AI_COUNCIL_CLONES_DIR:-${HOME}/.ai-council/clones}:/clones) so the
+  # host-side Claude bridge can read them for project AI Chat — NOT a named
+  # volume anymore. The default is under the user's home, OUTSIDE this repo and
+  # OUTSIDE AI_COUNCIL_PROJECTS_DIR (a clones dir inside /projects would get
+  # walked as a project). Clones are DERIVED data: on upgrade the bind dir
+  # starts empty and each forge project's next analysis (manual via the chat's
+  # "Run analysis" CTA, or the push-poll / nightly batch) re-clones into it
+  # idempotently. No data migration needed; the old `ai-council_clones` named
+  # volume is simply orphaned and can be removed.
+  # Caddy preview proxy state (T10.1, P10 Dev server preview).
+  # ``caddy-preview-data`` persists TLS certificates + ACME state across
+  # restarts (T10.2 will populate it with the wildcard cert via DNS-01).
+  # ``caddy-preview-config`` holds the admin API's persisted JSON
+  # representation of the running config so per-task routes installed
+  # by T10.4 survive a proxy restart.  Both are operator-managed; size
+  # is bounded (certs ~10 KB, config ~100 KB per registered task).
+  caddy-preview-data:
+  caddy-preview-config:

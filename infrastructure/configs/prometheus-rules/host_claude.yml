@@ -1,0 +1,40 @@
+# Does the model answer through the host processes? (RN-1.0)
+#
+# claude-bridge (AI chat) and agent-job-worker (host jobs) count how every real claude
+# call ended — ai_council_shared.claude_cli_calls: answered, error_result, account_limit,
+# cli_failed. Before this, a worker that took every job and failed it looked alive to
+# every watcher: JobNotPickedUp sees a worker that does not poll, not one whose calls fail.
+#
+# ── WHAT THIS RULE DOES NOT SEE — read before trusting a quiet page ───────────────
+#
+# 1. A PROCESS THAT MADE NO CALLS. No calls, no failures, no alert: a quiet installation
+#    whose address went down is found by the next real call, or by the connection check
+#    a person runs by button. There is no scheduled check (owner, 2026-10-30: every check
+#    spends the customer's limit).
+# 2. THE ACCOUNT'S LIMIT. account_limit is not the address failing — it lifts by itself,
+#    and the job that hit it says so in its own record. It is not counted here.
+# 3. THE THRESHOLD IS CHOSEN, NOT MEASURED. Three failures in half an hour with no answer:
+#    one failed turn is already in front of the person who sent it, and a pattern needs
+#    more than one. No installation has produced these series yet; re-measure once one has.
+# 4. AGENTS. The local agent and the agents on VMs are not scraped; their turns show in
+#    the task's own chat.
+groups:
+  - name: host-claude
+    interval: 1m
+    rules:
+      - alert: ModelUnreachable
+        expr: |
+          sum by (process) (increase(claude_cli_calls_total{outcome=~"error_result|cli_failed"}[30m])) >= 3
+          unless on (process)
+          sum by (process) (increase(claude_cli_calls_total{outcome="answered"}[30m])) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.process }}: its recent claude calls did not reach a model"
+          description: >-
+            {{ $labels.process }} made at least three claude calls in the last 30 minutes
+            and none of them ended with the model's answer. The latest one ended with:
+            {{ with printf "claude_cli_last_failure{process='%s'}" $labels.process | query }}{{ . | first | label "reason" }}{{ else }}no reason was recorded{{ end }}.
+            Check that what ANTHROPIC_BASE_URL names is up and accepts the token; System
+            health shows the latest reason for each process.

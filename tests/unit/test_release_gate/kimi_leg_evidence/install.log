@@ -1,0 +1,10 @@
+[ok] Kimi Code CLI: <work>/home/.kimi-code/config.toml: the session-marker, self-update, agent-telemetry, cleanup-dedup, update-notice, doc-reminder, project-conventions, agent-telemetry, deliver-to-agent, context, kb-gate, recall-trigger, knowledge-tree, knowledge-provenance, session-link, kb-marker, knowledge-read, reanalyze, agent-telemetry, completion-check, finish-analysis, knowledge-render-report, agent-telemetry, cleanup-dedup hooks registered.
+[ok] Kimi Code CLI: <work>/home/.kimi-code/mcp.json: the ai-council server written
+[ok] Kimi Code CLI: <work>/home/.kimi-code/skills/ai-council: the skill linked
+[ok] Kimi Code CLI: <work>/home/.kimi-code/AGENTS.md: written
+
+Agents on this machine (found by the hook program from its registry of agents):
+  - Kimi Code CLI (directory <work>/home/.kimi-code): Council installed hooks, mcp, skill, rules
+      The server is the hook program's bridge, which Kimi starts in its working folder, so each call names the tree it works in (measured on 2.8.1, HK-7.43).
+      Council's functions here: 4 of 8 work
+      work partly: Knowledge about files, Knowledge base first, End-of-turn checklist, Session activity in Council

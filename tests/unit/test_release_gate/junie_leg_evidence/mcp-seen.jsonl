@@ -1,0 +1,5 @@
+{"method": "initialize", "session": "", "source": "none", "tree": "0f1e2d3c4b5a6978"}
+{"method": "notifications/initialized", "session": "", "source": "none", "tree": "0f1e2d3c4b5a6978"}
+{"method": "tools/list", "session": "", "source": "none", "tree": "0f1e2d3c4b5a6978"}
+{"method": "tools/call", "session": "session-260101-000000-aaaa", "source": "hook", "tree": "0f1e2d3c4b5a6978"}
+{"method": "tools/call", "session": "session-260101-000000-aaaa", "source": "hook", "tree": "0f1e2d3c4b5a6978"}

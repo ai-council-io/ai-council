@@ -1,0 +1,9 @@
+{
+ "hook_event_name": "before_prompt_build",
+ "session_id": "fix1",
+ "cwd": "/work",
+ "event": {
+  "prompt": "record the payloads",
+  "messages": []
+ }
+}

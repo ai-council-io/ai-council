@@ -1,0 +1,11 @@
+{
+  "session_id": "58d40566-f5b5-4ec2-8995-49405f7eacf1",
+  "transcript_path": "/work/home/.claude/projects/-work-cwd/58d40566-f5b5-4ec2-8995-49405f7eacf1.jsonl",
+  "cwd": "/work/cwd",
+  "hook_event_name": "SessionStart",
+  "source": "resume",
+  "seconds_since_last_response": 599,
+  "context_tokens": 499703,
+  "prompt_cache_likely_expired": false,
+  "estimated_cache_write_usd": 3.9976
+}

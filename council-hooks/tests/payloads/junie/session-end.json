@@ -1,0 +1,7 @@
+{
+ "hook_event_name": "SessionEnd",
+ "session_id": "session-261202-185502-qkhi",
+ "cwd": "/work/junie-home",
+ "project_path": "/work/project",
+ "reason": "other"
+}

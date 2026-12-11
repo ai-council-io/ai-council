@@ -1,0 +1,180 @@
+# Alerts for "a service died and nobody was told".
+#
+# Sibling of analysis.yml, and it exists for the same reason one storey down.
+# Those rules watch a PIPELINE that stops reporting; these watch the PROCESSES
+# that run it. On 2026-07-06 api-gateway started cleanly, kept serving /metrics,
+# and died on every real request from a corrupted shared library in an extracted
+# docker layer. Everything needed to see it was pull: a log nobody was reading
+# and a UI that said only "unavailable". It was diagnosed blind, over hours.
+#
+# ── WHAT THESE RULES DO NOT COVER — read this before trusting a quiet page ────
+#
+# 1. A DATASTORE IS WATCHED ONLY THROUGH THE SERVICE THAT OWNS IT. Neo4j Community
+#    has no metrics endpoint at all (Enterprise-only, measured — see the
+#    graph-service RED decision), and Qdrant, Postgres, NATS and Redis carry no
+#    scrape job. Since 2026-10-08 the owner asks its datastore every 30 s with its
+#    own readiness check and exports the answer (ai_council_shared/datastore_probe.py):
+#    graph-service asks Neo4j, state-service its PostgreSQL database, vector-service
+#    Qdrant — DatastoreUnreachable below. Temporal's database, SonarQube's, Redis
+#    and NATS are still watched by nothing here, and a datastore whose owner is
+#    down shows as the owner's ServiceDown, not as itself.
+#
+# 2. THEY SAY A PROCESS RESTARTED, NEVER WHY. An OOM kill, a deploy, a crash and
+#    an operator's `up -d` are one signal here. The cause lives in docker, not in
+#    Prometheus — `docker inspect <ctr> --format '{{.State.OOMKilled}} {{.State.ExitCode}}'`
+#    — and NOTHING in this stack reads it, because there is no cAdvisor and no
+#    node-exporter. That evidence is also transient: a restart-in-place
+#    overwrites it, so it survives only until the next one.
+#
+# 3. A TARGET REMOVED FROM prometheus.yml GOES QUIET, NOT RED. `up == 0` needs a
+#    target to exist. Deleting a scrape job silences its alerts and looks exactly
+#    like health. Covering that needs a list of expected jobs, which is the
+#    hand-maintained registry this project forbids — so it is named here instead
+#    of half-built.
+groups:
+  - name: service-liveness
+    interval: 1m
+    rules:
+      # The scrape itself failed: the process is gone, wedged, or not answering.
+      # Two minutes rather than zero because a deploy legitimately takes a target
+      # away for seconds, and an alert that fires on every `up -d` is one people
+      # learn to ignore — which is the failure mode this whole file exists to
+      # prevent, arriving through noise instead of through silence.
+      - alert: ServiceDown
+        expr: up{runs_on!="host"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} has not answered a scrape for 2 minutes"
+          description: >-
+            Prometheus cannot reach {{ $labels.job }} at {{ $labels.instance }}.
+            The process is gone, wedged, or refusing connections. Check
+            'docker ps -a', then the container's log. If it came back on its own,
+            ServiceRestarted carries the restart and
+            'docker inspect --format {{ "{{.State.OOMKilled}}" }}' says whether
+            the kernel took it for memory.
+
+      # A restart that was FASTER than the gap between scrapes leaves `up` at 1
+      # the whole time — so ServiceDown alone reports a clean night on a service
+      # that died and came back. The process start time moves whatever the
+      # duration, which makes this the detector and ServiceDown the severity.
+      - alert: ServiceRestarted
+        expr: changes(process_start_time_seconds{runs_on!="host"}[10m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} restarted"
+          description: >-
+            The process behind {{ $labels.job }} started again within the last 10
+            minutes. If nobody deployed, it crashed — and this rule cannot tell
+            those apart. Ask docker for the cause BEFORE the next restart
+            overwrites it: 'docker inspect <container> --format
+            {{ "{{.State.OOMKilled}} {{.State.ExitCode}} {{.RestartCount}}" }}'.
+            Exit code 137 with OOMKilled=true is the kernel reclaiming memory.
+
+      # Restarting is a fact; restarting repeatedly is an outage. A crash-loop
+      # under `restart: unless-stopped` is the quietest failure this stack has —
+      # docker keeps bringing the container back, `docker ps` prints a healthy
+      # 'Up N seconds', and the product is down the whole time.
+      - alert: ServiceFlapping
+        expr: changes(process_start_time_seconds{runs_on!="host"}[1h]) > 3
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} restarted more than 3 times in an hour"
+          description: >-
+            {{ $labels.job }} is in a restart loop. 'docker ps' will look healthy
+            between restarts — read the container log from the beginning of the
+            most recent start, and check whether the host is out of memory
+            ('journalctl -k | grep -i "killed process"'). No container in this
+            stack has a memory limit, so the kernel picks the largest process,
+            which need not be the one at fault.
+
+  # ── The host processes: claude-bridge and agent-job-worker (RN-1.0) ─────────────
+  #
+  # They are systemd units on the Council host, not containers, and the only two
+  # processes that spawn the claude CLI. Their scrape jobs carry runs_on="host"
+  # (prometheus.yml); the container rules above exclude that label, because advice to
+  # read a container log is the wrong next step for a process that has none. Whether
+  # their calls reach a model is host_claude.yml's ModelUnreachable.
+  - name: host-process-liveness
+    interval: 1m
+    rules:
+      - alert: HostProcessDown
+        expr: up{runs_on="host"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} on the Council host has not answered a scrape for 2 minutes"
+          description: >-
+            Prometheus cannot reach {{ $labels.job }} at {{ $labels.instance }}. It is not
+            a container: it runs on the Council host as the systemd unit {{ $labels.job }}.
+            Check 'systemctl status {{ $labels.job }}', then 'journalctl -u {{ $labels.job }}'.
+            While it is down {{ if eq $labels.job "claude-bridge" }}the AI chat does not
+            answer.{{ else }}host jobs — code and knowledge review, ticket and document
+            ingest, branch names — wait on their queue.{{ end }}
+
+      - alert: HostProcessRestarted
+        expr: changes(process_start_time_seconds{runs_on="host"}[10m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} on the Council host restarted"
+          description: >-
+            The process behind {{ $labels.job }} started again within the last 10
+            minutes. It runs as the systemd unit {{ $labels.job }}: 'journalctl -u
+            {{ $labels.job }} -n 200' shows how the previous run ended.
+
+  # ── A datastore that stops answering while its owner stays up ───────────────────
+  #
+  # 2026-10-06: Neo4j refused every transaction for four and a half hours ("critical
+  # error, needs to be restarted" after the disk filled). graph-service stayed up and
+  # answered 503, so ServiceDown — `up` is about the process — had nothing to say.
+  # Each owning service now asks its datastore every 30 s with the check its own
+  # readiness runs and exports the answer beside the time of the check.
+  - name: datastore-reachability
+    interval: 1m
+    rules:
+      # Six failed checks in a row. A datastore restarted by a deploy is back well
+      # inside three minutes, and an alert that fires on every deploy is one people
+      # learn to ignore.
+      - alert: DatastoreUnreachable
+        expr: ai_council_datastore_up == 0
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} has not reached {{ $labels.datastore }} for 3 minutes"
+          description: >-
+            {{ $labels.job }} asks {{ $labels.datastore }} every 30 seconds with the check
+            its readiness runs, and every check for three minutes failed or went
+            unanswered. Whatever reads or writes {{ $labels.datastore }} through
+            {{ $labels.job }} fails meanwhile, while the service itself stays up. The
+            cause is in the {{ $labels.job }} log on the line 'datastore probe:
+            {{ $labels.datastore }} does not answer'. On 2026-10-06 Neo4j stopped with
+            "critical error, needs to be restarted" after the disk filled: free space
+            first, then restart the database container.
+
+      # The instrument. A probe that stopped keeps its last answer on /metrics, so the
+      # rule above would go quiet — or stay red — on a reading nobody renews. The time
+      # of the check moves every 30 s; five minutes without a move is a probe that is
+      # not running. A probe that never started exports nothing and is not seen here
+      # (each owner's start is held by its unit test); an owner nobody scrapes is
+      # ServiceDown.
+      - alert: DatastoreNotWatched
+        expr: time() - ai_council_datastore_checked_timestamp_seconds > 300
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} has not checked {{ $labels.datastore }} for 5 minutes"
+          description: >-
+            {{ $labels.job }} checks {{ $labels.datastore }} every 30 seconds, and the last
+            check is more than five minutes old: the probe stopped, so
+            DatastoreUnreachable reads an old answer. Restarting {{ $labels.job }} starts
+            the probe again; its log says why it stopped.

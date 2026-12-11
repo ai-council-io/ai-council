@@ -1,0 +1,17 @@
+{
+ "break": "",
+ "version": "grok 1.0.92 (b06756fd6256)",
+ "install_rc": 0,
+ "grok_rc": 0,
+ "notice": "HK63-NOTICE-PROBE",
+ "checkpoint_expected": true,
+ "trusted": {
+  "first_request": 200,
+  "rc": 0
+ },
+ "mcp_recorded": true,
+ "grok_sessions": [
+  "00000000-0000-7000-8000-000000000001",
+  "00000000-0000-7000-8000-000000000002"
+ ]
+}

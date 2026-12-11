@@ -1,0 +1,1 @@
+{"break": "", "install_rc": 0, "qwen_rc": 0, "notice": "smoke-qwen-notice-29bad874a00f", "gate_project": true, "context_marker": "smoke-qwen-context-857376761c06", "sessions": [{"client_name": "qwen-cli-mcp-client-ai-council", "client_version": null}], "trusted": {"first_request": 200, "rc": 0}, "mcp_recorded": true, "qwen_sessions": ["00000000-0000-4000-8000-000000000001"]}

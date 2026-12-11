@@ -1,0 +1,5 @@
+{"method": "initialize", "session": "", "source": "none", "tree": ""}
+{"method": "notifications/initialized", "session": "", "source": "none", "tree": ""}
+{"method": "prompts/list", "session": "", "source": "none", "tree": "222ff1ae8d014dd8"}
+{"method": "tools/list", "session": "", "source": "none", "tree": "222ff1ae8d014dd8"}
+{"method": "tools/call", "session": "", "source": "none", "tree": "222ff1ae8d014dd8"}

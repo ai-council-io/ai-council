@@ -1,0 +1,43 @@
+diff --git a/dist/esm/index.mjs b/dist/esm/index.mjs
+index c3d655c1db260bf3aac964e68800c2b60bbf6be6..f172af429c0cc77b2e44f1784c01635f829d285a 100644
+--- a/dist/esm/index.mjs
++++ b/dist/esm/index.mjs
+@@ -1,4 +1,17 @@
+-import { createLowlight, all } from 'lowlight';
++import { createLowlight, common } from 'lowlight';
++// AI Council (ADR-122): `common` plus the languages its analysed repositories carry, not all 192
++// grammars — those were 929 kB of the task page's diff chunk. Everything else is still shown in
++// full, highlighted by auto-detection among these. The list is the product's decision; the ui
++// test `diff-highlight-grammars.test.ts` holds it.
++import oneC from 'highlight.js/lib/languages/1c';
++import dockerfile from 'highlight.js/lib/languages/dockerfile';
++import gradle from 'highlight.js/lib/languages/gradle';
++import groovy from 'highlight.js/lib/languages/groovy';
++import nginx from 'highlight.js/lib/languages/nginx';
++import powershell from 'highlight.js/lib/languages/powershell';
++import properties from 'highlight.js/lib/languages/properties';
++import protobuf from 'highlight.js/lib/languages/protobuf';
++import scala from 'highlight.js/lib/languages/scala';
+ 
+ /******************************************************************************
+ Copyright (c) Microsoft Corporation.
+@@ -123,7 +136,18 @@ function _getAST(_raw, _fileName, _lang, _theme) {
+     return {};
+ }
+ 
+-const lowlight = createLowlight(all);
++const lowlight = createLowlight({
++    ...common,
++    '1c': oneC,
++    dockerfile,
++    gradle,
++    groovy,
++    nginx,
++    powershell,
++    properties,
++    protobuf,
++    scala,
++});
+ // !SEE https://github.com/highlightjs/highlightjs-vue
+ lowlight.register("vue", function hljsDefineVue(hljs) {
+     return {

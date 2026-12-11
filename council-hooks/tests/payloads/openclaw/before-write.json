@@ -1,0 +1,14 @@
+{
+ "hook_event_name": "before_tool_call",
+ "session_id": "fix1",
+ "cwd": "/work",
+ "event": {
+  "toolName": "write",
+  "params": {
+   "path": "w.txt",
+   "content": "probe-write"
+  },
+  "runId": "7dc8764c-0e16-48d5-b1e2-d0917c31aa27",
+  "toolCallId": "call_2"
+ }
+}

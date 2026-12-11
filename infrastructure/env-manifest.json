@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "notes": "Read by scripts/env_reconcile.py before a deploy writes anything. kind=secret: generated when missing; with guard_volume only while that compose volume does not exist yet, because a datastore takes its password when it is created; replace_default=true lets an existing store keep running on the compose default (KEPT-DEFAULT) instead of stopping the deploy. kind=required: reported, never written. kind=obsolete: reported, never touched. There is no kind for plain defaults on purpose: a compose default copied into .env freezes there and stops following releases. An entry applies only while a compose file of the deployed set references it, so an overlay's variables count only with that overlay. NEO4J_PASSWORD and TEMPORAL_DB_PASSWORD are deliberately NOT generated (knowledge/note/6c7191afc80d48ea932d54032e0f686b): Neo4j silently ignores NEO4J_AUTH on an existing store, and temporal-db applies a new password only when AI_COUNCIL_PG_STORE_GEN starts an empty generation, so managing them is a decision about the upgrade path, not a line in this list. A stack assembled from several parts ships one manifest merged from their halves (scripts/env_reconcile.py merge). Kept complete against the compose files by tests/unit/test_distribution/test_the_env_manifest_covers_the_open_compose_files.py.",
+  "variables": [
+    {
+      "name": "AI_COUNCIL_JWT_SECRET",
+      "kind": "secret",
+      "generator": "token_urlsafe_32",
+      "empty_values": ["GENERATE-ME-python3-c-import-secrets-print-secrets.token_urlsafe-32"],
+      "why": "signs session and API tokens; a new value only logs users out, and host units that source .env (claude-bridge) take it on their next restart"
+    },
+    {
+      "name": "AI_COUNCIL_TOKEN_ENCRYPTION_KEYS",
+      "kind": "secret",
+      "generator": "fernet_key_list",
+      "guard_volume": "postgres-data",
+      "empty_values": ["[]"],
+      "why": "encrypts the credentials kept in system_config (forge OAuth apps, analysis-source connections)",
+      "remedy": "postgres-data already exists, so rows encrypted with the previous key list may be in it: put back the list this installation ran with (a backup of this .env holds it); only if it is lost for good, set a new list and re-enter every credential under Settings, because values encrypted with the old keys cannot be read"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "kind": "secret",
+      "generator": "password",
+      "guard_volume": "postgres-data",
+      "replace_default": true,
+      "why": "superuser password of the primary postgres, which takes effect only when postgres-data is created",
+      "remedy": "postgres-data already exists and the compose files give no default to keep: set it to the password the database was created with, because a new one would lock every service out"
+    },
+    {
+      "name": "TELEMETRY_USER_PASSWORD",
+      "kind": "secret",
+      "generator": "password",
+      "why": "password of the telemetry_user role (telemetry-service); bootstrap.sh re-applies this role password on every run, so a new value cannot lock out an existing volume"
+    },
+    {
+      "name": "TELEMETRY_READER_PASSWORD",
+      "kind": "secret",
+      "generator": "password",
+      "why": "password of the read-only telemetry_reader role (Grafana); bootstrap.sh re-applies this role password on every run, so a new value cannot lock out an existing volume"
+    },
+    {
+      "name": "TASK_WORKSPACE_USER_PASSWORD",
+      "kind": "secret",
+      "generator": "password",
+      "why": "password of the task_workspace_user role (task-workspace-service); bootstrap.sh re-applies this role password on every run, so a new value cannot lock out an existing volume"
+    },
+    {
+      "name": "AUTHZ_USER_PASSWORD",
+      "kind": "secret",
+      "generator": "password",
+      "why": "password of the authz_user role (authz-service); bootstrap.sh re-applies this role password on every run, so a new value cannot lock out an existing volume"
+    },
+    {
+      "name": "AI_COUNCIL_UI_TLS_CERT",
+      "kind": "required",
+      "why": "host path of the fullchain PEM certificate docker-compose.tls.yml mounts into the UI",
+      "remedy": "set it to the absolute host path of the fullchain PEM certificate (the installer writes it when HTTPS is enabled), or deploy without docker-compose.tls.yml"
+    },
+    {
+      "name": "AI_COUNCIL_UI_TLS_KEY",
+      "kind": "required",
+      "why": "host path of the PEM private key docker-compose.tls.yml mounts into the UI",
+      "remedy": "set it to the absolute host path of the PEM private key that matches AI_COUNCIL_UI_TLS_CERT, or deploy without docker-compose.tls.yml"
+    },
+    {
+      "name": "AI_COUNCIL_IMAGE_REGISTRY",
+      "kind": "required",
+      "why": "where docker-compose.images.yml pulls the AI Council images from, e.g. registry.example.com/ai-council",
+      "remedy": "set it to the registry the AI Council images are published under (scripts/quickstart.sh --registry writes it), or deploy without docker-compose.images.yml to build the images from this checkout"
+    },
+    {
+      "name": "AI_COUNCIL_IMAGE_TAG",
+      "kind": "required",
+      "why": "the release docker-compose.images.yml runs: one tag on every AI Council image",
+      "remedy": "set it to the release tag to run (scripts/quickstart.sh --tag writes it), or deploy without docker-compose.images.yml to build the images from this checkout"
+    }
+  ]
+}

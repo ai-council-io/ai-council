@@ -1,0 +1,39 @@
+
+HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion
+    SystemRoot    REG_SZ    C:\Windows
+    BaseBuildRevisionNumber    REG_DWORD    0x1
+    BuildBranch    REG_SZ    fe_release
+    BuildGUID    REG_SZ    ffffffff-ffff-ffff-ffff-ffffffffffff
+    BuildLab    REG_SZ    20348.fe_release.210507-1500
+    BuildLabEx    REG_SZ    20348.1.amd64fre.fe_release.210507-1500
+    CompositionEditionID    REG_SZ    ServerStandardEval
+    CurrentBuild    REG_SZ    20348
+    CurrentBuildNumber    REG_SZ    20348
+    CurrentMajorVersionNumber    REG_DWORD    0xa
+    CurrentMinorVersionNumber    REG_DWORD    0x0
+    CurrentType    REG_SZ    Multiprocessor Free
+    CurrentVersion    REG_SZ    6.3
+    DisplayVersion    REG_SZ    21H2
+    EditionID    REG_SZ    ServerStandardEval
+    EditionSubManufacturer    REG_SZ    
+    EditionSubstring    REG_SZ    
+    EditionSubVersion    REG_SZ    
+    InstallationType    REG_SZ    Server
+    InstallDate    REG_DWORD    0x0
+    LCUVer    REG_SZ    10.0.20348.587
+    ProductName    REG_SZ    Windows Server 2022 Standard Evaluation
+    ReleaseId    REG_SZ    2009
+    SoftwareType    REG_SZ    System
+    UBR    REG_DWORD    0x24b
+    PathName    REG_SZ    C:\Windows
+    PendingInstall    REG_DWORD    0x0
+    ProductId    REG_SZ    00000-00000-00000-AAAAA
+    DigitalProductId    REG_BINARY    00
+    DigitalProductId4    REG_BINARY    00
+    RegisteredOwner    REG_SZ    owner
+    RegisteredOrganization    REG_SZ    
+    InstallTime    REG_QWORD    0x0
+
+HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Accessibility
+HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AdaptiveDisplayBrightness
+HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AeDebug

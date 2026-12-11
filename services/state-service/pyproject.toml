@@ -1,0 +1,27 @@
+[project]
+name = "state-service"
+version = "0.1.0"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = [
+    "grpclib>=0.4",
+    "fastapi>=0.110.0",
+    "uvicorn>=0.27.0",
+    "sqlalchemy[asyncio]>=2.0.0",
+    "asyncpg>=0.29.0",
+    "alembic>=1.13.0",
+    # T1.11.a: Fernet wrapper for system_config value encryption.
+    # Same primitive forge-service uses for user_oauth_token ciphertext.
+    "cryptography>=42.0",
+    # Imported directly (message-field presence, oneof reads), not only through the stubs.
+    "betterproto>=2.0.0b7",
+    "ai-council-shared[proto]",
+    "ai-council-proto",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/state_service"]

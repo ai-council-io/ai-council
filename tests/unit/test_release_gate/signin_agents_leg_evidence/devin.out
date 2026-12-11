@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","method":"_cognition.ai/output","params":{"channel":"MCP: ai-council","message":"MCP server 'ai-council' connected successfully","level":"info","sessionId":"smoke-session"}}

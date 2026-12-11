@@ -1,0 +1,15 @@
+{
+  "hook_event_name": "tool.execute.after",
+  "session_id": "ses_dc84391f9ffer7AHDpPWnS3VuS",
+  "cwd": "/work",
+  "event": {
+    "tool": "read",
+    "sessionID": "ses_dc84391f9ffer7AHDpPWnS3VuS",
+    "callID": "call_3",
+    "args": {
+      "filePath": "probe.txt"
+    },
+    "title": "work/probe.txt",
+    "output": "<path>/work/probe.txt</path>\n<type>file</type>\n<content>\n1: probe\n\n(End of file - total 1 lines)\n</content>"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "hook_event_name": "tool.execute.after",
+  "session_id": "ses_dc8422f69ffeB6BiNl1NlsN4yD",
+  "cwd": "/work",
+  "event": {
+    "tool": "ai-council_update_knowledge",
+    "sessionID": "ses_dc8422f69ffeB6BiNl1NlsN4yD",
+    "callID": "call_0",
+    "args": {
+      "fqn": "a1000000-0000-4000-8000-000000000001::knowledge/note/0138bab0387e4b1b99697c017e6ae1a4",
+      "append_content": "kilo probe"
+    },
+    "output": [
+      {
+        "type": "text",
+        "text": "<knowledge_updated fqn=\"a1000000-0000-4000-8000-000000000001::knowledge/note/0138bab0387e4b1b99697c017e6ae1a4\" appended=\"true\" content_hash=\"72559e37\">stub</knowledge_updated>"
+      }
+    ]
+  }
+}

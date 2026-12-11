@@ -1,0 +1,10 @@
+{
+  "hook_event_name": "session.created",
+  "session_id": "ses_dc84391f9ffer7AHDpPWnS3VuS",
+  "cwd": "/work",
+  "event": {
+    "type": "session.created",
+    "sessionID": "ses_dc84391f9ffer7AHDpPWnS3VuS",
+    "directory": "/work"
+  }
+}

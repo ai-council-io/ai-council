@@ -1,0 +1,13 @@
+[ok] Factory Droid: <work>/home/.factory/hooks.json: Council's hooks (session-marker, self-update, agent-telemetry, cleanup-dedup, install-status, update-notice, doc-reminder, project-conventions, deliver-to-agent, context, kb-gate, recall-trigger, knowledge-tree, knowledge-provenance, session-link, reanalyze, kb-marker, knowledge-read, completion-check, finish-analysis, knowledge-render-report) registered
+[ok] Factory Droid: <work>/home/.factory/mcp.json: the ai-council server written
+[ok] Factory Droid: <work>/home/.factory/skills/ai-council: the skill linked
+[ok] Factory Droid: <work>/home/.factory/AGENTS.md: written
+  - Factory Droid (directory <work>/home/.factory): Council installed hooks, mcp, skill, rules
+      hooks     <work>/home/.factory/hooks.json (session-marker, self-update, agent-telemetry, cleanup-dedup, install-status, update-notice, doc-reminder, project-conventions, deliver-to-agent, context, kb-gate, recall-trigger, knowledge-tree, knowledge-provenance, session-link, reanalyze, kb-marker, knowledge-read, completion-check, finish-analysis, knowledge-render-report)
+      MCP       <work>/home/.factory/mcp.json (mcpServers.ai-council, through the hook program's MCP bridge)
+      The server is the hook program's bridge, which Droid starts in its working folder, so each call names the tree it works in (measured on 1.25.0, HK-7.43).
+      skill     <work>/home/.factory/skills/ai-council
+      rules     <work>/home/.factory/AGENTS.md (the AI Council block)
+      Council's functions here: 7 of 8 work
+      work partly: Knowledge base first
+

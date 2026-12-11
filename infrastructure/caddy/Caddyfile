@@ -1,0 +1,143 @@
+# ============================================================================
+# AI Council — Preview reverse proxy (T10.1, P10 Dev server preview)
+# ============================================================================
+# Caddy 2 routes ``<task-id>.preview.<domain>`` URLs to the council-agent's
+# dev-server port on the developer's VM.  Runtime per-task routes are
+# patched in by T10.4 (StartDevServer / StopDevServer RPCs) via the
+# admin API on :2019 — this file is the foundation: wildcard host
+# matcher + default "preview not registered" 503 response.
+#
+# Why Caddy (vs Traefik):
+#   - admin API (REST + JSON) gives atomic per-route patches without
+#     restart, which suits T10.4's "register on StartDevServer" model
+#   - smaller container surface (~30 MB caddy:2-alpine) than traefik:v3
+#   - on-demand TLS + DNS-01 wildcard cert (T10.2) built in
+#   - no need for Docker labels provider — dev servers live on remote
+#     VMs, not in compose, so Traefik's labels strength doesn't apply
+#
+# Why default-503 is NOT a placeholder:
+#   When StartDevServer hasn't fired for a task, the server genuinely
+#   does not exist on the VM yet.  A 503 with an explanatory body is
+#   the correct semantic response — not a stub waiting for replacement.
+#   T10.4 adds per-task routes ABOVE this catch-all without changing it.
+#
+# Why port 8081 (host) for the proxy:
+#   The UI nginx container already owns :80 on the host.  Two reverse
+#   proxies cannot share :80.  Dev URL becomes
+#   ``http://<task-id>.preview.localhost:8081/`` — operators see the
+#   port in the address bar but it is unambiguous + collision-free.
+#   T10.2 will introduce a production-grade architecture choice
+#   (separate Caddy on its own DNS A record, or merge UI+preview
+#   under a single Caddy entrypoint on :443) — that scope decision
+#   is deferred to when DNS/TLS is wired.
+{
+	# ---- Global options ---------------------------------------------------
+	# Persist Caddy's storage in the named volume mounted at /data so
+	# certs survive container restarts.
+	storage file_system {
+		root /data
+	}
+
+	# Admin API — cluster-private only.  Bound to 0.0.0.0:2019 so the
+	# container's internal-network port is reachable from other Council
+	# services (orchestrator will POST route patches here in T10.4).
+	# Public exposure is via the proxy port (80 inside container, 8081
+	# on host), NOT this admin port — the compose stanza intentionally
+	# does NOT publish :2019 to the host.
+	#
+	# Security model: ``ai-council`` docker network = trust boundary.
+	# Any container on that network can mutate routes via this API.
+	# Hardening notes for future maintainers:
+	#   * The Caddy ``origins`` directive (CSRF / DNS-rebinding gate)
+	#     is NOT a source-IP firewall — empirically tested 2026-05-25,
+	#     POST without an Origin header still goes through.  Do not
+	#     reach for it expecting API authentication.
+	#   * Real source-restriction requires either (a) a dedicated
+	#     docker network with explicit member list (orchestrator +
+	#     caddy-preview only), or (b) Caddy's ``admin.identity`` mTLS
+	#     block with a Council-side CA.  Both deferred to a follow-up
+	#     when T10.4's threat model becomes concrete.
+	admin 0.0.0.0:2019
+
+	# Disable Caddy's "automatic HTTPS" rewrite for now — T10.2 wires
+	# the wildcard cert via DNS-01.  Until then we serve plain HTTP on
+	# :80 inside the container (host port 8081) for local dev:
+	# ``preview.localhost`` works without TLS because browsers treat
+	# ``*.localhost`` as loopback-equivalent and skip mixed-content
+	# warnings (RFC 6761 + Chromium/Firefox/Safari since ~2018).
+	auto_https off
+
+	# Send Caddy's own logs to stdout so docker logs surfaces them.
+	log {
+		output stdout
+		format json
+	}
+}
+
+# ---------------------------------------------------------------------------
+# Wildcard host: any subdomain of the preview domain.
+#
+# Env-var substitution happens at container start via the Caddyfile's
+# native ``{$NAME:default}`` syntax.  Default in compose is
+# ``preview.localhost``; operator overrides via .env.
+#
+# Explicit ``http://`` scheme + ``:80`` listener ensures this block
+# binds to the same port as the bare-port health block below, letting
+# Caddy v2 merge them into one listener with host-based dispatch.
+# ---------------------------------------------------------------------------
+
+http://*.{$AI_COUNCIL_PREVIEW_DOMAIN:preview.localhost}:80 {
+	# Default catch-all: dev server has not been registered for this
+	# task_id yet (operator hasn't clicked Start Dev Server, or it
+	# crashed and was unregistered).  T10.4 will install per-task
+	# routes ABOVE this matcher via admin API, so the catch-all only
+	# fires for unknown task ids.
+	#
+	# Body explains the state in operator language so a fresh user
+	# clicking a stale link gets a clear "go start the dev server"
+	# message instead of a generic browser error.
+	respond <<EOF
+		AI Council preview
+		==================
+
+		No dev server registered for this task.
+
+		The Caddy reverse proxy is up, but the requested host
+		({host}) has no route configured.  This means:
+
+		  * the task does not exist, OR
+		  * the dev server was never started (operator clicks
+		    "Start Dev Server" in the workspace UI), OR
+		  * the dev server crashed and was unregistered.
+
+		Open the workspace, navigate to the task, and check the
+		Dev Server tab.
+
+		Request id: {http.request.uuid}
+	EOF 503
+
+	# Lightweight access log so ops can spot orphaned URLs.
+	log {
+		output stdout
+		format json
+	}
+}
+
+# ---------------------------------------------------------------------------
+# Health endpoint — used by compose healthcheck to verify the proxy is
+# alive without depending on the preview-domain hostname being
+# resolvable inside the container.  Lives on the bare ``:80`` listener;
+# Caddy v2 dispatches by host header so the wildcard block above
+# (which requires a matching ``*.preview.localhost`` Host) does not
+# intercept requests without a Host header (or with the bare container
+# IP / hostname as Host).
+# ---------------------------------------------------------------------------
+
+http://:80 {
+	@health path /healthz
+	respond @health "ok" 200
+
+	# Anything else on the bare :80 port without a matching preview
+	# host header gets a clear 404 instead of nothing.
+	respond "AI Council preview proxy — use the wildcard host" 404
+}

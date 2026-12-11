@@ -1,0 +1,5 @@
+[ok] opencode: /home/person/.config/opencode/plugins/ai-council: Council's plugin put in (update-notice on session.context)
+[ok] opencode: /home/person/.config/opencode/opencode.jsonc: the ai-council server written
+[ok] opencode: /home/person/.config/opencode/skills/ai-council: the skill linked
+[ok] opencode: /home/person/.config/opencode/AGENTS.md: written
+  - opencode (directory /home/person/.config/opencode): Council installed hooks, mcp, skill, rules

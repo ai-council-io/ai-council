@@ -1,0 +1,58 @@
+[project]
+name = "ai-council-shared"
+version = "0.1.0"
+description = "Shared library for AI Council microservices"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "structlog>=24.4",
+    "opentelemetry-api>=1.28",
+    "opentelemetry-sdk>=1.28",
+    "opentelemetry-exporter-otlp>=1.28",
+    "opentelemetry-instrumentation-asgi>=0.49b",
+    "opentelemetry-util-http>=0.49b",
+    "pybreaker>=1.2",
+    "tenacity>=9.0",
+    "grpclib>=0.4",
+    "prometheus-client>=0.21",
+    "pathspec>=0.12",
+    "httpx>=0.27.0",
+    "Jinja2>=3.1",
+    "PyYAML>=6.0",
+    "pyjwt>=2.8",
+    # `text_script`: the Unicode Script property (`\p{Script=…}`), which the standard `re` lacks.
+    "regex>=2024.4.16",
+]
+
+# Three module families here need the betterproto stubs: `export` (imports them at
+# MODULE level, and `export/__init__` imports it), `tenant_scope` and `hook_events`
+# (both moved in from the generated package on 2026-08-26), plus a lazy import in
+# `telemetry/mcp_middleware`. None of it was declared anywhere until AF-87: the
+# imports worked because every package reaching them happens to declare proto on its
+# own account, and because the workspace venv holds everything. An undeclared
+# dependency is held by nobody.
+#
+# The extra is named for what it PROVIDES (the proto stubs), not for one consumer of
+# them — it was briefly `export`, and the move made that name describe a third of its
+# subject.
+#
+# Declared as an EXTRA rather than a default, deliberately. Several packages depend
+# on `shared` and NOT on proto — analysis-plugins, agent-job-worker and
+# claude-bridge among them — and moving proto into the defaults would
+# pull betterproto into each of their bundles to serve a submodule none of them
+# imports. The extra makes their leanness a DECLARATION instead of a coincidence,
+# and makes a consumer of `export` say so. Same shape and same reason as
+# `claude-bridge`'s `service` extra, which keeps runner-core thin for developer VMs.
+[project.optional-dependencies]
+proto = [
+    "ai-council-proto",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ai_council_shared"]

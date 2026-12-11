@@ -1,0 +1,174 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "telemetry-postgres"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "legend": {
+          "calcs": ["mean", "lastNotNull"],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "title": "Smell Trend Over Time (per Project)",
+      "type": "timeseries",
+      "targets": [
+        {
+          "rawSql": "SELECT date_trunc('day', so.measured_at) AS time, a.project_id, AVG(so.smells_after) AS avg_smells FROM session_outcome so JOIN agent_session a ON a.session_id = so.session_id WHERE $__timeFilter(so.measured_at) AND a.project_id IS NOT NULL GROUP BY 1, 2 ORDER BY 1",
+          "format": "time_series",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "telemetry-postgres"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "yellow", "value": 50 },
+              { "color": "green", "value": 80 }
+            ]
+          },
+          "unit": "percent",
+          "max": 100,
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 8
+      },
+      "id": 2,
+      "options": {
+        "displayMode": "gradient",
+        "minVizHeight": 10,
+        "minVizWidth": 0,
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "showUnfilled": true
+      },
+      "title": "Convention Compliance (%) by Project",
+      "type": "bargauge",
+      "targets": [
+        {
+          "rawSql": "WITH latest AS (SELECT a.project_id, so.conventions_violated_must, so.conventions_violated_should, ROW_NUMBER() OVER (PARTITION BY a.project_id ORDER BY so.measured_at DESC) AS rn FROM session_outcome so JOIN agent_session a ON a.session_id = so.session_id WHERE a.project_id IS NOT NULL AND $__timeFilter(so.measured_at)) SELECT project_id, CASE WHEN (conventions_violated_must + conventions_violated_should) = 0 THEN 100 ELSE GREATEST(0, 100 - (conventions_violated_must * 10 + conventions_violated_should * 2)) END AS compliance_pct FROM latest WHERE rn = 1",
+          "format": "table",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "telemetry-postgres"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "lineWidth": 1,
+            "stacking": {
+              "group": "A",
+              "mode": "normal"
+            }
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 8
+      },
+      "id": 3,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "title": "Knowledge Entries Created (Trend)",
+      "type": "timeseries",
+      "targets": [
+        {
+          "rawSql": "SELECT date_trunc('week', so.measured_at) AS time, SUM(COALESCE(so.knowledge_entries_created, 0)) AS total_created FROM session_outcome so WHERE $__timeFilter(so.measured_at) GROUP BY 1 ORDER BY 1",
+          "format": "time_series",
+          "refId": "A"
+        }
+      ]
+    }
+  ],
+  "schemaVersion": 39,
+  "tags": ["ai-council", "project", "health"],
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Per-Project Health",
+  "uid": "ai-council-project-health",
+  "version": 1
+}

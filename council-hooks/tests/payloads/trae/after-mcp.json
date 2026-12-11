@@ -1,0 +1,20 @@
+{
+ "session_id": "0d4c5f8e-trae-session-from-the-docs",
+ "cwd": "/work/cwd",
+ "workspace_roots": [
+  "/work/cwd"
+ ],
+ "hook_event_name": "PostToolUse",
+ "tool_use_id": "toolcall-5",
+ "tool_name": "mcp__ai-council__list_projects",
+ "llm_tool_name": "mcp__ai-council__list_projects",
+ "tool_input": {},
+ "tool_response": {
+  "content": [
+   {
+    "type": "text",
+    "text": "PROJECTS-ANSWER"
+   }
+  ]
+ }
+}

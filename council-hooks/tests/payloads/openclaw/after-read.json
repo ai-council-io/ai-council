@@ -1,0 +1,26 @@
+{
+ "hook_event_name": "after_tool_call",
+ "session_id": "fix1",
+ "cwd": "/work",
+ "event": {
+  "toolName": "read",
+  "params": {
+   "path": "shell.txt"
+  },
+  "runId": "7dc8764c-0e16-48d5-b1e2-d0917c31aa27",
+  "toolCallId": "call_1",
+  "result": {
+   "content": [
+    {
+     "type": "text",
+     "text": "probe-shell\n"
+    }
+   ],
+   "details": {
+    "kind": "text",
+    "content": "probe-shell\n"
+   }
+  },
+  "durationMs": 343
+ }
+}

@@ -1,0 +1,21 @@
+[Unit]
+# Writes /etc/docker/daemon.json before the inner dockerd reads it. Ordering is
+# the whole point: docker only applies "mtu" at daemon start, and a bridge only
+# takes its MTU at creation time, so running this afterwards would need a daemon
+# restart plus a network recreate to have any effect.
+Description=Align inner docker MTU with the stand's uplink (PMTU blackhole guard)
+Documentation=https://github.com/nestybox/sysbox
+Before=docker.service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/workspace-inner-docker
+# Never block the stand from booting: a wrong MTU degrades downloads, a failed
+# unit that docker.service ordered itself after would cost the task entirely.
+SuccessExitStatus=0 1
+
+[Install]
+WantedBy=multi-user.target

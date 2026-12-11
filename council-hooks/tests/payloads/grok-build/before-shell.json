@@ -1,0 +1,26 @@
+{
+ "hookEventName": "pre_tool_use",
+ "sessionId": "01a2049c-86a3-7b61-97cd-df933e11d798",
+ "cwd": "/work",
+ "workspaceRoot": "/work",
+ "timestamp": "2026-11-22T18:54:56.881313674+00:00",
+ "transcriptPath": "/home/.grok/sessions/%2Fwork/01a2049c-86a3-7b61-97cd-df933e11d798/updates.jsonl",
+ "permissionMode": "bypassPermissions",
+ "toolName": "run_terminal_command",
+ "toolUseId": "toolu_0002",
+ "toolInput": {
+  "command": "echo probe > probe.txt",
+  "description": "write a probe file"
+ },
+ "toolInputTruncated": false,
+ "hook_event_name": "PreToolUse",
+ "session_id": "01a2049c-86a3-7b61-97cd-df933e11d798",
+ "transcript_path": "/home/.grok/sessions/%2Fwork/01a2049c-86a3-7b61-97cd-df933e11d798/updates.jsonl",
+ "permission_mode": "bypassPermissions",
+ "tool_name": "run_terminal_command",
+ "tool_input": {
+  "command": "echo probe > probe.txt",
+  "description": "write a probe file"
+ },
+ "tool_use_id": "toolu_0002"
+}

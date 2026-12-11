@@ -1,0 +1,210 @@
+#!/usr/bin/env bash
+# workspace-env — bring up the task's docker-compose stack and print the URLs to
+# open (Model B, M4). Runs INSIDE the per-task sysbox container, so the printed
+# localhost URLs are reachable by the worker's own tools (curl / Playwright).
+#
+# This is the path of least resistance the worker is nudged toward (system
+# prompt + a PostToolUse hook also runs discovery after a raw `docker compose
+# up`), so the worker reliably learns where the app came up without scraping logs.
+#
+# ADR-046 (M5.6): a multi-repo task stand is a CONTAINER directory — compose
+# stacks live in the repository subdirectories. When the working directory has
+# no compose file itself, every direct subdirectory that has one is brought
+# up/down in turn; discovery aggregates the entrypoints across them.
+#
+#   workspace-env up      # compose up -d (--wait when healthchecks exist) + URLs
+#   workspace-env wait [m] # block until it actually serves (default 15 min)
+#   workspace-env status  # re-print URLs of the running stack
+#   workspace-env urls     # alias of status
+#   workspace-env down     # compose down
+set -uo pipefail
+
+DIR="${WORKSPACE_DIR:-$PWD}"
+DISCOVERY="${WORKSPACE_DISCOVERY:-/usr/local/lib/workspace/workspace_discovery.py}"
+cmd="${1:-up}"
+
+# Directories that carry a compose file: the root itself, or (multi-repo
+# stand) its direct subdirectories.
+compose_dirs() {
+  local d
+  if compose_file_in "$DIR" >/dev/null; then
+    printf '%s\n' "$DIR"
+    return 0
+  fi
+  for d in "$DIR"/*/; do
+    [ -d "$d" ] || continue
+    if compose_file_in "${d%/}" >/dev/null; then
+      printf '%s\n' "${d%/}"
+    fi
+  done
+}
+
+compose_file_in() {
+  local base="$1" name
+  for name in docker-compose.yml docker-compose.yaml compose.yml compose.yaml; do
+    if [ -f "$base/$name" ]; then
+      printf '%s\n' "$base/$name"
+      return 0
+    fi
+  done
+  return 1
+}
+
+prefetch_external_bases() {
+  # Fetch the base images the VM's mirror does not front, with the patient client.
+  #
+  # dockerd's `registry-mirrors` covers Docker Hub and nothing else, so every other
+  # registry goes upstream over whatever the host's link is doing. Measured
+  # 2026-07-31 from a stand, same second: registry-1.docker.io answered in 1.18 s
+  # and ghcr.io in 27.1 s. BuildKit gives up on that long before `docker pull`
+  # does — a worker lost its turn to exactly this, could not fetch
+  # ghcr.io/astral-sh/uv during `compose build`, and reported the task BLOCKED,
+  # while pulling that same ref by hand from the same stand worked.
+  #
+  # So pull them here and let BuildKit find them already local. The set comes from
+  # the project's own Dockerfiles — a service that adopts a new registry next month
+  # is covered without anyone remembering this function exists.
+  #
+  # Never fatal: a miss just means the build tries for itself, exactly as before.
+  local refs ref n
+  refs="$(python3 "$DISCOVERY" --external-images "$DIR" 2>/dev/null)" || return 0
+  [ -n "$refs" ] || return 0
+  while IFS= read -r ref; do
+    [ -n "$ref" ] || continue
+    if docker image inspect "$ref" >/dev/null 2>&1; then
+      continue
+    fi
+    echo "workspace-env: pre-fetching ${ref} (not on the mirrored registry)" >&2
+    n=1
+    until docker pull "$ref" >/dev/null 2>&1; do
+      if [ "$n" -ge 3 ]; then
+        echo "workspace-env: could not pre-fetch ${ref} — the build will try" >&2
+        break
+      fi
+      sleep "$((n * 15))"
+      n=$((n + 1))
+    done
+  done <<EOF
+$refs
+EOF
+}
+
+print_urls() {
+  mkdir -p "$DIR/.council" 2>/dev/null || true
+  local json
+  # stderr is NOT swallowed here: discovery exits non-zero only when it could
+  # not read $DIR, and the reason it prints is the whole content of the failure
+  # branch below (which says "is the stack up?" — often the wrong question).
+  if json="$(python3 "$DISCOVERY" "$DIR")"; then
+    printf '%s\n' "$json" > "$DIR/.council/.env-urls.json" 2>/dev/null || true
+    # Discovery reads the COMPOSE FILE, so on its own it can only say what the
+    # stack declares. Saying "open these" over a stack that failed to start is
+    # how a dead port gets checked and reported as green — so the headline is
+    # chosen from what is actually listening, not from what is configured.
+    if printf '%s' "$json" | grep -q '"listening": true'; then
+      echo "Entrypoints (open these):"
+    else
+      echo "NOTHING IS LISTENING — the stack is not up. These are the endpoints" >&2
+      echo "the compose file DECLARES, not services you can open. Bring the stack" >&2
+      echo "up first ('workspace-env up') and read its errors if it will not start." >&2
+    fi
+    printf '%s\n' "$json"
+  else
+    echo "workspace-env: could not resolve entrypoints (is the stack up?)" >&2
+  fi
+}
+
+case "$cmd" in
+  up)
+    prefetch_external_bases
+    found=0
+    while IFS= read -r d; do
+      [ -n "$d" ] || continue
+      found=1
+      f="$(compose_file_in "$d")"
+      # --wait blocks on healthchecks when present; fall back if compose is
+      # too old / a service has none.
+      # --wait blocks on healthchecks; its stderr is KEPT. Discarding it meant
+      # a failed start (an image that will not pull, a port already taken) was
+      # retried in silence and then reported as a bare "failed in <dir>", so the
+      # reader had to re-run compose by hand to find out what went wrong — after
+      # paying for the same failure twice.
+      #
+      # Retried because a stand reaches pypi / Docker Hub over whatever the
+      # host's link is doing this minute. Measured 2026-07-29: the same request
+      # took 0.9 s and 34.9 s twenty minutes apart, and an image build died on a
+      # connect timeout that no timeout setting rescues — while the very next
+      # attempt sailed through, because docker and uv keep what they already
+      # fetched. An agent given one shot at this reports the project unbuildable
+      # and stops; the failure is a bad minute, not a bad stack.
+      attempt=1
+      until docker compose -f "$f" up -d --wait || docker compose -f "$f" up -d; do
+        if [ "$attempt" -ge 3 ]; then
+          echo "workspace-env: 'docker compose up' failed in $d after $attempt attempts (see the compose errors above)" >&2
+          exit 1
+        fi
+        echo "workspace-env: attempt $attempt failed in $d — retrying in $((attempt * 20))s" >&2
+        sleep "$((attempt * 20))"
+        attempt=$((attempt + 1))
+      done
+    done < <(compose_dirs)
+    if [ "$found" -eq 0 ]; then
+      echo "workspace-env: no compose file found in $DIR or its subdirectories" >&2
+      exit 1
+    fi
+    print_urls
+    ;;
+  status|urls)
+    print_urls
+    ;;
+  wait)
+    # Block until the stack actually serves, or say plainly that it did not.
+    #
+    # Before this, a worker that found the stack still coming up had exactly two
+    # moves: shell-poll in a loop, burning its turn on `sleep`, or give up and
+    # declare BLOCKED. Observed 2026-07-30: it chose BLOCKED — correct, and what
+    # the user saw was an aborted task. Waiting for an environment that IS
+    # starting is legitimate work, and it needs to be expressible in one call.
+    #
+    # It is also VISIBLE work: this runs as a foreground command with progress on
+    # stderr, so the turn stream shows a running step rather than silence. The
+    # reader can tell "waiting" from "finished" — which they could not before.
+    deadline_min="${2:-15}"
+    case "$deadline_min" in ''|*[!0-9]*) deadline_min=15 ;; esac
+    waited=0
+    while :; do
+      if json="$(python3 "$DISCOVERY" "$DIR" 2>/dev/null)" \
+         && printf '%s' "$json" | grep -q '"listening": true'; then
+        echo "workspace-env: stack is serving after ${waited}s" >&2
+        print_urls
+        exit 0
+      fi
+      if [ "$waited" -ge "$((deadline_min * 60))" ]; then
+        # Never a silent timeout: name what is still not up, so the report says
+        # WHICH service the reader has to look at.
+        echo "workspace-env: stack still not serving after ${deadline_min}m" >&2
+        while IFS= read -r d; do
+          [ -n "$d" ] || continue
+          f="$(compose_file_in "$d")"
+          echo "workspace-env: services in $d —" >&2
+          docker compose -f "$f" ps --format '  {{.Service}} {{.State}}' >&2 2>/dev/null
+        done < <(compose_dirs)
+        exit 1
+      fi
+      [ $((waited % 60)) -eq 0 ] && echo "workspace-env: waiting for the stack (${waited}s)…" >&2
+      sleep 15
+      waited=$((waited + 15))
+    done
+    ;;
+  down)
+    while IFS= read -r d; do
+      [ -n "$d" ] || continue
+      f="$(compose_file_in "$d")"
+      docker compose -f "$f" down
+    done < <(compose_dirs)
+    ;;
+  *)
+    echo "usage: workspace-env up|wait [minutes]|status|urls|down" >&2
+    exit 2
+    ;;
+esac

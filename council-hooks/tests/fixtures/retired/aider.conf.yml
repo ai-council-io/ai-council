@@ -1,0 +1,5 @@
+# my aider
+read:
+  - CONVENTIONS.md
+  - "@HOME@/.aider/ai-council.md"
+auto-commits: false

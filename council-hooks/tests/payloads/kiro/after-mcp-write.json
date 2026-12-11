@@ -1,0 +1,14 @@
+{
+  "session_id": "3f8c2a91-6d4e-4b7a-9e15-0c2d7f4a8b63",
+  "hook_event_name": "PostToolUse",
+  "cwd": "/work/cwd",
+  "tool_name": "mcp_ai_council_store_knowledge",
+  "tool_input": {
+    "title": "probe",
+    "content": "body",
+    "cited_files": [
+      "probe.py"
+    ]
+  },
+  "tool_response": "<stored fqn=\"knowledge/note/abc\"/>"
+}

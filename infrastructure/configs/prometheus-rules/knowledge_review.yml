@@ -1,0 +1,55 @@
+# Alerts for the knowledge review queue (ADR-195, KC-2.7, R-KR-24).
+#
+# graph-service reads the review queue every minute and exports what it decided
+# (graph_service/review_health_metrics.py); System Health section 07 reads the same decision per
+# project. The queue has no deadline and no wait alarm since KC-2.21 (R-KR-34 and R-KR-35 withdrawn
+# by owner decision KC-D7): a project's daily budget can make requests wait by design, so a long wait
+# is not a fault. What is alerted on is an application that did not read back as written, and the
+# reader that would see it.
+#
+# What they do NOT see: which project and why (section 07 does); whether a verdict is right.
+#
+# Held by infrastructure/configs/prometheus-rules-tests/knowledge_review_test.yml (promtool).
+groups:
+  - name: knowledge-review
+    interval: 1m
+    rules:
+      # The instrument. If graph-service stops reading the queue, the mismatch rule below goes quiet,
+      # which reads exactly like every application reading back as written. The read time is stamped on every successful read and
+      # judged by its age; `absent()` covers the one case age cannot express — a reader that never
+      # started, or a graph-service nobody scrapes (ServiceDown says the latter as well). `for: 10m`
+      # absorbs a restart: the new process reads within seconds of starting.
+      - alert: KnowledgeReviewNotWatched
+        expr: >-
+          (time() - max(ai_council_knowledge_review_health_read_timestamp_seconds) > 600)
+          or absent(ai_council_knowledge_review_health_read_timestamp_seconds)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The knowledge review queue has not been read for 10 minutes"
+          description: >-
+            graph-service reads the review queue every minute to export these numbers, and has
+            not managed to for 10 minutes — so KnowledgeReviewApplicationMismatched cannot fire,
+            which looks the same as every application reading back as written. The graph-service log says why ('Reading the
+            knowledge review queue for /metrics failed'). System Health section 07 reads the
+            queue itself and may still answer.
+      # R-KR-24. An applied review verdict whose position read back different from what was written:
+      # something else changed the position between the write and the read-back, or the write did not
+      # land as meant. Nothing is lost — the journal holds the delta and it can be undone — but what
+      # an agent is told about that entry is not what the review decided. graph-service counts the
+      # verdicts still in that state on every read of the queue, so the alarm clears when the delta is
+      # undone. Read as `max` across the series graph-service owns.
+      - alert: KnowledgeReviewApplicationMismatched
+        expr: max(ai_council_knowledge_review_applications_mismatched) > 0
+        for: 0m
+        keep_firing_for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} applied knowledge review verdict(s) read back different from what was written"
+          description: >-
+            After a review verdict was applied to a knowledge entry's position, the position read back
+            was not what the verdict wrote (R-KR-24). The project's Knowledge review journal lists the
+            delta; undo it and the next review applies it again. System Health section 07 names the
+            project.

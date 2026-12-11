@@ -1,0 +1,10 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "/work/home/.qwen/projects/-tmp-claude-1000--home-user-projects-ai-council-00000000-0000-4000-8000-000000000002-scratchpad-qwen-probe-run2-cwd/chats/00000000-0000-4000-8000-000000000001.jsonl",
+  "cwd": "/work/cwd",
+  "hook_event_name": "SessionStart",
+  "timestamp": "2026-11-18T05:43:52.141Z",
+  "permission_mode": "yolo",
+  "source": "startup",
+  "model": "probe"
+}

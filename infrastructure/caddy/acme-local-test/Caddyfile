@@ -1,0 +1,40 @@
+# Caddy config for the local ACME DNS-01 rig (T10.2 verify).
+# Caddy requests a WILDCARD ``*.preview.test`` cert from Pebble (the local
+# ACME test server) and solves the DNS-01 challenge by writing the TXT to
+# the local BIND9 via RFC2136. This exercises the exact ACME-DNS-01 code
+# path the production ``acme`` mode uses — only the issuer (Pebble) and the
+# DNS provider (rfc2136 instead of cloudflare/route53) differ.
+{
+    storage file_system {
+        root /data
+    }
+    # Talk to Pebble's ACME directory, and trust Pebble's static endpoint
+    # CA (mounted) so the HTTPS connection to :14000 verifies.
+    acme_ca https://pebble:14000/dir
+    acme_ca_root /pebble/pebble.minica.pem
+    email acme-rig@preview.test
+    # Pebble issues quickly; no need for long internal retries.
+    log {
+        output stdout
+        format console
+    }
+}
+
+*.preview.test {
+    tls {
+        dns rfc2136 {
+            key_name "acme-tsig."
+            key_alg "hmac-sha256"
+            key "MTIzNDU2Nzg5MGFiY2RlZmdoaWprbG1ub3BxcnN0dXY="
+            server "bind9:53"
+        }
+        # Validate TXT propagation against BIND directly (public resolvers
+        # can't see preview.test), and give the dynamic update a moment.
+        resolvers bind9:53
+        propagation_delay 5s
+        propagation_timeout 2m
+    }
+    # A trivial handler so the site is valid + curl-checkable once the cert
+    # is obtained.
+    respond "acme-dns01 rig OK: {http.request.host}" 200
+}

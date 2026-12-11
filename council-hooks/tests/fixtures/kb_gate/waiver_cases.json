@@ -1,0 +1,588 @@
+[
+  {
+    "name": "nothing",
+    "records": [
+      {
+        "type": "user",
+        "message": {
+          "role": "user",
+          "content": "hello"
+        }
+      }
+    ]
+  },
+  {
+    "name": "command",
+    "records": [
+      {
+        "type": "user",
+        "message": {
+          "role": "user",
+          "content": "<command-message>council-without-kb</command-message>\n<command-name>/council-without-kb</command-name>"
+        }
+      }
+    ]
+  },
+  {
+    "name": "command, human origin",
+    "records": [
+      {
+        "type": "user",
+        "message": {
+          "role": "user",
+          "content": "<command-message>council-without-kb</command-message>\n<command-name>/council-without-kb</command-name>"
+        },
+        "origin": {
+          "kind": "human"
+        }
+      }
+    ]
+  },
+  {
+    "name": "command, meta",
+    "records": [
+      {
+        "type": "user",
+        "message": {
+          "role": "user",
+          "content": "<command-message>council-without-kb</command-message>\n<command-name>/council-without-kb</command-name>"
+        },
+        "isMeta": true
+      }
+    ]
+  },
+  {
+    "name": "command, sidechain",
+    "records": [
+      {
+        "type": "user",
+        "message": {
+          "role": "user",
+          "content": "<command-message>council-without-kb</command-message>\n<command-name>/council-without-kb</command-name>"
+        },
+        "isSidechain": true
+      }
+    ]
+  },
+  {
+    "name": "command, peer",
+    "records": [
+      {
+        "type": "user",
+        "message": {
+          "role": "user",
+          "content": "<command-message>council-without-kb</command-message>\n<command-name>/council-without-kb</command-name>"
+        },
+        "origin": {
+          "kind": "peer"
+        }
+      }
+    ]
+  },
+  {
+    "name": "command as a list",
+    "records": [
+      {
+        "type": "user",
+        "message": {
+          "content": [
+            {
+              "type": "text",
+              "text": "<command-name>/council-without-kb</command-name>"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "assistant says it",
+    "records": [
+      {
+        "type": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "text",
+              "text": "<command-name>/council-without-kb</command-name>"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "queued",
+    "records": [
+      {
+        "type": "attachment",
+        "attachment": {
+          "type": "queued_command",
+          "prompt": "/council-without-kb",
+          "origin": {
+            "kind": "human"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "queued with words",
+    "records": [
+      {
+        "type": "attachment",
+        "attachment": {
+          "type": "queued_command",
+          "prompt": "  /council-without-kb please ",
+          "origin": {
+            "kind": "human"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "queued, longer name",
+    "records": [
+      {
+        "type": "attachment",
+        "attachment": {
+          "type": "queued_command",
+          "prompt": "/council-without-kbx",
+          "origin": {
+            "kind": "human"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "queued, no origin",
+    "records": [
+      {
+        "type": "attachment",
+        "attachment": {
+          "type": "queued_command",
+          "prompt": "/council-without-kb",
+          "origin": null
+        }
+      }
+    ]
+  },
+  {
+    "name": "queued, peer",
+    "records": [
+      {
+        "type": "attachment",
+        "attachment": {
+          "type": "queued_command",
+          "prompt": "/council-without-kb",
+          "origin": {
+            "kind": "peer"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "ended by an answer",
+    "records": [
+      {
+        "type": "user",
+        "message": {
+          "role": "user",
+          "content": "<command-message>council-without-kb</command-message>\n<command-name>/council-without-kb</command-name>"
+        }
+      },
+      {
+        "type": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "c1",
+              "name": "mcp__ai-council__list_knowledge",
+              "input": {}
+            }
+          ]
+        }
+      },
+      {
+        "type": "user",
+        "message": {
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "c1",
+              "content": "x",
+              "is_error": false
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "kept by an error",
+    "records": [
+      {
+        "type": "user",
+        "message": {
+          "role": "user",
+          "content": "<command-message>council-without-kb</command-message>\n<command-name>/council-without-kb</command-name>"
+        }
+      },
+      {
+        "type": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "c1",
+              "name": "mcp__ai-council__list_knowledge",
+              "input": {}
+            }
+          ]
+        }
+      },
+      {
+        "type": "user",
+        "message": {
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "c1",
+              "content": "x",
+              "is_error": true
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "kept, error as text",
+    "records": [
+      {
+        "type": "user",
+        "message": {
+          "role": "user",
+          "content": "<command-message>council-without-kb</command-message>\n<command-name>/council-without-kb</command-name>"
+        }
+      },
+      {
+        "type": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "c1",
+              "name": "mcp__ai-council__list_knowledge",
+              "input": {}
+            }
+          ]
+        }
+      },
+      {
+        "type": "user",
+        "message": {
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "c1",
+              "content": "x",
+              "is_error": "true"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "answer before it",
+    "records": [
+      {
+        "type": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "c1",
+              "name": "mcp__ai-council__list_knowledge",
+              "input": {}
+            }
+          ]
+        }
+      },
+      {
+        "type": "user",
+        "message": {
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "c1",
+              "content": "x",
+              "is_error": false
+            }
+          ]
+        }
+      },
+      {
+        "type": "user",
+        "message": {
+          "role": "user",
+          "content": "<command-message>council-without-kb</command-message>\n<command-name>/council-without-kb</command-name>"
+        }
+      }
+    ]
+  },
+  {
+    "name": "waived again",
+    "records": [
+      {
+        "type": "user",
+        "message": {
+          "role": "user",
+          "content": "<command-message>council-without-kb</command-message>\n<command-name>/council-without-kb</command-name>"
+        }
+      },
+      {
+        "type": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "c1",
+              "name": "mcp__ai-council__list_knowledge",
+              "input": {}
+            }
+          ]
+        }
+      },
+      {
+        "type": "user",
+        "message": {
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "c1",
+              "content": "x",
+              "is_error": false
+            }
+          ]
+        }
+      },
+      {
+        "type": "user",
+        "message": {
+          "role": "user",
+          "content": "<command-message>council-without-kb</command-message>\n<command-name>/council-without-kb</command-name>"
+        }
+      }
+    ]
+  },
+  {
+    "name": "other tool",
+    "records": [
+      {
+        "type": "user",
+        "message": {
+          "role": "user",
+          "content": "<command-message>council-without-kb</command-message>\n<command-name>/council-without-kb</command-name>"
+        }
+      },
+      {
+        "type": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "c1",
+              "name": "mcp__ai-council__search_code",
+              "input": {}
+            }
+          ]
+        }
+      },
+      {
+        "type": "user",
+        "message": {
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "c1",
+              "content": "x",
+              "is_error": false
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "other server",
+    "records": [
+      {
+        "type": "user",
+        "message": {
+          "role": "user",
+          "content": "<command-message>council-without-kb</command-message>\n<command-name>/council-without-kb</command-name>"
+        }
+      },
+      {
+        "type": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "c1",
+              "name": "mcp__serena__list_knowledge",
+              "input": {}
+            }
+          ]
+        }
+      },
+      {
+        "type": "user",
+        "message": {
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "c1",
+              "content": "x",
+              "is_error": false
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "result of another call",
+    "records": [
+      {
+        "type": "user",
+        "message": {
+          "role": "user",
+          "content": "<command-message>council-without-kb</command-message>\n<command-name>/council-without-kb</command-name>"
+        }
+      },
+      {
+        "type": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "c1",
+              "name": "mcp__ai-council__list_knowledge",
+              "input": {}
+            }
+          ]
+        }
+      },
+      {
+        "type": "user",
+        "message": {
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "c2",
+              "content": "x",
+              "is_error": false
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "message a string",
+    "records": [
+      {
+        "type": "user",
+        "message": {
+          "role": "user",
+          "content": "<command-message>council-without-kb</command-message>\n<command-name>/council-without-kb</command-name>"
+        }
+      },
+      {
+        "type": "assistant",
+        "message": "x",
+        "k": "tool_use",
+        "p": "mcp__ai-council__"
+      }
+    ]
+  },
+  {
+    "name": "content a number",
+    "records": [
+      {
+        "type": "user",
+        "message": {
+          "role": "user",
+          "content": "<command-message>council-without-kb</command-message>\n<command-name>/council-without-kb</command-name>"
+        }
+      },
+      {
+        "type": "assistant",
+        "message": {
+          "content": 5
+        },
+        "k": "tool_use",
+        "p": "mcp__ai-council__"
+      }
+    ]
+  },
+  {
+    "name": "content a string",
+    "records": [
+      {
+        "type": "user",
+        "message": {
+          "role": "user",
+          "content": "<command-message>council-without-kb</command-message>\n<command-name>/council-without-kb</command-name>"
+        }
+      },
+      {
+        "type": "assistant",
+        "message": {
+          "content": "mcp__ai-council__ \"tool_use\""
+        }
+      }
+    ]
+  },
+  {
+    "name": "id missing",
+    "records": [
+      {
+        "type": "user",
+        "message": {
+          "role": "user",
+          "content": "<command-message>council-without-kb</command-message>\n<command-name>/council-without-kb</command-name>"
+        }
+      },
+      {
+        "type": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "tool_use",
+              "name": "mcp__ai-council__list_knowledge"
+            }
+          ]
+        }
+      },
+      {
+        "type": "user",
+        "message": {
+          "content": [
+            {
+              "type": "tool_result",
+              "content": "None \"tool_result\""
+            }
+          ]
+        }
+      }
+    ]
+  }
+]

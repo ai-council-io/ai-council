@@ -1,0 +1,19 @@
+{
+ "systemInstruction": {
+  "parts": [
+   {
+    "text": "    <location>/opt/gemini-cli/node_modules/@google/gemini-cli/bundle/builtin/antigravity-support/SKILL.md</location>\n  </skill>\n  <skill>\n    <name>ai-council</name>\n    <description>Use the AI Council MCP tools to explore, understand, and analyze code projects. This skill teaches you how to effectively use AI Council's 59 MCP tools for project exploration, code navigation, architecture analysis, dependency tracking, quality assessment, and answering architectural questions. Trigger this skill whenever the user asks about a project's structure, architecture, code entities, dependencies, quality metrics, technology stack, or wants to find/understand code — even if they don't mention \"AI Council\" explicitly. Also trigger when the user wants to start or check a code analysis, ask architectural questions, or explore how parts of a codebase relate to each other. If the user has AI Council MCP connected, this skill applies to any \"how does X work\", \"where is X defined\", \"what depends on X\", \"show me the architecture\", or \"analyze this project\" request.\n</description>\n    <location>/home/smoke/.gemini/skills/ai-council/SKILL.md</location>\n  </skill>\n</available_skills>\n\n# Hook Context\n...\n--- Context from: /home/smoke/.gemini/GEMINI.md ---\n<!-- ai-council:begin (written by AI Council's hook installer; its --uninstall takes this block out) -->\nAI Council is connected to Gemini CLI and Antigravity on this machine: the MCP server `ai-council` and the skill `ai-council`. Before reading or changing the code of a project Council knows, ask it first — `brief_me_on` for the files you will touch, `list_conventions` for the project's rules, `list_knowledge` for what is already known — and record what you learn with `store_knowledge`."
+   }
+  ]
+ },
+ "contents": [],
+ "tools": [
+  {
+   "functionDeclarations": [
+    {
+     "name": "run_shell_command"
+    }
+   ]
+  }
+ ]
+}

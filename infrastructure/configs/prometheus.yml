@@ -1,0 +1,122 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+# Alert rules. The install had none until 2026-08-19: every dashboard here was a
+# pull surface, so a stuck analysis stayed invisible until somebody looked.
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+# Extra scrape jobs live in their own directory, for the same reason the alert
+# rules do: adding one is a file, not an edit to this config. The shipped stack
+# leaves the directory empty; a glob that matches nothing is not an error.
+#
+# This is where a job for something NOT in the shipped stack goes — the dev
+# override drops `nats.yml` in here beside `nats-exporter`, which is a
+# development-only service (excluded from the distribution). Shipping the job
+# without the exporter would leave the customer with a permanently red target.
+scrape_config_files:
+  - /etc/prometheus/scrape-configs/*.yml
+
+scrape_configs:
+  - job_name: "api-gateway"
+    static_configs:
+      - targets: ["api-gateway:8000"]
+    metrics_path: /metrics
+
+  - job_name: "parser-service"
+    static_configs:
+      - targets: ["parser-service:8001"]
+    metrics_path: /metrics
+
+  - job_name: "graph-service"
+    static_configs:
+      - targets: ["graph-service:8002"]
+    metrics_path: /metrics
+
+  - job_name: "vector-service"
+    static_configs:
+      - targets: ["vector-service:8003"]
+    metrics_path: /metrics
+
+  - job_name: "state-service"
+    static_configs:
+      - targets: ["state-service:8004"]
+    metrics_path: /metrics
+
+  - job_name: "orchestrator"
+    static_configs:
+      - targets: ["orchestrator:8005"]
+    metrics_path: /metrics
+
+  - job_name: "rag-service"
+    static_configs:
+      - targets: ["rag-service:8006"]
+    metrics_path: /metrics
+
+  # analysis-worker is the one service compose SCALES (`deploy.replicas: 2`), and
+  # that makes a static target wrong rather than merely coarse: Docker's embedded
+  # DNS round-robins the name, so consecutive scrapes hit different PROCESSES and
+  # land in ONE series. `process_start_time_seconds` then alternates between two
+  # sub-second-different values and `changes()` reads every alternation as a
+  # restart — measured 2026-09-10 as 115 phantom restarts an hour, with
+  # `ServiceRestarted` and `ServiceFlapping` firing continuously on a container
+  # showing RestartCount=0 and two days of uptime. Control on the same query:
+  # single-replica graph-service reported 0.
+  #
+  # `dns_sd_configs` follows the replica count by itself; two hand-written targets
+  # would be a registry to forget on the next scale. `type: A` is NOT the default
+  # (SRV is), and Docker's embedded DNS serves no SRV record for a compose
+  # service, so omitting it discovers nothing at all.
+  #
+  # Held by tests/unit/test_infrastructure/test_a_scaled_service_is_scraped_per_replica.py,
+  # which derives the scaled services from the compose rather than naming them.
+  - job_name: "analysis-worker"
+    dns_sd_configs:
+      - names: ["analysis-worker"]
+        type: A
+        port: 8007
+    metrics_path: /metrics
+
+  - job_name: "mcp-server"
+    static_configs:
+      - targets: ["mcp-server:8080"]
+    metrics_path: /metrics
+
+  - job_name: "telemetry-service"
+    static_configs:
+      - targets: ["telemetry-service:8008"]
+    metrics_path: /metrics
+
+  # The two processes on the Council HOST that spawn the claude CLI (RN-1.0): systemd
+  # units, not containers, reached as host.docker.internal (extra_hosts on this service).
+  # `up` says whether each answers; claude_cli_calls_total how its calls to the model
+  # ended (ai_council_shared.claude_cli_calls). `runs_on: host` routes their alerts to
+  # the host rules (HostProcessDown, HostProcessRestarted) instead of the container ones.
+  - job_name: "claude-bridge"
+    static_configs:
+      - targets: ["host.docker.internal:9100"]
+        labels:
+          runs_on: host
+    metrics_path: /metrics
+  - job_name: "agent-job-worker"
+    static_configs:
+      - targets: ["host.docker.internal:9102"]
+        labels:
+          runs_on: host
+    metrics_path: /metrics
+
+  # Temporal server's own metrics (T13.1.b) — enabled via PROMETHEUS_ENDPOINT
+  # on the temporal service. Surfaces task-queue backlog
+  # (temporal_workflow_task_schedule_to_start_latency_* — verified live; the
+  # bare temporal_task_… name does NOT exist on this version) + workflow rates
+  # for the load test's "Temporal queue depth" (roadmap §13.1). NOTE: Neo4j is
+  # NOT scraped directly — it is Community Edition (no Prometheus endpoint;
+  # that is an Enterprise feature). "Neo4j query p95" is instead the
+  # client-observed ``neo4j_query_duration_seconds`` histogram emitted by
+  # graph-service (the sole Neo4j gateway), already covered by the
+  # graph-service job above.
+  - job_name: "temporal"
+    static_configs:
+      - targets: ["temporal:9091"]
+    metrics_path: /metrics

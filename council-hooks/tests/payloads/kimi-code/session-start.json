@@ -1,0 +1,9 @@
+{
+ "hook_event_name": "SessionStart",
+ "session_id": "session_eed2eaf1-2b4b-4840-a6be-2a1834def193",
+ "cwd": "/work/cwd",
+ "client_type": "kimi_code_cli",
+ "source": "startup",
+ "model": "smoke",
+ "profile": "agent"
+}

@@ -1,0 +1,10 @@
+{
+  "session_id": "c8ef5a1c-329e-4c4e-9587-767bf9337289",
+  "transcript_path": "/work/home/.factory/sessions/-work-cwd/c8ef5a1c-329e-4c4e-9587-767bf9337289.jsonl",
+  "cwd": "/work/cwd",
+  "permission_mode": "auto-high",
+  "hook_event_name": "UserPromptSubmit",
+  "message_id": "eeda0afb-0619-4f88-956c-6fa12d349c07",
+  "prompt": "do the probe",
+  "has_images": false
+}

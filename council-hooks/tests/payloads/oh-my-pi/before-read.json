@@ -1,0 +1,1 @@
+{"hook_event_name":"tool_call","session_id":"01a20537-7f5f-73e4-94cd-7d7eea01e674","cwd":"/work","event":{"type":"tool_call","toolName":"read","toolCallId":"call_11","input":{"path":"notes.md"}}}

@@ -1,0 +1,126 @@
+{
+  "name": "ts-clean-arch-identifier-retrieval-v1",
+  "project": "ts-bookshop",
+  "_why_this_corpus_exists": [
+    "AM-13.2.b measured the token path on python_clean_arch and found it could not be judged",
+    "there: that corpus asks prose ('where is the repository for books'), while the token path",
+    "requires EVERY query token to match one identifier. Worse, its fixture is snake_case",
+    "throughout, so the camelCase splitting AM-13.1.a exists for never comes into play.",
+    "",
+    "This corpus asks IDENTIFIER-SHAPED questions against a camelCase codebase, which is where",
+    "the gap between literal grep and semantic search actually lives. The decisive case is",
+    "cross-convention: a reader types find_by_user_id and the code says findByUserId, so a",
+    "CONTAINS cannot match while shared tokens can.",
+    "",
+    "Gold was written from the FQNs the analysis actually printed, never from the file layout.",
+    "Every id here was copied out of a real run over tests/reference/projects/ts_clean_arch.",
+    "",
+    "LIMITS, stated here rather than discovered later. (1) It is a small hand-written fixture,",
+    "not real code, so it shows whether a mechanism works, never how well it works at scale.",
+    "(2) Its questions are deliberately biased TOWARD the token path — that is the point of a",
+    "capability corpus, and it means these numbers must never be pooled with the prose corpus",
+    "into one 'retrieval quality' figure. (3) The fixture has no embeddings, so there is no",
+    "vector column to compare against here."
+  ],
+  "ks": [1, 5, 10],
+  "questions": [
+    {
+      "id": "q-cross-convention-find-by-user-id",
+      "question": "find_by_user_id",
+      "kind": "cross-convention",
+      "_gold_rationale": "THE decisive case. The code says findByUserId; a CONTAINS on 'find_by_user_id' matches nothing, while the tokens {by, find, id, user} match the method exactly. This is the acceptance AM-13.1 names, in the only form this project's vocabulary actually contains.",
+      "gold": [
+        "ts-bookshop::ts_function/infrastructure.in-memory-order-repo.InMemoryOrderRepository.findByUserId"
+      ]
+    },
+    {
+      "id": "q-camel-exact-find-by-user-id",
+      "question": "findByUserId",
+      "kind": "exact-name",
+      "_gold_rationale": "The control for the case above: typed in the code's own convention, BOTH paths should find it. If this one fails, the cross-convention result says nothing, because the failure is not about convention.",
+      "gold": [
+        "ts-bookshop::ts_function/infrastructure.in-memory-order-repo.InMemoryOrderRepository.findByUserId"
+      ]
+    },
+    {
+      "id": "q-camel-as-words-create-order-handler",
+      "question": "create order handler",
+      "kind": "camel-as-words",
+      "_gold_rationale": "A person types the words with spaces; the code fuses them as createOrderHandler. Splitting makes the three words findable; a phrase CONTAINS cannot see inside the identifier.",
+      "gold": [
+        "ts-bookshop::ts_function/api.routes.createOrderHandler"
+      ]
+    },
+    {
+      "id": "q-words-reordered-handler-create",
+      "question": "handler create order",
+      "kind": "order-insensitive",
+      "_gold_rationale": "Same three words, wrong order. A token match is order-insensitive by construction; any substring match is not. Included because it separates 'matched the words' from 'matched the string'.",
+      "gold": [
+        "ts-bookshop::ts_function/api.routes.createOrderHandler"
+      ]
+    },
+    {
+      "id": "q-camel-as-words-calculate-total",
+      "question": "calculate total",
+      "kind": "camel-as-words",
+      "_gold_rationale": "calculateTotal is the only place a total is computed, so the answer is unambiguous — which makes this a clean per-question floor.",
+      "gold": [
+        "ts-bookshop::ts_function/domain.model.order.calculateTotal"
+      ]
+    },
+    {
+      "id": "q-camel-list-books",
+      "question": "list books handler",
+      "kind": "camel-as-words",
+      "_gold_rationale": "listBooksHandler is the route; the use case beside it (ListBooksUseCase) answers the same words and a reader searching them wants both.",
+      "gold": [
+        "ts-bookshop::ts_function/api.routes.listBooksHandler",
+        "ts-bookshop::ts_class/application.list-books.ListBooksUseCase"
+      ]
+    },
+    {
+      "id": "q-hyphen-in-memory-book-repo",
+      "question": "in memory book repo",
+      "kind": "mixed-separators",
+      "_gold_rationale": "The class is InMemoryBookRepository (camelCase) and its module is infrastructure.in-memory-book-repo (kebab). One query, two separator conventions — the case AM-13.1.a's separator handling is for.",
+      "gold": [
+        "ts-bookshop::ts_class/infrastructure.in-memory-book-repo.InMemoryBookRepository",
+        "ts-bookshop::ts_module/infrastructure.in-memory-book-repo"
+      ]
+    },
+    {
+      "id": "q-abbrev-repo",
+      "question": "repo",
+      "kind": "abbreviation",
+      "_gold_rationale": "The prefix rule of AM-13.1.b: `repo` should reach `repository`. Gold is the three ports plus the three in-memory implementations — every repository in the fixture, which is what a reader typing the short form is after.",
+      "gold": [
+        "ts-bookshop::ts_class/domain.port.book-repository.BookRepository",
+        "ts-bookshop::ts_class/domain.port.order-repository.OrderRepository",
+        "ts-bookshop::ts_class/domain.port.user-repository.UserRepository",
+        "ts-bookshop::ts_class/infrastructure.in-memory-book-repo.InMemoryBookRepository",
+        "ts-bookshop::ts_class/infrastructure.in-memory-order-repo.InMemoryOrderRepository",
+        "ts-bookshop::ts_class/infrastructure.in-memory-user-repo.InMemoryUserRepository"
+      ]
+    },
+    {
+      "id": "q-use-case-camel",
+      "question": "create order use case",
+      "kind": "camel-as-words",
+      "_gold_rationale": "CreateOrderUseCase splits into four words, all four typed here. Its module carries the kebab form of the same name.",
+      "gold": [
+        "ts-bookshop::ts_class/application.create-order.CreateOrderUseCase",
+        "ts-bookshop::ts_module/application.create-order"
+      ]
+    },
+    {
+      "id": "q-find-all-books",
+      "question": "findAll",
+      "kind": "exact-name",
+      "_gold_rationale": "A one-method answer, and a check that a two-token identifier survives: `findAll` must not be shredded into `find` + a letter.",
+      "gold": [
+        "ts-bookshop::ts_function/infrastructure.in-memory-book-repo.InMemoryBookRepository.findAll"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+[Unit]
+Description=Reclaim task-stand storage the unprivileged agent cannot remove
+Documentation=https://github.com/nestybox/sysbox
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/council-agent-reap.sh
+# Never let a failed sweep look like a broken host: the next timer fires anyway,
+# and a stand left on disk costs space, not correctness.
+SuccessExitStatus=0 1

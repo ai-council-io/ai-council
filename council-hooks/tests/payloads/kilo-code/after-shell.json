@@ -1,0 +1,16 @@
+{
+  "hook_event_name": "tool.execute.after",
+  "session_id": "ses_dc84391f9ffer7AHDpPWnS3VuS",
+  "cwd": "/work",
+  "event": {
+    "tool": "bash",
+    "sessionID": "ses_dc84391f9ffer7AHDpPWnS3VuS",
+    "callID": "call_0",
+    "args": {
+      "command": "echo probe > probe.txt",
+      "description": "write"
+    },
+    "title": "write",
+    "output": "(no output)"
+  }
+}

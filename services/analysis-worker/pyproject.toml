@@ -1,0 +1,28 @@
+[project]
+name = "analysis-worker"
+version = "0.1.0"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.110.0",
+    "uvicorn>=0.27.0",
+    "temporalio[opentelemetry]>=1.5.0",
+    "httpx>=0.27.0",
+    # Imported directly by this service's own modules, so declared here rather than
+    # inherited from fastapi/shared (the image is built from THIS file only).
+    "pydantic>=2.0",
+    "prometheus-client>=0.20",
+    "structlog>=24.4",
+    # `[proto]`: the layer store and the file reanalysis write through `ai_council_shared.graph_batch`,
+    # which builds the graph-service batch request (ADR-190).
+    "ai-council-shared[proto]",
+    "ai-council-proto",
+    "ai-council-plugins",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/analysis_worker"]

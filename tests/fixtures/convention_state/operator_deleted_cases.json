@@ -1,0 +1,69 @@
+{
+  "note": "Generated from ai_council_shared.convention_state.is_operator_deleted by tests/unit/test_shared/test_operator_deleted_agrees_across_languages.py. Do not edit by hand: a Python test regenerates and compares it, and the UI's isDeleted is executed against it by ui/src/features/conventions/lib/filter-conventions.cross-language.test.ts.",
+  "cases": [
+    {
+      "entry": {
+        "enabled": true,
+        "deleted_at": null,
+        "retired_by": null
+      },
+      "operator_deleted": false
+    },
+    {
+      "entry": {
+        "enabled": true,
+        "deleted_at": null,
+        "retired_by": "council-default@v1"
+      },
+      "operator_deleted": false
+    },
+    {
+      "entry": {
+        "enabled": true,
+        "deleted_at": "2026-01-01T00:00:00Z",
+        "retired_by": null
+      },
+      "operator_deleted": false
+    },
+    {
+      "entry": {
+        "enabled": true,
+        "deleted_at": "2026-01-01T00:00:00Z",
+        "retired_by": "council-default@v1"
+      },
+      "operator_deleted": false
+    },
+    {
+      "entry": {
+        "enabled": false,
+        "deleted_at": null,
+        "retired_by": null
+      },
+      "operator_deleted": false
+    },
+    {
+      "entry": {
+        "enabled": false,
+        "deleted_at": null,
+        "retired_by": "council-default@v1"
+      },
+      "operator_deleted": false
+    },
+    {
+      "entry": {
+        "enabled": false,
+        "deleted_at": "2026-01-01T00:00:00Z",
+        "retired_by": null
+      },
+      "operator_deleted": true
+    },
+    {
+      "entry": {
+        "enabled": false,
+        "deleted_at": "2026-01-01T00:00:00Z",
+        "retired_by": "council-default@v1"
+      },
+      "operator_deleted": false
+    }
+  ]
+}

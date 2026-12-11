@@ -1,0 +1,135 @@
+{
+  "name": "python-clean-arch-retrieval-v1",
+  "project": "bookshop",
+  "_why_this_corpus_is_in_git": [
+    "It is a fixture, not run material. The scorecard's numbers mean nothing if the",
+    "questions they were measured on live only on one machine — that is exactly the",
+    "unfalsifiability the roadmap's own note about corpus limits warns against.",
+    "Written against tests/reference/projects/python_clean_arch, which is also in git,",
+    "so any reader and CI reproduce the same numbers.",
+    "LIMIT, stated here rather than discovered later: this project is a small hand-written",
+    "fixture, not a real codebase, and the graph it is scored against carries no embeddings.",
+    "So this corpus measures the LEXICAL path only and is a regression gate, not evidence",
+    "about retrieval quality on real code. Those numbers belong to AM-8.2's scorecard."
+  ],
+  "ks": [1, 5, 10],
+  "questions": [
+    {
+      "id": "q-exact-book-repository",
+      "question": "BookRepository",
+      "kind": "exact-name",
+      "_gold_rationale": "the port and its in-memory implementation; a reader searching the name wants both",
+      "gold": [
+        "bookshop::python_class/src.bookshop.domain.ports.BookRepository",
+        "bookshop::python_class/src.bookshop.infrastructure.persistence.InMemoryBookRepository"
+      ]
+    },
+    {
+      "id": "q-concept-repository",
+      "question": "repository",
+      "kind": "concept",
+      "_gold_rationale": "all three ports and all three implementations are repositories",
+      "gold": [
+        "bookshop::python_class/src.bookshop.domain.ports.BookRepository",
+        "bookshop::python_class/src.bookshop.domain.ports.OrderRepository",
+        "bookshop::python_class/src.bookshop.domain.ports.UserRepository",
+        "bookshop::python_class/src.bookshop.infrastructure.persistence.InMemoryBookRepository",
+        "bookshop::python_class/src.bookshop.infrastructure.persistence.InMemoryOrderRepository",
+        "bookshop::python_class/src.bookshop.infrastructure.persistence.InMemoryUserRepository"
+      ]
+    },
+    {
+      "id": "q-abbrev-repo",
+      "question": "repo",
+      "kind": "abbreviation",
+      "_gold_rationale": "same six entities; this is the case AM-4.2's stemming exists for",
+      "gold": [
+        "bookshop::python_class/src.bookshop.domain.ports.BookRepository",
+        "bookshop::python_class/src.bookshop.domain.ports.OrderRepository",
+        "bookshop::python_class/src.bookshop.domain.ports.UserRepository",
+        "bookshop::python_class/src.bookshop.infrastructure.persistence.InMemoryBookRepository",
+        "bookshop::python_class/src.bookshop.infrastructure.persistence.InMemoryOrderRepository",
+        "bookshop::python_class/src.bookshop.infrastructure.persistence.InMemoryUserRepository"
+      ]
+    },
+    {
+      "id": "q-concept-ports",
+      "question": "ports",
+      "kind": "concept",
+      "_gold_rationale": "the ports module and the three abstractions declared in it",
+      "gold": [
+        "bookshop::python_module/src.bookshop.domain.ports",
+        "bookshop::python_class/src.bookshop.domain.ports.BookRepository",
+        "bookshop::python_class/src.bookshop.domain.ports.OrderRepository",
+        "bookshop::python_class/src.bookshop.domain.ports.UserRepository"
+      ]
+    },
+    {
+      "id": "q-exact-create-order",
+      "question": "CreateOrder",
+      "kind": "exact-name",
+      "_gold_rationale": "the use-case class and the method that performs it",
+      "gold": [
+        "bookshop::python_class/src.bookshop.application.use_cases.CreateOrder",
+        "bookshop::python_function/src.bookshop.application.use_cases.CreateOrder.execute"
+      ]
+    },
+    {
+      "id": "q-domain-order",
+      "question": "Order",
+      "kind": "domain-concept",
+      "_gold_rationale": "the entities that ARE orders across the layers: model, aggregate, table, ORM row",
+      "gold": [
+        "bookshop::python_class/src.bookshop.domain.models.Order",
+        "bookshop::aggregate/Order",
+        "bookshop::table/orders",
+        "bookshop::python_class/src.bookshop.infrastructure.db_models.OrderTable"
+      ]
+    },
+    {
+      "id": "q-plural-orders",
+      "question": "orders",
+      "kind": "plural",
+      "_gold_rationale": "the order entities; the query is plural and three of the four names are singular, so this only scores if the stemmer reaches `order`",
+      "_replaces": "q-plural-books, which was poisoned: the project id is `bookshop`, every FQN begins with it, and `books` is a substring of `bookshop` — so that question matched all 183 nodes and scored 1.0 while measuring nothing. Any corpus question whose text is a substring of the project or repository name is worthless for the same reason.",
+      "gold": [
+        "bookshop::python_class/src.bookshop.domain.models.Order",
+        "bookshop::aggregate/Order",
+        "bookshop::table/orders",
+        "bookshop::python_class/src.bookshop.infrastructure.db_models.OrderTable"
+      ]
+    },
+    {
+      "id": "q-layer-infrastructure",
+      "question": "infrastructure",
+      "kind": "layer",
+      "_gold_rationale": "the architectural group, the package and the directory that are the layer",
+      "gold": [
+        "bookshop::arch_group/infrastructure",
+        "bookshop::python_package/src.bookshop.infrastructure",
+        "bookshop::directory/src/bookshop/infrastructure"
+      ]
+    },
+    {
+      "id": "q-multiword-orders-table",
+      "question": "orders table",
+      "kind": "multi-word",
+      "_gold_rationale": "one right answer; tests whether a two-word query degrades to nothing",
+      "gold": [
+        "bookshop::table/orders"
+      ]
+    },
+    {
+      "id": "q-persistence-module",
+      "question": "persistence",
+      "kind": "concept",
+      "_gold_rationale": "the module and the three implementations it holds",
+      "gold": [
+        "bookshop::python_module/src.bookshop.infrastructure.persistence",
+        "bookshop::python_class/src.bookshop.infrastructure.persistence.InMemoryBookRepository",
+        "bookshop::python_class/src.bookshop.infrastructure.persistence.InMemoryOrderRepository",
+        "bookshop::python_class/src.bookshop.infrastructure.persistence.InMemoryUserRepository"
+      ]
+    }
+  ]
+}

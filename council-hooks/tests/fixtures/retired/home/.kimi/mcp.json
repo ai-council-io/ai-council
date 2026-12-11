@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "ai-council": {
+      "url": "http://127.0.0.1:9/mcp",
+      "headers": {
+        "Authorization": "Bearer aic_recorded_key"
+      }
+    }
+  }
+}

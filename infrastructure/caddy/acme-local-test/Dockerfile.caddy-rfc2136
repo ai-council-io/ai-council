@@ -1,0 +1,15 @@
+# Test-only Caddy build for the local ACME DNS-01 rig (T10.2 verification).
+# Carries caddy-dns/rfc2136 (writes the _acme-challenge TXT to the local
+# BIND9 via RFC2136 dynamic update) — NOT in the production preview image,
+# which ships cloudflare/route53. Kept separate so the prod image stays
+# minimal. Same Caddy version as production (2.10.2) so behaviour matches.
+# Keep in step with infrastructure/caddy/Dockerfile — this is the same Caddy,
+# built with the RFC2136 DNS plugin for the local ACME test rig.
+ARG CADDY_VERSION=2.11.4
+
+FROM caddy:${CADDY_VERSION}-builder AS builder
+ENV GOTOOLCHAIN=auto
+RUN xcaddy build --with github.com/caddy-dns/rfc2136
+
+FROM caddy:${CADDY_VERSION}-alpine
+COPY --from=builder /usr/bin/caddy /usr/bin/caddy

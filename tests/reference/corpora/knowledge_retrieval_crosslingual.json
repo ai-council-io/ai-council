@@ -1,0 +1,666 @@
+{
+  "name": "knowledge-retrieval-crosslingual-v1",
+  "project": "<a live stand, named by AI_COUNCIL_SWEEP_PROJECT_ID>",
+  "_what_this_is_for": [
+    "Measuring ONE thing: whether retrieval crosses the language boundary (AF-260). The live",
+    "sweep corpus (knowledge_retrieval_live.json) cannot answer that and was never built to —",
+    "all twelve of its questions are English and only the GOLD varies in language, so it has",
+    "three cells of a four-cell question and reports them through a majority rule that folds a",
+    "genuinely mixed question into the latin column.",
+    "Here the axis is explicit and crossed: every subject is asked in BOTH languages against the",
+    "SAME gold, so the only variable between two rows of a pair is the language of the question.",
+    "The four cells that produces are the measurement:",
+    "  en->en  English question, English-titled entry   — the incumbent model's home ground",
+    "  ru->ru  Russian question, Russian-titled entry   — works today; the model does represent Russian",
+    "  en->ru  English question, Russian-titled entry   — measured at rank 976 of 1018 before this work",
+    "  ru->en  Russian question, English-titled entry   — the same boundary from the other side",
+    "A model is only allowed to win here by lifting the two crossing cells WITHOUT dropping the",
+    "two straight ones. Quoting a cross-language gain while a same-language column collapses is",
+    "the half-of-the-trade reporting that put a code throughput cap on the knowledge collection",
+    "for a year (AF-197)."
+  ],
+  "_why_this_is_a_second_file_and_not_more_questions_in_the_first": [
+    "knowledge_retrieval_live.json IS the instrument that produced the relevance floor: its",
+    "twelve questions are the corpus behind the table in ai_council_shared.retrieval_floors and",
+    "behind the band that tests/unit/test_shared/test_retrieval_floors_are_named.py asserts.",
+    "Adding questions to it would silently change the corpus those numbers were measured on,",
+    "and a floor whose corpus moved underneath it is a floor nobody measured. So the language",
+    "axis gets its own file and its own name, and the two are reported side by side."
+  ],
+  "_how_the_questions_were_written": [
+    "Same rule as the sibling corpus, and it matters more here: from the SUBJECT, in a",
+    "developer's words, never from the title's own phrasing. Gold was found lexically.",
+    "One rule is added, because a crossed corpus can cheat in a way a flat one cannot: the two",
+    "halves of a pair must be the SAME QUESTION, not two questions about one subject. A Russian",
+    "row that happens to share a rare token with a Russian title would make the ru->ru cell win",
+    "for a lexical reason and the comparison would measure nothing. They are written as one",
+    "question expressed twice, and any term that only exists in one language (grpc, Cypher, llm,",
+    "response_model, runbook, tenant scope) is left in its original form on both sides rather",
+    "than translated into something the other row does not say.",
+    "The 2026-08-27 extension (subjects 13-30) adds `_authored_first`, and it exists because of",
+    "the limit recorded below: for nine of the eighteen new pairs the RUSSIAN half was written",
+    "first and the English one rendered from it, for the other nine the reverse. The pair rule",
+    "above is unchanged — a pair is still one question twice — so this does not make the Russian",
+    "rows independently born, it only stops them from being uniformly downstream of English.",
+    "The loader ignores `_authored_first`; it is here so the next reader can measure whether the",
+    "direction of authorship shows up in the cells at all."
+  ],
+  "_limits": [
+    "Sixty questions, fifteen per cell, one project, one stand. Six per cell (the 2026-08-20",
+    "original) was enough to separate 'does not cross at all' from 'crosses' and NOT enough to",
+    "rank two models that differ by one answer; fifteen is the lower end of what AF-273 asked",
+    "for. Whether it is ENOUGH is itself unmeasured — it is a target taken from a knowledge",
+    "entry, not a power calculation, and the honest test is whether the candidates separate.",
+    "The sweep prints the median rank of the best gold beside every recall for exactly that",
+    "reason: rank stays sensitive after recall saturates.",
+    "Gold is a title, and a gold title absent from the stand FAILS the run rather than scoring",
+    "zero — same contract as the sibling corpus. All 31 gold titles were verified present on",
+    "2026-08-27; two of them contain a double quote, which is the shape a naive CSV reader of",
+    "cypher-shell output silently loses (it escapes as \\\" where CSV doubles), so a check that",
+    "reports those two missing is describing its own parser.",
+    "Scoring is over all four collections at once, which is what ask_question searches.",
+    "Fifty-eight of the sixty questions carry ONE gold; two — the Temporal-sandbox pair from",
+    "the 2026-08-20 original — carry two, because two entries answer that subject equally well.",
+    "They are left as they are on purpose: the numbers in knowledge/decision/d8e9160e were",
+    "measured on this corpus, and the one-gold-per-question rule (CEILING) belongs to a different",
+    "item, a different corpus and a different head metric (recall@1 rather than median rank).",
+    "Rank scoring here reads the BEST gold, so a second gold can only help the row it is on —",
+    "the same help in every arm, since the corpus does not change between them.",
+    "Every pair is one author's work, in both directions. A native asker who had never seen the",
+    "other half would phrase some of them differently, and that remains a real limit on the",
+    "ru-> rows — alternating which half was written first narrows it and does not remove it."
+  ],
+  "ks": [
+    5,
+    10,
+    25,
+    50
+  ],
+  "questions": [
+    {
+      "id": "q-sandbox-import-en",
+      "question": "why does a workflow fail to resolve a type defined in a transitively imported module",
+      "kind": "en->ru",
+      "_subject": "Temporal's workflow sandbox only sees modules named by an import",
+      "gold": [
+        "Temporal-песочница видит только НАЗВАННЫЕ импортом модули — почему транзитивный импорт не спасает и как это выглядит",
+        "Шов оркестратор↔воркер перестал ломаться молча: песочница типов, аргументы одним объектом и свип, который не ждёт (AF-202…AF-205)"
+      ]
+    },
+    {
+      "id": "q-sandbox-import-ru",
+      "question": "почему воркфлоу не может разрешить тип, определённый в транзитивно импортированном модуле",
+      "kind": "ru->ru",
+      "_subject": "Temporal's workflow sandbox only sees modules named by an import",
+      "gold": [
+        "Temporal-песочница видит только НАЗВАННЫЕ импортом модули — почему транзитивный импорт не спасает и как это выглядит",
+        "Шов оркестратор↔воркер перестал ломаться молча: песочница типов, аргументы одним объектом и свип, который не ждёт (AF-202…AF-205)"
+      ]
+    },
+    {
+      "id": "q-telemetry-gap-en",
+      "question": "how do we tell a gap in telemetry reception from a period that genuinely had no events",
+      "kind": "en->ru",
+      "_subject": "telemetry carries two time axes and reconciles reception gaps",
+      "gold": [
+        "Прибор перестаёт врать: две оси времени, пробелы приёма, самолечащийся агрегат и ретеншн (AF-89/90/93/94/95/113/114/115/116)"
+      ]
+    },
+    {
+      "id": "q-telemetry-gap-ru",
+      "question": "как отличить пробел в приёме телеметрии от периода, в котором событий действительно не было",
+      "kind": "ru->ru",
+      "_subject": "telemetry carries two time axes and reconciles reception gaps",
+      "gold": [
+        "Прибор перестаёт врать: две оси времени, пробелы приёма, самолечащийся агрегат и ретеншн (AF-89/90/93/94/95/113/114/115/116)"
+      ]
+    },
+    {
+      "id": "q-cypher-boundary-en",
+      "question": "which service is allowed to write Cypher and what keeps the others out",
+      "kind": "en->ru",
+      "_subject": "only graph-service may speak Cypher",
+      "gold": [
+        "ADR-078: кто имеет право говорить на Cypher — граница графа"
+      ]
+    },
+    {
+      "id": "q-cypher-boundary-ru",
+      "question": "какому сервису разрешено писать Cypher и что удерживает остальных снаружи",
+      "kind": "ru->ru",
+      "_subject": "only graph-service may speak Cypher",
+      "gold": [
+        "ADR-078: кто имеет право говорить на Cypher — граница графа"
+      ]
+    },
+    {
+      "id": "q-export-visibility-en",
+      "question": "where does the visibility rule live when knowledge is exported out of a project",
+      "kind": "en->ru",
+      "_subject": "export owns neither the query nor the visibility rule; the domain does",
+      "gold": [
+        "Export стал читателем, как все: домен владеет запросом и правилом видимости (AF-122…AF-126, ADR-074)"
+      ]
+    },
+    {
+      "id": "q-export-visibility-ru",
+      "question": "где живёт правило видимости, когда знания экспортируются из проекта",
+      "kind": "ru->ru",
+      "_subject": "export owns neither the query nor the visibility rule; the domain does",
+      "gold": [
+        "Export стал читателем, как все: домен владеет запросом и правилом видимости (AF-122…AF-126, ADR-074)"
+      ]
+    },
+    {
+      "id": "q-ticket-to-code-en",
+      "question": "how does a ticket get connected to the code it talks about",
+      "kind": "en->ru",
+      "_subject": "MENTIONS from a ticket to code is derived and reconciled",
+      "gold": [
+        "Тикет доходит до кода: MENTIONS выводится и сверяется, рекомендация вычисляется, дистиллят перестал выдавать себя за человека (AF-68/AF-69/AF-70)"
+      ]
+    },
+    {
+      "id": "q-ticket-to-code-ru",
+      "question": "как тикет связывается с кодом, о котором он говорит",
+      "kind": "ru->ru",
+      "_subject": "MENTIONS from a ticket to code is derived and reconciled",
+      "gold": [
+        "Тикет доходит до кода: MENTIONS выводится и сверяется, рекомендация вычисляется, дистиллят перестал выдавать себя за человека (AF-68/AF-69/AF-70)"
+      ]
+    },
+    {
+      "id": "q-layer-crash-en",
+      "question": "what happens to the rest of an analysis when one layer crashes inside a C extension",
+      "kind": "en->ru",
+      "_subject": "an analysis layer's crash is isolated and the job resumes",
+      "gold": [
+        "Падение слоя анализа изолировано: BaseException из C-расширения, on_layer_error, resume в границах джоба"
+      ]
+    },
+    {
+      "id": "q-layer-crash-ru",
+      "question": "что происходит с остальным анализом, когда один слой падает внутри C-расширения",
+      "kind": "ru->ru",
+      "_subject": "an analysis layer's crash is isolated and the job resumes",
+      "gold": [
+        "Падение слоя анализа изолировано: BaseException из C-расширения, on_layer_error, resume в границах джоба"
+      ]
+    },
+    {
+      "id": "q-no-deadline-en",
+      "question": "how do you express no deadline at all for a streaming grpc call",
+      "kind": "en->en",
+      "_subject": "timeout=None per call inherits; only stub construction can mean no deadline",
+      "gold": [
+        "\"No deadline\" is expressible only at stub construction — betterproto's per-call timeout=None inherits (post-mortem 836b87d2 / b3e3e78c)"
+      ]
+    },
+    {
+      "id": "q-no-deadline-ru",
+      "question": "как выразить полное отсутствие дедлайна для стримингового grpc-вызова",
+      "kind": "ru->en",
+      "_subject": "timeout=None per call inherits; only stub construction can mean no deadline",
+      "gold": [
+        "\"No deadline\" is expressible only at stub construction — betterproto's per-call timeout=None inherits (post-mortem 836b87d2 / b3e3e78c)"
+      ]
+    },
+    {
+      "id": "q-branch-and-time-en",
+      "question": "why is edge history kept on the base line only instead of per branch",
+      "kind": "en->en",
+      "_subject": "branch and time are orthogonal axes",
+      "gold": [
+        "ADR-063 accepted: branch and time are orthogonal (time on the base line only), and AM-9.3 before AM-9.2 with edge hashing instead of diff analysis"
+      ]
+    },
+    {
+      "id": "q-branch-and-time-ru",
+      "question": "почему история рёбер ведётся только на базовой линии, а не отдельно по каждой ветке",
+      "kind": "ru->en",
+      "_subject": "branch and time are orthogonal axes",
+      "gold": [
+        "ADR-063 accepted: branch and time are orthogonal (time on the base line only), and AM-9.3 before AM-9.2 with edge hashing instead of diff analysis"
+      ]
+    },
+    {
+      "id": "q-no-synthesis-en",
+      "question": "does this product call an llm to write the answer to a question",
+      "kind": "en->en",
+      "_subject": "Council synthesizes nothing; the API-key LLM substrate was removed",
+      "gold": [
+        "Council synthesizes nothing: the API-key LLM substrate was removed, not repaired (ADR-072)"
+      ]
+    },
+    {
+      "id": "q-no-synthesis-ru",
+      "question": "вызывает ли продукт llm, чтобы написать ответ на вопрос",
+      "kind": "ru->en",
+      "_subject": "Council synthesizes nothing; the API-key LLM substrate was removed",
+      "gold": [
+        "Council synthesizes nothing: the API-key LLM substrate was removed, not repaired (ADR-072)"
+      ]
+    },
+    {
+      "id": "q-read-counter-en",
+      "question": "how does the read count of a knowledge entry stay correct when old telemetry is pruned",
+      "kind": "en->en",
+      "_subject": "the knowledge-access aggregate is watermark-idempotent and survives retention",
+      "gold": [
+        "The access aggregate lost its cursor (AF-15/AF-16/AF-24): a lifetime counter cannot be partially frozen, and that is why it needed one"
+      ]
+    },
+    {
+      "id": "q-read-counter-ru",
+      "question": "как счётчик прочтений записи знания остаётся верным, когда старая телеметрия удаляется",
+      "kind": "ru->en",
+      "_subject": "the knowledge-access aggregate is watermark-idempotent and survives retention",
+      "gold": [
+        "The access aggregate lost its cursor (AF-15/AF-16/AF-24): a lifetime counter cannot be partially frozen, and that is why it needed one"
+      ]
+    },
+    {
+      "id": "q-curation-paging-en",
+      "question": "why did paging through the curation report repeat some rows and skip others",
+      "kind": "en->en",
+      "_subject": "curate_knowledge paging needed a total order, not an offset",
+      "gold": [
+        "curate_knowledge pagination (AM-1.3): the gap was a non-total order, not a missing offset"
+      ]
+    },
+    {
+      "id": "q-curation-paging-ru",
+      "question": "почему постраничный обход отчёта курирования повторял одни строки и пропускал другие",
+      "kind": "ru->en",
+      "_subject": "curate_knowledge paging needed a total order, not an offset",
+      "gold": [
+        "curate_knowledge pagination (AM-1.3): the gap was a non-total order, not a missing offset"
+      ]
+    },
+    {
+      "id": "q-append-entry-en",
+      "question": "how do I add a paragraph to an existing knowledge entry without rewriting its body",
+      "kind": "en->en",
+      "_subject": "append_content lets the delta cross the tool boundary",
+      "gold": [
+        "append_content for merge_knowledge and update_knowledge (AM-1.4): the delta crosses the tool boundary, the tool composes"
+      ]
+    },
+    {
+      "id": "q-append-entry-ru",
+      "question": "как дописать абзац в существующую запись знания, не переписывая её тело",
+      "kind": "ru->en",
+      "_subject": "append_content lets the delta cross the tool boundary",
+      "gold": [
+        "append_content for merge_knowledge and update_knowledge (AM-1.4): the delta crosses the tool boundary, the tool composes"
+      ]
+    },
+    {
+      "id": "q-mcp-extra-arg-en",
+      "question": "why did passing an argument a tool does not declare succeed instead of failing",
+      "kind": "en->ru",
+      "_subject": "an MCP tool accepted a parameter its schema never declared",
+      "_authored_first": "ru",
+      "gold": [
+        "Лишний ключ в MCP-тулах принимался молча — 0 из 52 схем объявляли additionalProperties; на ai-council закрыто 2026-08-26, на соседнем сервере класс жив"
+      ]
+    },
+    {
+      "id": "q-mcp-extra-arg-ru",
+      "question": "почему аргумент, которого нет в схеме тула, прошёл без ошибки вместо отказа",
+      "kind": "ru->ru",
+      "_subject": "an MCP tool accepted a parameter its schema never declared",
+      "_authored_first": "ru",
+      "gold": [
+        "Лишний ключ в MCP-тулах принимался молча — 0 из 52 схем объявляли additionalProperties; на ai-council закрыто 2026-08-26, на соседнем сервере класс жив"
+      ]
+    },
+    {
+      "id": "q-refusal-runbook-en",
+      "question": "an error tells me to follow a runbook that is nowhere in the repository",
+      "kind": "en->ru",
+      "_subject": "a refusal points at a runbook that does not exist",
+      "_authored_first": "en",
+      "gold": [
+        "Сообщение отказа соврало в ОБЕ стороны: обещало runbook, потом отрицало появившийся тул — ловит это только проверка файловой системы (AF-273, третья клауза)"
+      ]
+    },
+    {
+      "id": "q-refusal-runbook-ru",
+      "question": "ошибка отправляет меня к runbook, которого в репозитории нет",
+      "kind": "ru->ru",
+      "_subject": "a refusal points at a runbook that does not exist",
+      "_authored_first": "en",
+      "gold": [
+        "Сообщение отказа соврало в ОБЕ стороны: обещало runbook, потом отрицало появившийся тул — ловит это только проверка файловой системы (AF-273, третья клауза)"
+      ]
+    },
+    {
+      "id": "q-fqn-resolve-wrong-en",
+      "question": "why does looking up an entity by its displayed FQN return a different one",
+      "kind": "en->ru",
+      "_subject": "resolving a shortened FQN returned a different entity",
+      "_authored_first": "ru",
+      "gold": [
+        "ПОЧИНЕНО AM-4.5.b: resolve_fqn подставлял другую сущность на печатной форме FQN — и разбор причины в этой записи сам был неверен (LIMIT 1 против LIMIT 5)"
+      ]
+    },
+    {
+      "id": "q-fqn-resolve-wrong-ru",
+      "question": "почему поиск сущности по её печатной форме FQN возвращает другую",
+      "kind": "ru->ru",
+      "_subject": "resolving a shortened FQN returned a different entity",
+      "_authored_first": "ru",
+      "gold": [
+        "ПОЧИНЕНО AM-4.5.b: resolve_fqn подставлял другую сущность на печатной форме FQN — и разбор причины в этой записи сам был неверен (LIMIT 1 против LIMIT 5)"
+      ]
+    },
+    {
+      "id": "q-diff-default-scope-en",
+      "question": "a fallback value in one diff source does not cover the other sources beside it",
+      "kind": "en->ru",
+      "_subject": "a default applied at one call site does not protect the neighbouring sources",
+      "_authored_first": "en",
+      "gold": [
+        "Гарантия, несомая конструкцией, неперечислима с той точки, которая её несёт: `anchor or \"HEAD\"` в get_diff не защищает соседние источники дифа"
+      ]
+    },
+    {
+      "id": "q-diff-default-scope-ru",
+      "question": "подстановка по умолчанию в одном источнике дифа не покрывает соседние источники",
+      "kind": "ru->ru",
+      "_subject": "a default applied at one call site does not protect the neighbouring sources",
+      "_authored_first": "en",
+      "gold": [
+        "Гарантия, несомая конструкцией, неперечислима с той точки, которая её несёт: `anchor or \"HEAD\"` в get_diff не защищает соседние источники дифа"
+      ]
+    },
+    {
+      "id": "q-prose-as-paths-en",
+      "question": "why are ordinary words from prose showing up as file paths in telemetry",
+      "kind": "en->ru",
+      "_subject": "a path extractor read a heredoc body as shell and recorded prose words as file paths",
+      "_authored_first": "ru",
+      "gold": [
+        "Починка недобора создаёт перебор: telemetry_written_paths читала тело heredoc как shell-код и писала слова из прозы в file_path"
+      ]
+    },
+    {
+      "id": "q-prose-as-paths-ru",
+      "question": "почему обычные слова из прозы попадают в телеметрию как пути к файлам",
+      "kind": "ru->ru",
+      "_subject": "a path extractor read a heredoc body as shell and recorded prose words as file paths",
+      "_authored_first": "ru",
+      "gold": [
+        "Починка недобора создаёт перебор: telemetry_written_paths читала тело heredoc как shell-код и писала слова из прозы в file_path"
+      ]
+    },
+    {
+      "id": "q-rollup-missing-vocab-en",
+      "question": "a summary over several producers reads a vocabulary it does not know as a failure",
+      "kind": "en->ru",
+      "_subject": "a rollup missing one producer's vocabulary reports it as a refusal",
+      "_authored_first": "en",
+      "gold": [
+        "Сводка над N производителями, знающая N−1 словарей: недостающий словарь читается как отказ (AF-149 / AF-150)"
+      ]
+    },
+    {
+      "id": "q-rollup-missing-vocab-ru",
+      "question": "сводка по нескольким производителям читает незнакомый ей словарь как отказ",
+      "kind": "ru->ru",
+      "_subject": "a rollup missing one producer's vocabulary reports it as a refusal",
+      "_authored_first": "en",
+      "gold": [
+        "Сводка над N производителями, знающая N−1 словарей: недостающий словарь читается как отказ (AF-149 / AF-150)"
+      ]
+    },
+    {
+      "id": "q-stale-copy-served-en",
+      "question": "the file on disk is current and something keeps handing back the old contents",
+      "kind": "en->ru",
+      "_subject": "the file on disk changed and a stale copy is still being served",
+      "_authored_first": "ru",
+      "gold": [
+        "Файл свежий, отдаётся старое: три места, где живёт устаревшая копия, и вопрос, который их различает — кто её держит"
+      ]
+    },
+    {
+      "id": "q-stale-copy-served-ru",
+      "question": "файл на диске свежий, а отдаётся всё равно старое содержимое",
+      "kind": "ru->ru",
+      "_subject": "the file on disk changed and a stale copy is still being served",
+      "_authored_first": "ru",
+      "gold": [
+        "Файл свежий, отдаётся старое: три места, где живёт устаревшая копия, и вопрос, который их различает — кто её держит"
+      ]
+    },
+    {
+      "id": "q-recall-ceiling-en",
+      "question": "recall reads like there is room left when the number is already at its maximum",
+      "kind": "en->ru",
+      "_subject": "a recall figure printed without its ceiling reads as headroom",
+      "_authored_first": "en",
+      "gold": [
+        "Потолок recall_at_k не назван рядом с числом: 0.967 при потолке 0.967 читается как запас, а MRR — единственная метрика, которую мультизолото не деформирует"
+      ]
+    },
+    {
+      "id": "q-recall-ceiling-ru",
+      "question": "recall читается как запас, хотя число уже упёрлось в свой потолок",
+      "kind": "ru->ru",
+      "_subject": "a recall figure printed without its ceiling reads as headroom",
+      "_authored_first": "en",
+      "gold": [
+        "Потолок recall_at_k не назван рядом с числом: 0.967 при потолке 0.967 читается как запас, а MRR — единственная метрика, которую мультизолото не деформирует"
+      ]
+    },
+    {
+      "id": "q-review-diff-sources-en",
+      "question": "where does the diff a review reads come from and what says its coverage is incomplete",
+      "kind": "en->ru",
+      "_subject": "the review diff comes from four sources and a degraded marker carries its coverage",
+      "_authored_first": "ru",
+      "gold": [
+        "Механика review: четыре источника дифа, знаменатель из EnrichTaskDiff.degraded, existing_code вместо номера строки, отказ = непокрытие"
+      ]
+    },
+    {
+      "id": "q-review-diff-sources-ru",
+      "question": "откуда берётся диф, который читает review, и что говорит, что покрытие неполное",
+      "kind": "ru->ru",
+      "_subject": "the review diff comes from four sources and a degraded marker carries its coverage",
+      "_authored_first": "ru",
+      "gold": [
+        "Механика review: четыре источника дифа, знаменатель из EnrichTaskDiff.degraded, existing_code вместо номера строки, отказ = непокрытие"
+      ]
+    },
+    {
+      "id": "q-tag-filter-blind-en",
+      "question": "filtering by a tag returns nothing even though the listing prints that same tag",
+      "kind": "en->en",
+      "_subject": "filtering by a tag returns nothing although the listing prints that tag",
+      "_authored_first": "en",
+      "gold": [
+        "list_knowledge(tags=…) drops Cyrillic tag values — and the tool's own out-of-script hint recommends that dead route"
+      ]
+    },
+    {
+      "id": "q-tag-filter-blind-ru",
+      "question": "фильтр по тегу ничего не находит, хотя листинг печатает этот самый тег",
+      "kind": "ru->en",
+      "_subject": "filtering by a tag returns nothing although the listing prints that tag",
+      "_authored_first": "en",
+      "gold": [
+        "list_knowledge(tags=…) drops Cyrillic tag values — and the tool's own out-of-script hint recommends that dead route"
+      ]
+    },
+    {
+      "id": "q-near-threshold-clusters-en",
+      "question": "are the similarity clusters just below the merge threshold worth merging or mostly noise",
+      "kind": "en->en",
+      "_subject": "clusters just under the auto-merge bar are mostly not duplicates",
+      "_authored_first": "ru",
+      "gold": [
+        "curate_knowledge clusters at 0.85–0.90 similarity are overwhelmingly false positives — 22 of 23 reviewed on 2026-08-24 were correctly left unmerged"
+      ]
+    },
+    {
+      "id": "q-near-threshold-clusters-ru",
+      "question": "кластеры чуть ниже порога слияния стоит сливать или это по большей части шум",
+      "kind": "ru->en",
+      "_subject": "clusters just under the auto-merge bar are mostly not duplicates",
+      "_authored_first": "ru",
+      "gold": [
+        "curate_knowledge clusters at 0.85–0.90 similarity are overwhelmingly false positives — 22 of 23 reviewed on 2026-08-24 were correctly left unmerged"
+      ]
+    },
+    {
+      "id": "q-model-drops-key-en",
+      "question": "adding a response_model to a route would silently drop a key the renderer reads",
+      "kind": "en->en",
+      "_subject": "a key survives only because no schema filters it",
+      "_authored_first": "en",
+      "gold": [
+        "pattern_bindings survives only because two routes have no response_model — and the sweep that guards that class cannot see the key"
+      ]
+    },
+    {
+      "id": "q-model-drops-key-ru",
+      "question": "добавление response_model на роут молча уронит ключ, который читает рендерер",
+      "kind": "ru->en",
+      "_subject": "a key survives only because no schema filters it",
+      "_authored_first": "en",
+      "gold": [
+        "pattern_bindings survives only because two routes have no response_model — and the sweep that guards that class cannot see the key"
+      ]
+    },
+    {
+      "id": "q-breaker-poisons-neighbours-en",
+      "question": "one repository's failure took down the others through a shared circuit breaker",
+      "kind": "en->en",
+      "_subject": "one repository's failure tripped a breaker shared with its neighbours",
+      "_authored_first": "ru",
+      "gold": [
+        "Opening a commit died on a stand with two repos — and the trigger fed a breaker that poisoned its neighbours"
+      ]
+    },
+    {
+      "id": "q-breaker-poisons-neighbours-ru",
+      "question": "отказ одного репозитория уронил соседние через общий circuit breaker",
+      "kind": "ru->en",
+      "_subject": "one repository's failure tripped a breaker shared with its neighbours",
+      "_authored_first": "ru",
+      "gold": [
+        "Opening a commit died on a stand with two repos — and the trigger fed a breaker that poisoned its neighbours"
+      ]
+    },
+    {
+      "id": "q-local-task-code-en",
+      "question": "how does a workspace task get the code when the project has no forge",
+      "kind": "en->en",
+      "_subject": "how a workspace task gets code for a project with no forge",
+      "_authored_first": "en",
+      "gold": [
+        "ADR-033: Workspace tasks for provider=local — two-mode delivery (origin clone vs git bundle)"
+      ]
+    },
+    {
+      "id": "q-local-task-code-ru",
+      "question": "как рабочая задача получает код, если у проекта нет форджа",
+      "kind": "ru->en",
+      "_subject": "how a workspace task gets code for a project with no forge",
+      "_authored_first": "en",
+      "gold": [
+        "ADR-033: Workspace tasks for provider=local — two-mode delivery (origin clone vs git bundle)"
+      ]
+    },
+    {
+      "id": "q-name-not-description-en",
+      "question": "why does searching by a description find nothing while searching by the name works",
+      "kind": "en->en",
+      "_subject": "the lexical search answers a name and not a description",
+      "_authored_first": "ru",
+      "gold": [
+        "The lexical index is a name index — it answers a name and nothing measured turns a description into one"
+      ]
+    },
+    {
+      "id": "q-name-not-description-ru",
+      "question": "почему поиск по описанию ничего не находит, а по имени работает",
+      "kind": "ru->en",
+      "_subject": "the lexical search answers a name and not a description",
+      "_authored_first": "ru",
+      "gold": [
+        "The lexical index is a name index — it answers a name and nothing measured turns a description into one"
+      ]
+    },
+    {
+      "id": "q-subject-in-title-en",
+      "question": "does putting the subject in the title actually make an entry easier to find",
+      "kind": "en->en",
+      "_subject": "naming the subject in the title makes an entry findable",
+      "_authored_first": "en",
+      "gold": [
+        "A subject-naming subtitle raises an entry's retrievability: blind A/B on twelve reference questions, R@50 0.750 to 0.917"
+      ]
+    },
+    {
+      "id": "q-subject-in-title-ru",
+      "question": "правда ли, что названный в заголовке предмет делает запись находимой",
+      "kind": "ru->en",
+      "_subject": "naming the subject in the title makes an entry findable",
+      "_authored_first": "en",
+      "gold": [
+        "A subject-naming subtitle raises an entry's retrievability: blind A/B on twelve reference questions, R@50 0.750 to 0.917"
+      ]
+    },
+    {
+      "id": "q-unscoped-read-refused-en",
+      "question": "what happens to a read that filters by company but carries no tenant scope",
+      "kind": "en->en",
+      "_subject": "a read that filters by company must carry the scope, and an unscoped one is refused",
+      "_authored_first": "ru",
+      "gold": [
+        "ADR-065: the tenant lens is stated on the wire, and its absence refuses — the gate hole was a symptom"
+      ]
+    },
+    {
+      "id": "q-unscoped-read-refused-ru",
+      "question": "что происходит с чтением, которое фильтрует по компании, но не несёт tenant scope",
+      "kind": "ru->en",
+      "_subject": "a read that filters by company must carry the scope, and an unscoped one is refused",
+      "_authored_first": "ru",
+      "gold": [
+        "ADR-065: the tenant lens is stated on the wire, and its absence refuses — the gate hole was a symptom"
+      ]
+    },
+    {
+      "id": "q-retire-drops-vectors-en",
+      "question": "when curation retires an entry are its vectors removed too",
+      "kind": "en->en",
+      "_subject": "retiring an entry removes its vectors, and archive is excluded because it is reversible",
+      "_authored_first": "en",
+      "gold": [
+        "[ЗАКРЫТО 2026-09-30, ADR-191: сверка точек с графом написана — по fqn каждой точки, не разностью] FIXED — curation now drops the vectors of what it retires, and `archive` is deliberately excluded because it is reversible"
+      ]
+    },
+    {
+      "id": "q-retire-drops-vectors-ru",
+      "question": "когда курирование снимает запись, её векторы тоже удаляются",
+      "kind": "ru->en",
+      "_subject": "retiring an entry removes its vectors, and archive is excluded because it is reversible",
+      "_authored_first": "en",
+      "gold": [
+        "[ЗАКРЫТО 2026-09-30, ADR-191: сверка точек с графом написана — по fqn каждой точки, не разностью] FIXED — curation now drops the vectors of what it retires, and `archive` is deliberately excluded because it is reversible"
+      ]
+    }
+  ],
+  "_why_kind_carries_the_cell": [
+    "ai_council_eval.corpus.Question already has a `kind`, and QuestionScore carries it through",
+    "aggregation, so the cell is reported by the harness without a parallel structure to keep in",
+    "step. The sibling corpus uses `kind` for mechanism/rationale; this one uses it for the cell",
+    "because the cell IS what this corpus measures. A question's subject is in `_subject`, which",
+    "the loader ignores."
+  ]
+}

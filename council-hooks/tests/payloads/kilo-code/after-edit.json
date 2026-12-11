@@ -1,0 +1,17 @@
+{
+  "hook_event_name": "tool.execute.after",
+  "session_id": "ses_dc84391f9ffer7AHDpPWnS3VuS",
+  "cwd": "/work",
+  "event": {
+    "tool": "edit",
+    "sessionID": "ses_dc84391f9ffer7AHDpPWnS3VuS",
+    "callID": "call_2",
+    "args": {
+      "filePath": "/work/notes.md",
+      "oldString": "old",
+      "newString": "new"
+    },
+    "title": "work/notes.md",
+    "output": "Edit applied successfully."
+  }
+}

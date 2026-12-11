@@ -1,0 +1,42 @@
+architecture_smells:
+  cyclic_dependency:
+    enabled: true
+    severity: critical
+    max_cycle_length: 5
+  god_component:
+    enabled: true
+    severity: high
+    afferent_coupling_threshold: 20
+  hub_like_dependency:
+    enabled: true
+    severity: high
+    betweenness_centrality_threshold: 0.5
+  dense_structure:
+    enabled: true
+    severity: medium
+    edge_density_threshold: 0.3
+
+code_smells:
+  god_class:
+    enabled: true
+    severity: high
+    loc_threshold: 500
+    lcom4_threshold: 0.8
+  long_method:
+    enabled: true
+    severity: medium
+    loc_threshold: 30
+    complexity_threshold: 15
+  too_many_parameters:
+    enabled: true
+    severity: medium
+    threshold: 5
+  data_class:
+    enabled: true
+    severity: low
+    min_methods: 1
+  duplicate_code:
+    enabled: true
+    severity: high
+    min_tokens: 50
+    min_lines: 5

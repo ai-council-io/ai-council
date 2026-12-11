@@ -1,0 +1,30 @@
+{
+ "hook_event_name": "after_tool_call",
+ "session_id": "fix1",
+ "cwd": "/work",
+ "event": {
+  "toolName": "write",
+  "params": {
+   "path": "w.txt",
+   "content": "probe-write"
+  },
+  "runId": "7dc8764c-0e16-48d5-b1e2-d0917c31aa27",
+  "toolCallId": "call_2",
+  "result": {
+   "content": [
+    {
+     "type": "text",
+     "text": "Successfully wrote 11 bytes to w.txt"
+    }
+   ],
+   "details": {
+    "changed": true,
+    "created": true,
+    "diff": "+1 probe-write",
+    "firstChangedLine": 1,
+    "patch": "--- w.txt\n+++ w.txt\n@@ -0,0 +1,1 @@\n+probe-write\n\\ No newline at end of file\n"
+   }
+  },
+  "durationMs": 135
+ }
+}

@@ -1,0 +1,21 @@
+{
+  "hook_event_name": "tool_result",
+  "session_id": "01a2072e-8e48-74e9-bfb8-3c8c2e6c5ffa",
+  "cwd": "/work",
+  "event": {
+    "type": "tool_result",
+    "toolName": "mcp__ai_council__update_knowledge",
+    "toolCallId": "call_0",
+    "input": {
+      "fqn": "a1000000-0000-4000-8000-000000000001::knowledge/note/0138bab0387e4b1b99697c017e6ae1a4",
+      "append_content": "\n\npi probe of the knowledge-tree hook."
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "<knowledge_updated fqn=\"a1000000-0000-4000-8000-000000000001::knowledge/note/0138bab0387e4b1b99697c017e6ae1a4\" linked_count=\"0\" appended=\"true\" replaced=\"false\" content_hash=\"b0d852e3f0c0cf5d61a80491499139bd9a22de2ffd4b276350b188ae3bd128c3\">\n  \"HK-3.1 live probe: knowledge-tree from claude -p (delete me)\" appended 51 chars; body is now 768 chars.\n  Linked to 0 code entities.\n</knowledge_updated>"
+      }
+    ],
+    "isError": false
+  }
+}

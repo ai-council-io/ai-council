@@ -1,0 +1,18 @@
+{
+  "session_id": "cd14a256-3ff2-44e5-9ee8-0f61d5b3ebd9",
+  "transcript_path": "/work/home/.claude/projects/-work-proj/cd14a256-3ff2-44e5-9ee8-0f61d5b3ebd9.jsonl",
+  "cwd": "/work/proj/council-hooks",
+  "scratchpad_dir": "/tmp/claude-1000/-work-proj/cd14a256-3ff2-44e5-9ee8-0f61d5b3ebd9/scratchpad",
+  "prompt_id": "e1b4407a-be86-4e55-b4ea-859699d31d88",
+  "permission_mode": "bypassPermissions",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "grep -n \"hooks-program\" -A12 ../scripts/run-tests.sh | head -30",
+    "description": "Read the hooks-program test entry via a parent-relative path"
+  },
+  "tool_use_id": "toolu_01RLT4BNBYcQfvMGs9hWrxZa"
+}

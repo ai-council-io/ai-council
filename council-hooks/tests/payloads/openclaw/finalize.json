@@ -1,0 +1,319 @@
+{
+ "hook_event_name": "before_agent_finalize",
+ "session_id": "fix1",
+ "cwd": "/work",
+ "event": {
+  "runId": "7dc8764c-0e16-48d5-b1e2-d0917c31aa27",
+  "supportsFinalPresentation": true,
+  "sessionId": "fix1",
+  "sessionKey": "agent:main:explicit:fix1",
+  "provider": "smoke",
+  "model": "smoke-model",
+  "cwd": "/work",
+  "transcriptPath": "agent:main:explicit:fix1",
+  "stopHookActive": false,
+  "lastAssistantMessage": "done",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "record the payloads"
+     }
+    ],
+    "timestamp": 1796291062622,
+    "__openclaw": {
+     "senderIsOwner": true,
+     "requesterOrigin": {
+      "sessionKey": "agent:main:explicit:fix1"
+     },
+     "modelPromptProjection": {
+      "version": 1,
+      "text": "record the payloads"
+     }
+    },
+    "idempotencyKey": "c73411ef-012e-4530-bb25-7891983e6b84:user"
+   },
+   {
+    "role": "custom",
+    "customType": "openclaw.runtime-context",
+    "content": "Active exec sessions at turn start (snapshot):\nScope: exec-tool process sessions only; persistent automations and other background work are not included.\nNo active exec-tool sessions in this scope at turn start.\n\n## Active Subagents\nnone\n\n## Temporal Context\nCurrent date: 2026-12-03\nTime zone: Europe/Volgograd\nFor the exact current time, use `session_status`.",
+    "display": false,
+    "details": {
+     "source": "openclaw-runtime-context",
+     "runtimeContextCarrier": true,
+     "fragments": [
+      {
+       "kind": "conversation-data",
+       "text": "Active exec sessions at turn start (snapshot):\nScope: exec-tool process sessions only; persistent automations and other background work are not included.\nNo active exec-tool sessions in this scope at turn start."
+      },
+      {
+       "kind": "conversation-data",
+       "text": "## Active Subagents\nnone"
+      },
+      {
+       "kind": "conversation-data",
+       "text": "## Temporal Context\nCurrent date: 2026-12-03\nTime zone: Europe/Volgograd\nFor the exact current time, use `session_status`."
+      }
+     ]
+    },
+    "timestamp": 1796291064607
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "toolCall",
+      "id": "call_0",
+      "name": "exec",
+      "arguments": {
+       "command": "echo probe-shell > shell.txt && cat shell.txt"
+      }
+     }
+    ],
+    "api": "openai-completions",
+    "provider": "smoke",
+    "model": "smoke-model",
+    "usage": {
+     "input": 1,
+     "output": 1,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "cacheTelemetry": {
+      "state": "unavailable"
+     },
+     "contextUsage": {
+      "state": "available",
+      "promptTokens": 1,
+      "totalTokens": 2
+     },
+     "totalTokens": 2,
+     "cost": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0
+     },
+     "usageReport": {
+      "state": "available"
+     }
+    },
+    "stopReason": "toolUse",
+    "timestamp": 1796291064729,
+    "responseId": "chatcmpl-smoke",
+    "__openclaw": {
+     "runId": "7dc8764c-0e16-48d5-b1e2-d0917c31aa27"
+    }
+   },
+   {
+    "role": "toolResult",
+    "toolCallId": "call_0",
+    "toolName": "exec",
+    "content": [
+     {
+      "type": "text",
+      "text": "probe-shell"
+     }
+    ],
+    "details": {
+     "status": "completed",
+     "exitCode": 0,
+     "exitSignal": null,
+     "exitReason": "exit",
+     "durationMs": 126,
+     "aggregated": "probe-shell\n",
+     "noOutputTimedOut": false,
+     "cwd": "/work"
+    },
+    "isError": false,
+    "timestamp": 1796291065888,
+    "__openclaw": {
+     "runId": "7dc8764c-0e16-48d5-b1e2-d0917c31aa27"
+    }
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "toolCall",
+      "id": "call_1",
+      "name": "read",
+      "arguments": {
+       "path": "shell.txt"
+      }
+     }
+    ],
+    "api": "openai-completions",
+    "provider": "smoke",
+    "model": "smoke-model",
+    "usage": {
+     "input": 1,
+     "output": 1,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "cacheTelemetry": {
+      "state": "unavailable"
+     },
+     "contextUsage": {
+      "state": "available",
+      "promptTokens": 1,
+      "totalTokens": 2
+     },
+     "totalTokens": 2,
+     "cost": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0
+     },
+     "usageReport": {
+      "state": "available"
+     }
+    },
+    "stopReason": "toolUse",
+    "timestamp": 1796291065924,
+    "responseId": "chatcmpl-smoke",
+    "__openclaw": {
+     "runId": "7dc8764c-0e16-48d5-b1e2-d0917c31aa27"
+    }
+   },
+   {
+    "role": "toolResult",
+    "toolCallId": "call_1",
+    "toolName": "read",
+    "content": [
+     {
+      "type": "text",
+      "text": "probe-shell\n"
+     }
+    ],
+    "details": {
+     "kind": "text",
+     "content": "probe-shell\n"
+    },
+    "isError": false,
+    "timestamp": 1796291066310,
+    "__openclaw": {
+     "runId": "7dc8764c-0e16-48d5-b1e2-d0917c31aa27"
+    }
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "toolCall",
+      "id": "call_2",
+      "name": "write",
+      "arguments": {
+       "path": "w.txt",
+       "content": "probe-write"
+      }
+     }
+    ],
+    "api": "openai-completions",
+    "provider": "smoke",
+    "model": "smoke-model",
+    "usage": {
+     "input": 1,
+     "output": 1,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "cacheTelemetry": {
+      "state": "unavailable"
+     },
+     "contextUsage": {
+      "state": "available",
+      "promptTokens": 1,
+      "totalTokens": 2
+     },
+     "totalTokens": 2,
+     "cost": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0
+     },
+     "usageReport": {
+      "state": "available"
+     }
+    },
+    "stopReason": "toolUse",
+    "timestamp": 1796291066333,
+    "responseId": "chatcmpl-smoke",
+    "__openclaw": {
+     "runId": "7dc8764c-0e16-48d5-b1e2-d0917c31aa27"
+    }
+   },
+   {
+    "role": "toolResult",
+    "toolCallId": "call_2",
+    "toolName": "write",
+    "content": [
+     {
+      "type": "text",
+      "text": "Successfully wrote 11 bytes to w.txt"
+     }
+    ],
+    "details": {
+     "changed": true,
+     "created": true,
+     "diff": "+1 probe-write",
+     "firstChangedLine": 1,
+     "patch": "--- w.txt\n+++ w.txt\n@@ -0,0 +1,1 @@\n+probe-write\n\\ No newline at end of file\n"
+    },
+    "isError": false,
+    "timestamp": 1796291066526,
+    "__openclaw": {
+     "runId": "7dc8764c-0e16-48d5-b1e2-d0917c31aa27"
+    }
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "done"
+     }
+    ],
+    "api": "openai-completions",
+    "provider": "smoke",
+    "model": "smoke-model",
+    "usage": {
+     "input": 1,
+     "output": 1,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "cacheTelemetry": {
+      "state": "unavailable"
+     },
+     "contextUsage": {
+      "state": "available",
+      "promptTokens": 1,
+      "totalTokens": 2
+     },
+     "totalTokens": 2,
+     "cost": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0
+     },
+     "usageReport": {
+      "state": "available"
+     }
+    },
+    "stopReason": "stop",
+    "timestamp": 1796291066572,
+    "responseId": "chatcmpl-smoke",
+    "__openclaw": {
+     "runId": "7dc8764c-0e16-48d5-b1e2-d0917c31aa27"
+    }
+   }
+  ]
+ }
+}

@@ -1,0 +1,27 @@
+{
+ "hook_event_name": "post_tool_call",
+ "tool_name": "patch",
+ "tool_input": {
+  "path": "notes.md",
+  "old_string": "first",
+  "new_string": "second"
+ },
+ "session_id": "local-e6447d91bbcdd4b898ec6b3ea002ac417a6d4afae0cc9a3f31943eae7fe7f158",
+ "cwd": "/opt/hermes-agent",
+ "profile": "default",
+ "extra": {
+  "result": "{\"success\": true, \"diff\": \"--- a//work/notes.md\\n+++ b//work/notes.md\\n@@ -1 +1 @@\\n-first\\n+second\\n\", \"files_modified\": [\"/work/notes.md\"], \"lint\": {\"status\": \"skipped\", \"message\": \"No linter for .md files\"}, \"resolved_path\": \"/work/notes.md\"}",
+  "task_id": "local-e6447d91bbcdd4b898ec6b3ea002ac417a6d4afae0cc9a3f31943eae7fe7f158",
+  "tool_call_id": "call_5",
+  "turn_id": "local-e6447d91bbcdd4b898ec6b3ea002ac417a6d4afae0cc9a3f31943eae7fe7f158:local-e6447d91bbcdd4b898ec6b3ea002ac417a6d4afae0cc9a3f31943eae7fe7f158:408e5b07",
+  "api_request_id": "local-e6447d91bbcdd4b898ec6b3ea002ac417a6d4afae0cc9a3f31943eae7fe7f158:local-e6447d91bbcdd4b898ec6b3ea002ac417a6d4afae0cc9a3f31943eae7fe7f158:408e5b07:api:3",
+  "conversation_id": "local-e6447d91bbcdd4b898ec6b3ea002ac417a6d4afae0cc9a3f31943eae7fe7f158",
+  "duration_ms": 47,
+  "status": "ok",
+  "error_type": null,
+  "error_message": null,
+  "middleware_trace": [],
+  "telemetry_schema_version": "hermes.observer.v1",
+  "kanban_task_id": ""
+ }
+}

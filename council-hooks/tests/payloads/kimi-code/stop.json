@@ -1,0 +1,16 @@
+{
+ "hook_event_name": "Stop",
+ "session_id": "session_eed2eaf1-2b4b-4840-a6be-2a1834def193",
+ "cwd": "/work/cwd",
+ "client_type": "kimi_code_cli",
+ "turn_id": 0,
+ "step": 6,
+ "first_step_of_turn": false,
+ "finish_reason": "completed",
+ "usage": {
+  "inputOther": 1,
+  "output": 1,
+  "inputCacheCreation": 0
+ },
+ "stop_hook_active": false
+}

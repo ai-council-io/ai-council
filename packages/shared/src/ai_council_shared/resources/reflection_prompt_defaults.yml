@@ -1,0 +1,146 @@
+# The completion checklist template for AI Council.
+#
+# The key matches the reflection tool name; the Stop hook's route renders the
+# same template (`mcp_server.reflection_core.render_completion_check`). Values
+# are Jinja2 templates rendered with live context from the project graph.
+#
+# ONE FILE, EVERY PROJECT — so the literal text may only say what is true of
+# every project. Anything about the project being worked on (its commands, its
+# toolchain, its architecture rules) comes from the project's own data through
+# a template variable, never from a sentence written here.
+#
+# This criterion was bought once already, next door: a convention naming this
+# repository's services went into `default_conventions.yml`, which is seeded
+# into every project of every user, and the owner had it reverted
+# (`knowledge/decision/9b4e827d8c5145d5b450d5891075d004`). Measured again here
+# on 2026-10-16: a keycloak (Java) agent — and the person watching — was told to
+# run `uv run pytest`, and was handed Council's own microservice rules as its
+# project's "Core Architectural Rules"
+# (`knowledge/note/0367f9b88ccd436d95cc7400e2766253`).
+#
+# What stays legitimate is Council's OWN surface: `store_knowledge`,
+# `list_knowledge`, `brief_me_on` are this product's tools, which every
+# project's agent has. Held by
+# `tests/unit/test_shared/test_a_reflection_template_speaks_of_no_one_project.py`,
+# whose forbidden tokens are derived from the compose file.
+#
+# This file is the only source: the loader reads no override file, and the
+# mcp-server container mounts no project source to read one from. Per-project
+# text therefore arrives as DATA (`check_commands`, `conventions`) — see
+# `mcp_server/prompts/__init__.py`.
+
+think_about_whether_you_are_done:
+  description: >
+    Completion checkpoint when a task appears finished.
+    Ensures nothing was forgotten.
+  template: |
+    ## Completion Check
+
+    Before declaring the task done, verify each item.
+
+    ### Code Quality
+    {#- A command is printed only when somebody recorded it for THIS project (an operator on the
+        Deployment settings page, or an agent through `record_check_commands`). Nothing is
+        guessed from the detected stack: "Maven" does not tell anyone which command runs the
+        tests here. The `{%- … %}` form throughout keeps the list tight — this block is the part
+        the Stop hook puts on the PERSON's screen. #}
+    {%- if check_commands %}
+    The checks recorded for THIS project:
+    {%- for command in check_commands %}
+    - [ ] {{ command }}
+    {%- endfor %}
+    {%- if check_commands_evidence %}
+
+    _How these were established: {{ check_commands_evidence }}_
+    {% endif %}
+    {%- else %}
+    - [ ] The project's own **tests pass** — the ones that cover this change
+    - [ ] Its **linter and type checker** are clean, if it has them
+    {%- endif %}
+    - [ ] No **security vulnerabilities** introduced (OWASP top 10)
+
+    <!--AGENT-ONLY-->
+    {% if not check_commands %}
+
+    Nobody has recorded how this project is checked, which is why the item above names no
+    command: a command guessed from a build file is an instruction nobody verified. If you
+    worked the commands out and RAN them, record them with `record_check_commands` — every
+    later checkpoint in this project then names them instead of asking in the abstract.
+    {% endif %}
+    {#- What the window holds is the hook's record of what it was handed, never "a rulebook went
+        out": a rulebook larger than its channel leaves rules out (`mcp_server.reflection_core`). #}
+    {% if must_conventions and window_record %}
+    {% set not_in_window = must_conventions | rejectattr("in_window") | list %}
+
+    ### Must-Conventions Compliance
+
+    {{ project_must_in_window }} of the project's {{ project_must_total }} PROJECT-scope MUST rules are in
+    this context window — the rulebook and the prompts of this window brought them whole — and are
+    not repeated here.{% if not_in_window %} Every rule below is NOT in this window: it is bound to the
+    files changed in the tree, or the rulebook had no room for it, or it changed since — each is
+    shown in full.{% endif %}
+    {% for c in not_in_window %}
+    - [ ] **{{ c.name }}**: {{ c.description }}
+    {% endfor %}
+    {% elif must_conventions and rules_already_delivered %}
+    {% set not_delivered = must_conventions | rejectattr("scope", "equalto", "project") | list %}
+
+    ### Must-Conventions Compliance
+
+    The project rulebook was delivered to this context window, but your hooks did not say which rules
+    it carried — a rulebook larger than its channel leaves rules out and counts them in its last
+    line. The PROJECT-scope MUST rules are not repeated here: if that line counted any MUST rules as
+    not delivered, read them before you finish with
+    check_conventions_before_editing(paths=[the uncommitted files listed below], include_project_rules=true).
+    {%- if not_delivered %} The rule(s) below, bound to the files changed in the tree, were part of no
+    project delivery and are shown in full.{% endif %}
+    {% for c in not_delivered %}
+    - [ ] **{{ c.name }}**: {{ c.description }}
+    {% endfor %}
+    {% elif must_conventions %}
+
+    ### Must-Conventions Compliance
+    {% for c in must_conventions %}
+    - [ ] **{{ c.name }}**: {{ c.description }}
+    {% endfor %}
+    {% endif %}
+    {#- Counted, never named: a name is not a rule, and a rule is whole or absent
+        (`mcp_server.completion_budget`). #}
+    {% if rules_not_shown %}
+
+    !! {{ rules_not_shown }} more MUST rules bind to these files or to the whole project and were not delivered here: this agent's channel at the end of a turn holds fewer. Their names are deliberately not listed — a name is not a rule. check_conventions_before_editing(paths=[the uncommitted files listed below], include_project_rules=true) returns them whole; read them before you finish.
+    {% endif %}
+
+    ### Documentation & Knowledge
+    - [ ] If you made an **architectural decision** — save it with `store_knowledge(type="decision", ...)`
+    - [ ] If you discovered something **non-obvious** — save it with `store_knowledge(type="note", ...)`
+    - [ ] If you completed a **significant feature** — save a changelog with `store_knowledge(type="changelog", ...)`
+    - [ ] If you created a **diagram or interaction flow** — save it with `store_knowledge(type="diagram", format="mermaid", ...)`
+    {% if edited_files %}
+
+    ### Uncommitted in the working tree — {{ edited_files | length }} most recently modified
+    <!-- NOT "files you edited". Several sessions share this tree, so this list is the
+         tree's, not yours. Newest-first, so your own work is near the top — but
+         ownership is NOT established here. Check before recording any of it as yours. -->
+    {% for f in edited_files %}
+    - `{{ f }}`
+    {% endfor %}
+    {% endif %}
+    {% if smells_in_area %}
+
+    ### Problems in Edited Area (pre-existing{% if not (smells_filtered_to_edits | default(true)) %}, project-wide worst {{ smells_in_area | length }} of {{ smells_total | default(smells_in_area | length) }}{% endif %})
+    {% for s in smells_in_area %}
+    - {{ s.type }}: {{ s.description }} — consider fixing if it's on your path
+    {% endfor %}
+    {% endif %}
+    {% if problems_not_shown %}
+
+    ### Problems in Edited Area
+    {{ problems_not_shown }} problems stand in the edited area and were not listed here: this agent's channel at the end of a turn holds fewer. brief_me_on(target=<an uncommitted file listed above>, scope="review") lists them.
+    {% endif %}
+
+    ### Final Steps
+    1. Review your changes as a whole — do they form a coherent, complete unit?
+    2. Run tests one more time
+    3. Persist knowledge for future sessions
+    4. If appropriate, suggest a convention to prevent similar issues

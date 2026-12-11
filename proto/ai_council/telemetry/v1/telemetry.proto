@@ -1,0 +1,1200 @@
+syntax = "proto3";
+
+package ai_council.telemetry.v1;
+
+import "ai_council/common/v1/types.proto";
+
+// Telemetry service — operational metrics and analytics for AI Council
+// agent sessions and MCP tool usage. Separate bounded context from
+// state-service; owns its own PostgreSQL logical database `telemetry`.
+//
+// See docs/dev-assist-roadmap.md §2 for full specification.
+service TelemetryService {
+  // --- Ingest path (mcp-server, api-gateway/hook endpoint) ---
+
+  // Batch-ingest MCP tool call events. Fire-and-forget from callers.
+  rpc RecordMcpToolCallBatch(RecordMcpToolCallBatchRequest) returns (RecordMcpToolCallBatchResponse);
+
+  // Record session boundary (start/heartbeat/end). Called by mcp-server
+  // on first event of a new session_id and on heartbeat timeout.
+  rpc RecordSessionBoundary(RecordSessionBoundaryRequest) returns (RecordSessionBoundaryResponse);
+
+  // Record a client-side hook event (file_read, file_edit, session_start,
+  // session_end, user_prompt_length). PII-safe payloads only.
+  rpc RecordClientHookEvent(RecordClientHookEventRequest) returns (RecordClientHookEventResponse);
+
+  // --- Outcome path (orchestrator Temporal workflow) ---
+
+  // Store session outcome (smell delta, convention violations, rework).
+  rpc StoreSessionOutcome(StoreSessionOutcomeRequest) returns (StoreSessionOutcomeResponse);
+
+  // --- GDPR ---
+
+  // Delete all telemetry data for a given user (hot + archived).
+  rpc DeleteUserTelemetry(DeleteUserTelemetryRequest) returns (DeleteUserTelemetryResponse);
+
+  // --- Read path (api-gateway analytics, UI "MCP Live") ---
+
+  // List currently active agent sessions (for UI live view).
+  rpc ListActiveSessions(ListActiveSessionsRequest) returns (ListActiveSessionsResponse);
+
+  // Timeline of a specific session (tool calls + hook events).
+  rpc GetSessionTimeline(GetSessionTimelineRequest) returns (GetSessionTimelineResponse);
+
+  // Funnel from session_start through edit → pre_edit_check → reflection.
+  rpc GetWorkflowFunnel(GetWorkflowFunnelRequest) returns (GetWorkflowFunnelResponse);
+
+  // A/B cohort comparison for a given experiment_id.
+  rpc GetAbComparison(GetAbComparisonRequest) returns (GetAbComparisonResponse);
+
+  // Top-N slowest MCP tools (by p95 latency) over a fixed 24h window.
+  rpc GetSlowestTools(GetSlowestToolsRequest) returns (GetSlowestToolsResponse);
+
+  // Per-tool usage over a window, INCLUDING never-called tools from the
+  // full roster (adoption diagnostics, A4). Zero calls = diagnostic signal.
+  rpc GetToolUsage(GetToolUsageRequest) returns (GetToolUsageResponse);
+
+  // How often the completion checkpoint reached the agent at the end of a turn, and how often it
+  // did not. Both counts, so the question "how often does it work?" has a denominator; an
+  // administrator asking it had nowhere to look but the hook log on the machine it happened on.
+  rpc GetCheckpointOutcomes(GetCheckpointOutcomesRequest)
+      returns (GetCheckpointOutcomesResponse);
+
+  // Maintenance: close agent_session rows whose last_activity_at is
+  // older than the inactivity cutoff. Called every 15 min by the
+  // CloseStaleSessionsWorkflow Temporal schedule.
+  rpc CloseStaleSessions(CloseStaleSessionsRequest) returns (CloseStaleSessionsResponse);
+
+  // Maintenance: fold new delivery events into `knowledge_access` (AM-2.3).
+  // Driven by a Temporal schedule in the orchestrator — telemetry-service owns
+  // this database, so nobody else may write the aggregate (database per service).
+  rpc RollupKnowledgeAccess(RollupKnowledgeAccessRequest)
+      returns (RollupKnowledgeAccessResponse);
+
+  // Read the access aggregate (AM-2.3.b-2). Tenant-scoped like every other read
+  // RPC: the caller states its lens in `scope`, and a caller that cannot resolve
+  // one must refuse rather than send an empty scope — the server answers
+  // INVALID_ARGUMENT, never "everything" (ADR-041 phase 7.4, ADR-065).
+  rpc ListKnowledgeAccess(ListKnowledgeAccessRequest)
+      returns (ListKnowledgeAccessResponse);
+
+  // Maintenance: reconcile the daily search-quality aggregate that feeds the
+  // follow-up metric (AM-4.1 / AF-5). Driven by a Temporal schedule, like the
+  // rollup above, and for the same reason: `mcp_tool_call` is month-partitioned
+  // and the aggregate is the only place this survives the partition being dropped.
+  //
+  // Reconciliation, NOT accumulation — each day is recomputed from raw events and
+  // its rows replaced. So this is idempotent by construction rather than by
+  // watermark arithmetic, and a missed run loses nothing that raw events still
+  // cover.
+  rpc RollupSearchFollowups(RollupSearchFollowupsRequest)
+      returns (RollupSearchFollowupsResponse);
+
+  // Maintenance: drop raw partitions older than the retention window and record
+  // that we did (AF-95). Migration 001 announced this workflow and it was never
+  // written, so nothing has ever removed a partition — while every aggregate
+  // downstream is built on the premise that something does.
+  //
+  // The journal it writes is the load-bearing half. The partition catalogue cannot
+  // say whether a missing month was archived or erased, because
+  // `ensure_monthly_partitions` recreates the previous month on every startup; the
+  // journal can, which is what lets a frozen day say WHY it is frozen.
+  rpc ArchiveOldPartitions(ArchiveOldPartitionsRequest)
+      returns (ArchiveOldPartitionsResponse);
+
+  // --- Outcome orchestration (orchestrator workflow) ---
+
+  // List closed sessions that have no outcome computed yet.
+  // Used by EvaluateSessionOutcomesWorkflow to find work.
+  rpc ListClosedSessionsWithoutOutcome(ListClosedSessionsWithoutOutcomeRequest)
+      returns (ListClosedSessionsWithoutOutcomeResponse);
+
+  // Find file edit events that occurred after a given timestamp for
+  // specific file paths. Used by CheckReworkAfter24hWorkflow.
+  rpc FindFileEditsAfterSession(FindFileEditsAfterSessionRequest)
+      returns (FindFileEditsAfterSessionResponse);
+
+  // Which files a session worked on, already reduced to the set worth citing on a knowledge
+  // entry (AM-10.1). Called by the `knowledge-provenance` hook right after a
+  // `store_knowledge`, so an entry records the code it rests on without the agent having to
+  // remember to say. The CHOICE is made here rather than in the hook: bash cannot be unit
+  // tested, and this policy is the part that decides whether the staleness axis sees an entry
+  // at all.
+  rpc SelectSessionCitedFiles(SelectSessionCitedFilesRequest)
+      returns (SelectSessionCitedFilesResponse);
+
+  // Tie a client (hook) session to its MCP transport session by CO-OBSERVATION of one tool
+  // call. One Claude Code session writes two unrelated `agent_session` rows — hooks file events
+  // under Claude Code's session id, the transport files tool calls under `mcp-session-id` — and
+  // measured across the install they share ZERO ids, so nothing could put a session's tool calls
+  // beside the files it edited. Idempotent: re-observing the same pair updates one row.
+  rpc LinkClientSession(LinkClientSessionRequest) returns (LinkClientSessionResponse);
+
+  // `ListSessionDeliveredKnowledge` lived here until KC-0.1 (2026-09-30). It told
+  // graph-service what a session had been RETURNED, which the redelivery filter read as what
+  // the reader holds; 13 % of it had been shown whole. The filter now reads the reader's own
+  // evidence (`held` on `ConventionsForPathRequest`), and nothing else asked this question.
+}
+
+// --- Shared value objects ---
+
+// Single MCP tool invocation event.
+message McpToolCallEvent {
+  string session_id = 1;
+  string project_id = 2;  // soft-ref, no FK
+  string user_id = 3;     // soft-ref, no FK
+  string tool_name = 4;
+  string client_name = 5;    // claude-code / cursor / custom
+  string client_version = 6;
+  ai_council.common.v1.Timestamp started_at = 7;
+  int32 duration_ms = 8;
+  bool success = 9;
+  string error_type = 10;
+  int32 request_size_bytes = 11;
+  int32 response_size_bytes = 12;
+  int32 estimated_input_tokens = 13;
+  int32 estimated_output_tokens = 14;
+  string args_hash = 15;          // blake2b of serialized args
+  map<string, string> args_fingerprint = 16;  // PII-safe whitelisted fields only
+  map<string, string> feature_flags = 17;     // snapshot of active flags at call time
+  string mcp_profile = 18;        // minimal / dev / review / ops / all
+  repeated string active_modes = 19;  // analyze / review / onboarding / refactor / write
+  string company_id = 20;         // ADR-041 phase 7.4: tenant scope for read-path filtering
+
+  // PII-safe fingerprint of what the call DELIVERED, as opposed to what it was
+  // asked for (AM-2.1). `args_fingerprint` describes the request; without this
+  // nothing downstream can tell a call that returned what the agent needed from
+  // one that returned nothing — which is what the knowledge lifecycle, the
+  // response-budget work and the curator signal all depend on.
+  //
+  // A response carries more dangerous material than a request (knowledge bodies,
+  // file content, code), so the producer accepts only count-, boolean- and
+  // enum-shaped values and drops anything else. Identifiers are deliberately
+  // absent here; the rule for them is decided separately (AM-2.2), because a
+  // knowledge FQN carries no path or branch while a code-entity FQN embeds one.
+  map<string, string> result_fingerprint = 21;
+
+  // Which knowledge/convention entries this call actually delivered (AM-2.2).
+  // Separate from `result_fingerprint` because that map admits only shapes that
+  // cannot carry prose, and an identifier is longer than any such shape.
+  //
+  // Recorded form: `<pid>::<kind>/<type>/h<digest>` — the project and the TYPE
+  // stay readable, the tail is hashed. Both forms of knowledge FQN exist in this
+  // project and one of them is a slug of the entry's TITLE, which is content; the
+  // hash keeps the identity (so accesses can be counted and rejoined by hashing a
+  // candidate) without the content.
+  //
+  // A code-entity FQN and a branch name never appear here at all, in any form:
+  // the formatters strip the project prefix, so a bare `feat/ACME-4412-…` and a
+  // bare `file/repo/…` are the same string shape, and requiring `<pid>::` refuses
+  // both rather than relying on a list of entity kinds that would go stale.
+  repeated string delivered_knowledge = 22;
+
+  // Idempotency key, assigned by the producer when the event is queued (AF-94).
+  //
+  // Required by the retry that stops a telemetry-service restart from costing a whole
+  // batch: an at-least-once transport without a dedup key trades silent LOSS for
+  // silent DUPLICATION, and for a measurement instrument the second lie is no better
+  // than the first. The server inserts ON CONFLICT DO NOTHING against it, so a batch
+  // re-sent after a timeout that had actually committed adds nothing.
+  //
+  // Empty on rows from a producer that predates this field; NULLs do not collide in a
+  // unique index, so those rows keep the old at-most-once behaviour rather than being
+  // refused.
+  string event_id = 23;
+  // Who named the session (`X-AI-Council-Session-Source`), or "absent" when no bridge sent it.
+  // Empty: a producer that predates the field. Splits an unattributed call into its causes.
+  string session_source = 24;
+  // The kind of run the spawner declared (`X-AI-Council-Run-Kind`: interactive / chat / task /
+  // job / smoke, or "unknown"). Empty: not declared. Lets MCP Live show people apart from jobs.
+  string run_kind = 25;
+}
+
+// --- Ingest: RecordMcpToolCallBatch ---
+
+// Events the producer had to throw away, reported so the READER of the aggregate
+// learns the numbers are short (AF-94).
+//
+// The dispatcher used to drop a whole batch on the first flush error and drop new
+// events on queue overflow, incrementing a Prometheus counter and nothing else. That
+// counter is invisible to every surface built on this data: a panel showing "412 calls
+// this week" could not say whether the week had 412 calls or 412 of the 900 that
+// happened. It is the same defect as an empty result indistinguishable from a failure
+// (AM-1.6.b), one layer earlier.
+//
+// `first_at` / `last_at` are the event times of the lost events, not the moment they
+// were given up on, so a window query can tell whether a gap overlaps what it is
+// showing. Both are empty when the loss happened before any event was stamped.
+message IngestGap {
+  string reason = 1;      // queue_full | flush_failed | no_stub | shutdown
+  int64 event_count = 2;
+  ai_council.common.v1.Timestamp first_at = 3;
+  ai_council.common.v1.Timestamp last_at = 4;
+  string company_id = 5;  // ADR-041 phase 7.4: whose events were lost, so the read path can scope them
+}
+
+message RecordMcpToolCallBatchRequest {
+  repeated McpToolCallEvent events = 1;
+
+  // Losses accumulated since the last SUCCESSFUL flush, carried by the next one.
+  //
+  // Piggybacked rather than given its own RPC for the reason AF-5 gave: a second RPC
+  // over the same table would be a second roster to keep in step. The consequence is
+  // stated rather than hidden — a gap is only reported once something gets through, so
+  // a producer killed with -9 while telemetry-service is down takes its gap with it.
+  // Graceful shutdown does not: `stop()` sends an events-less batch carrying gaps.
+  repeated IngestGap gaps = 2;
+}
+
+message RecordMcpToolCallBatchResponse {
+  int32 accepted_count = 1;
+  int32 rejected_count = 2;
+  repeated string rejection_reasons = 3;
+}
+
+// --- Ingest: RecordSessionBoundary ---
+
+enum SessionBoundaryKind {
+  SESSION_BOUNDARY_KIND_UNSPECIFIED = 0;
+  SESSION_BOUNDARY_KIND_START = 1;
+  SESSION_BOUNDARY_KIND_HEARTBEAT = 2;
+  SESSION_BOUNDARY_KIND_END = 3;
+}
+
+message RecordSessionBoundaryRequest {
+  string session_id = 1;
+  string project_id = 2;
+  string user_id = 3;
+  string client_name = 4;
+  SessionBoundaryKind kind = 5;
+  ai_council.common.v1.Timestamp at = 6;
+  string git_head = 7;
+  repeated string git_status = 8;          // porcelain output file names
+  reserved 9;                               // deleted: edited_files — derived from client_hook_event
+  reserved "edited_files";
+  map<string, string> feature_flags = 10;
+  string user_name = 11;               // denormalised from state-service at session start
+  string company_id = 12;              // ADR-041 phase 7.4: tenant scope
+}
+
+message RecordSessionBoundaryResponse {}
+
+// --- Ingest: RecordClientHookEvent ---
+
+enum ClientHookEventType {
+  CLIENT_HOOK_EVENT_TYPE_UNSPECIFIED = 0;
+  CLIENT_HOOK_EVENT_TYPE_FILE_READ = 1;
+  CLIENT_HOOK_EVENT_TYPE_FILE_EDIT = 2;
+  CLIENT_HOOK_EVENT_TYPE_SESSION_START = 3;
+  CLIENT_HOOK_EVENT_TYPE_SESSION_END = 4;
+  CLIENT_HOOK_EVENT_TYPE_USER_PROMPT_LENGTH = 5;
+  // Value 6 was USER_DATA_DELETED — the GDPR cascade's audit row, which now lives in
+  // its own `data_deletion_audit` table (AF-114). It was never client-postable and
+  // has no producer left; reserved rather than reused so a future type cannot inherit
+  // the meaning of historical rows.
+  reserved 6;
+  reserved "CLIENT_HOOK_EVENT_TYPE_USER_DATA_DELETED";
+  // Context (knowledge + conventions) handed to the Read hook (AM-2.3.c). The
+  // hook is the larger delivery channel in normal work, so without this the
+  // access aggregate under-counts exactly what the product exists to deliver.
+  // Emitted by the SERVER at the delivery boundary, not reported by the hook:
+  // the identifier rule (AM-2.2) is Python with tests, and a second copy of it
+  // in bash would drift.
+  CLIENT_HOOK_EVENT_TYPE_KNOWLEDGE_DELIVERED = 7;
+  // What the HOOK did with a delivery, keyed to it by `delivery_id`. The row
+  // above records what the server SENT; this one records which tier each entry
+  // reached in the text the hook handed to the client -- whole body, verbatim
+  // quote, name only, or named nowhere because the channel ran out.
+  //
+  // CLIENT-origin, unlike its neighbour, and the two are not the same claim: a
+  // client may not assert what the SERVER sent (that would inflate the delivery
+  // aggregate the product is measured by), but what the client itself rendered is
+  // a fact only the client holds -- the same standing as FILE_READ above.
+  //
+  // Blind spot, stated where it is read: this reports what the hook RENDERED and
+  // handed over. It cannot see the client evicting the tail of an oversized
+  // `additionalContext` (measured near 10 000 characters), so its whole/quoted
+  // counts are an upper bound on what an agent actually saw.
+  CLIENT_HOOK_EVENT_TYPE_KNOWLEDGE_RENDERED = 8;
+  // A recollection the hook OFFERED: the agent kept naming a subject the base already
+  // has an entry on, and the recall hook said so. The hint reaches the model through
+  // `additionalContext` and nothing else -- the client does not print it to the person,
+  // so without this row the mechanism leaves no trace in Council at all and the operator
+  // cannot tell a working recall from one that never fires.
+  //
+  // CLIENT-origin: what the hook offered is a fact only the hook holds.
+  //
+  // It carries no TERM. The word is one the agent typed in its own reasoning, so it is
+  // project content in the sense this table's contract forbids -- the same reason a
+  // branch name is refused outright rather than hashed. What travels is the entry's
+  // address (tail hashed, like every knowledge identifier here) and counts.
+  //
+  // Blind spot, stated where it is read: this says a recollection was OFFERED, never
+  // that the agent READ the entry. The mechanism's own two limits -- it does not fire
+  // when the subject was named in someone else's vocabulary, and it does not fire when
+  // material was delivered and not adopted -- are limits of the hint, not of this row.
+  CLIENT_HOOK_EVENT_TYPE_KNOWLEDGE_RECALLED = 9;
+  // What happened to the completion checkpoint at the end of a turn: the Stop hook fetched the
+  // checklist, or it did not and said so. BOTH outcomes travel, because a count of misses with
+  // no denominator tells an administrator nothing about how often the checkpoint works.
+  CLIENT_HOOK_EVENT_TYPE_COMPLETION_CHECKPOINT = 10;
+}
+
+message RecordClientHookEventRequest {
+  string session_id = 1;
+  string user_id = 2;
+  ClientHookEventType event_type = 3;
+  ai_council.common.v1.Timestamp occurred_at = 4;
+  // PII-safe fields only. For file events: {"file_path": "..."}.
+  // For user_prompt_length: {"byte_count": "..."}. NEVER raw content.
+  map<string, string> payload = 5;
+  string company_id = 6;  // ADR-041 phase 7.4: tenant scope
+  // Who is working, denormalised. A SESSION_START hook event is what creates
+  // the agent_session row for an interactive client, so whatever identity is
+  // missing here is missing from the session for its whole life. user_id alone
+  // is not enough: the sessions list has a person to name, and a UUID is not a
+  // name — which is why it used to fall back to displaying the CLIENT
+  // ("claude-code") in a column headed User.
+  string user_name = 7;
+}
+
+message RecordClientHookEventResponse {}
+
+// --- Outcome: StoreSessionOutcome ---
+
+message SessionOutcome {
+  string session_id = 1;
+  int32 smells_before = 2;
+  int32 smells_after = 3;
+  int32 smells_introduced = 4;
+  repeated string smells_introduced_fqns = 5;
+  repeated string smells_resolved_fqns = 6;
+  int32 conventions_violated_must = 7;
+  int32 conventions_violated_should = 8;
+  string violations_detail_json = 9;  // serialized JSON, opaque to transport
+  int32 knowledge_entries_created = 10;
+  int32 conventions_created = 11;
+  repeated string files_touched_again_24h = 12;
+  // `optional` for PRESENCE, and that is the whole point: a plain proto3 double cannot be
+  // absent, so "not measured" and "measured, nothing came back" arrive as the same 0.0 —
+  // and 0.0 is the healthiest value this metric can take. Producers send the result of
+  // `ai_council_shared.rework.rework_rate`, which is None when the denominator is empty.
+  optional double rework_rate = 13;
+  // The denominator `rework_rate` was computed over: how many files this session edited.
+  // It travels beside the rate because proto3 cannot send an absent double, and 0.0 is the
+  // HEALTHIEST value the rate can take — so a reader given only the rate cannot tell "no
+  // file came back" from "no file was ever seen". Zero here means the rate is not a number
+  // at all; ask `ai_council_shared.rework.is_measurable` rather than re-deciding locally.
+  // A producer that predates this field sends 0, which reads as "unknown" — the honest
+  // answer for a row whose denominator was never recorded.
+  int32 rework_denominator = 20;
+  int32 total_mcp_calls = 14;
+  int32 unique_tools_used = 15;
+  bool pre_edit_check_performed = 16;
+  int32 reflection_tools_used = 17;
+  int32 reanalysis_duration_ms = 18;
+  ai_council.common.v1.Timestamp measured_at = 19;
+}
+
+message StoreSessionOutcomeRequest {
+  SessionOutcome outcome = 1;
+  // Which SessionOutcome fields this request is WRITING. Empty means all of them.
+  //
+  // Without it a partial writer is indistinguishable from a zeroing one: proto3 scalars
+  // have no presence, so a message carrying only the rework fields also carries
+  // smells_after=0, total_mcp_calls=0 and every other default — and the receiver's upsert
+  // faithfully writes them over what an earlier, complete write had measured. The rework
+  // update runs 24 hours after the outcome is stored, so that is exactly the shape it has.
+  //
+  // Names are the SessionOutcome field names. Unknown names are refused rather than
+  // ignored: a typo here silently drops the field it was meant to write.
+  repeated string write_fields = 2;
+}
+
+message StoreSessionOutcomeResponse {}
+
+// --- GDPR: DeleteUserTelemetry ---
+
+message DeleteUserTelemetryRequest {
+  string user_id = 1;
+  string requested_by_user_id = 2;  // for audit log
+}
+
+message DeleteUserTelemetryResponse {
+  int32 deleted_tool_calls = 1;
+  int32 deleted_sessions = 2;
+  int32 deleted_outcomes = 3;
+  int32 deleted_hook_events = 4;
+}
+
+// --- Read: ListActiveSessions ---
+
+message ActiveSessionSummary {
+  string session_id = 1;
+  string project_id = 2;
+  string user_id = 3;
+  string client_name = 4;
+  ai_council.common.v1.Timestamp started_at = 5;
+  ai_council.common.v1.Timestamp last_activity_at = 6;
+  int32 tool_calls_so_far = 7;
+  int32 edited_files_count = 8;
+  string user_name = 9;
+  // Per-session MCP tool call latency stats (milliseconds). Zero when
+  // the session has no recorded tool calls yet.
+  int32 latency_p50_ms = 10;
+  int32 latency_p95_ms = 11;
+  int32 latency_max_ms = 12;
+
+  // Events known lost whose interval overlaps THIS session's own span (AF-371).
+  // The three latencies and `tool_calls_so_far` are computed from this session's
+  // raw rows, so a lost event lowers the count and moves the percentiles with
+  // nothing on the row saying so. The company-wide figure `GetToolUsage` carries
+  // is the wrong shape here: it would mark every row of a busy tenant alike.
+  int64 dropped_events = 13;
+}
+
+message ListActiveSessionsRequest {
+  string project_id = 1;  // optional filter
+  ai_council.common.v1.Pagination pagination = 2;
+  reserved 3;                 // was `string company_id` — "" meant every tenant
+  reserved "company_id";
+  // ADR-065: which tenant may be read. Unset → the server refuses.
+  ai_council.common.v1.TenantScope scope = 4;
+}
+
+message ListActiveSessionsResponse {
+  repeated ActiveSessionSummary sessions = 1;
+  ai_council.common.v1.PaginatedResponse pagination = 2;
+}
+
+// --- Read: GetSessionTimeline ---
+
+message TimelineEntry {
+  ai_council.common.v1.Timestamp at = 1;
+  string kind = 2;       // "tool_call" / "hook_event" / "boundary"
+  string label = 3;      // tool_name or event_type
+  int32 duration_ms = 4; // 0 for instantaneous events
+  bool success = 5;
+  map<string, string> attributes = 6;
+  // WHICH of those attributes hold hashed entry addresses (ADR-205, amendment
+  // 2026-10-15). The feed turns an address into the entry's name, and it used to
+  // decide which keys to try from a list written in the UI — a list that had already
+  // missed `delivered`, `addressed` and the four render tiers, so those rows kept
+  // showing `knowledge/note/h34e5c…` where a name belongs.
+  //
+  // So the producer says it instead: `ai_council_shared.hook_events` already declares
+  // the identifier keys of every event type, and the row that builds `attributes` is
+  // the one place that knows what it put there. A key added to an event type later
+  // reaches the feed with the data, and nobody has to remember a second list.
+  repeated string address_keys = 7;
+  // This row's place in the feed's order — `(at, source rank, id)`, encoded. A reader hands
+  // it back to ask for the page before or after it, and uses it as the row's identity: `at`
+  // alone is not one, because a hook event and the call it describes share a microsecond.
+  string cursor = 8;
+}
+
+message GetSessionTimelineRequest {
+  string session_id = 1;
+  reserved 2;                 // was `string company_id` — "" meant every tenant
+  reserved "company_id";
+  // ADR-065: the session must belong to the scoped company, or the timeline
+  // comes back empty (cross-company existence hiding). Unset → refusal.
+  ai_council.common.v1.TenantScope scope = 3;
+  // How many rows to return; 0 asks for the producer's own default (200). The producer caps
+  // it (500) — a cap decided by the caller is not a cap.
+  int32 limit = 4;
+  // Page BACKWARDS: the rows nearest before this cursor. Empty with `after` empty asks for
+  // the END of the feed, which is what a reader opening a trail wants first.
+  string before = 5;
+  // Page FORWARD: the rows after this cursor — what an open page polls with, so a feed
+  // already on screen is handed only what is new.
+  string after = 6;
+}
+
+// A hole in a session's feed: events the dispatcher never delivered, positioned
+// where they would have been (AF-371).
+//
+// The interval, not a count, and deliberately NOT folded into `entries`. This is
+// the surface where loss is least visible, because the reader is looking AT the
+// events rather than at a number over them — a sequence with a hole reads exactly
+// like a session that paused. A total in a corner cannot say WHERE it paused;
+// these bounds can. Kept out of `entries` so anything walking the feed still
+// counts only things that happened.
+message TimelineGap {
+  ai_council.common.v1.Timestamp first_at = 1;
+  ai_council.common.v1.Timestamp last_at = 2;
+  int64 event_count = 3;
+  string reason = 4;  // e.g. "flush_failed", "queue_full"
+}
+
+message GetSessionTimelineResponse {
+  string session_id = 1;
+  repeated TimelineEntry entries = 2;
+
+  // Gaps overlapping THIS PAGE's window, oldest first — so a reader can walk entries and
+  // gaps together and draw each break in its place. A gap outside the window arrives with
+  // the page it belongs to; a gap straddling the edge is returned here too (an intersection,
+  // never a containment — AF-371 measured what containment drops).
+  repeated TimelineGap gaps = 3;
+  // Ask `before = older_cursor` for the page before this one. Empty means this page starts
+  // at the session's first row — never "ask again without a cursor", which would answer with
+  // the newest page and read to the caller as success.
+  string older_cursor = 4;
+  // Ask `after = newer_cursor` for the page after this one. Empty means this page ends at
+  // the session's last row, which is what a poll of a live session sees most of the time.
+  string newer_cursor = 5;
+  // Every row of the session, not of this page: a reader shown 200 of 8 658 must be able to
+  // see that, or a bounded read looks exactly like a short session.
+  int64 total_entries = 6;
+}
+
+// --- Read: GetWorkflowFunnel ---
+
+message FunnelStep {
+  string name = 1;         // e.g. "session_start", "first_search", "pre_edit_check", "edit", "reflection", "done"
+  int64 reached_count = 2;
+  double conversion_from_previous = 3;  // 0..1
+}
+
+message GetWorkflowFunnelRequest {
+  string project_id = 1;
+  ai_council.common.v1.Timestamp from = 2;
+  ai_council.common.v1.Timestamp to = 3;
+  string experiment_id = 4;  // optional, filters to experiment cohorts
+  string cohort = 5;         // optional, "A" or "B"
+  reserved 6;                // was `string company_id` — "" meant every tenant
+  reserved "company_id";
+  // ADR-065: which tenant may be read. Unset → the server refuses.
+  ai_council.common.v1.TenantScope scope = 7;
+}
+
+message GetWorkflowFunnelResponse {
+  int64 total_sessions = 1;
+  repeated FunnelStep steps = 2;
+
+  // Events known lost whose interval OVERLAPS this request's range (AF-371).
+  // Every step is a count of sessions that reached it, so a lost event removes a
+  // session from a step it did reach and each conversion is under-reported.
+  //
+  // Not the trailing-window figure `GetToolUsage` carries: the funnel's range comes
+  // from the request and is routinely open at one end, so this is recomputed over the
+  // gap ledger's own `first_at`/`last_at` for exactly this range.
+  //
+  // The sharpest of the coverage numbers, because the weekly report writes these
+  // counts into a knowledge entry: once stored, a figure outlives the query and is
+  // cited with no way back to the window it was measured over.
+  int64 dropped_events = 3;
+}
+
+// --- Read: GetAbComparison ---
+
+message AbCohortStats {
+  string cohort = 1;  // "A" or "B"
+  int64 n = 2;
+  double mean = 3;
+  double median = 4;
+  double ci_low = 5;
+  double ci_high = 6;
+}
+
+message GetAbComparisonRequest {
+  string experiment_id = 1;
+  string metric_name = 2;
+  ai_council.common.v1.Timestamp from = 3;
+  ai_council.common.v1.Timestamp to = 4;
+  reserved 5;                // was `string company_id` — "" meant every tenant
+  reserved "company_id";
+  // ADR-065: which tenant may be read. Unset → the server refuses.
+  ai_council.common.v1.TenantScope scope = 6;
+}
+
+message GetAbComparisonResponse {
+  string experiment_id = 1;
+  string metric_name = 2;
+  AbCohortStats cohort_a = 3;
+  AbCohortStats cohort_b = 4;
+  double test_statistic = 5;
+  double p_value = 6;
+  bool is_significant = 7;
+  string test_method = 8;  // "mann_whitney_u" / "t_test" / "z_test_proportions"
+}
+
+// --- Read: GetSlowestTools ---
+
+message SlowToolEntry {
+  string tool_name = 1;
+  int32 latency_p95_ms = 2;
+  int32 call_count = 3;
+}
+
+message GetCheckpointOutcomesRequest {
+  int32 window_days = 1;   // Default 30.
+  // ADR-065: which tenant may be read. Unset → the server refuses.
+  ai_council.common.v1.TenantScope scope = 2;
+}
+
+message GetCheckpointOutcomesResponse {
+  // Turns whose Stop hook got the checklist, and turns whose hook gave up waiting. Their SUM is
+  // the denominator of the miss rate; a reader must not divide by one of them.
+  int32 delivered = 1;
+  int32 missed = 2;
+  int32 window_days = 3;
+}
+
+message GetToolUsageRequest {
+  string project_id = 1;   // Optional filter.
+  reserved 2;              // was `string company_id` — "" meant every tenant
+  reserved "company_id";
+  int32 window_days = 3;   // Default 30.
+  // ADR-065: which tenant may be read. Unset → the server refuses.
+  ai_council.common.v1.TenantScope scope = 4;
+  // Count only calls of these kinds of run (`McpToolCallEvent.run_kind`): interactive, chat,
+  // task, job, smoke, unknown, and `not_recorded` for a call whose row carries no kind — written
+  // before the column existed, or by a client that declared none. Empty: every call. Any other
+  // value is refused, so a misspelt filter cannot read as "nothing of that kind ran".
+  repeated string run_kinds = 5;
+}
+
+// Calls of one declared kind of run (`GetToolUsageResponse.run_kind_counts`).
+message RunKindCount {
+  string run_kind = 1;  // As stored, or `not_recorded`.
+  int64 calls = 2;
+}
+
+// Hook events of one session (`GetToolUsageResponse.receipt_clock_sessions`).
+message SessionEventCount {
+  string session_id = 1;
+  int64 events = 2;
+}
+
+// Unattributed calls of one (session source, run kind) pair. The pair, not the source alone,
+// names the repair: `absent` from an interactive client is a missing bridge, `absent` from a
+// job is a spawner that did not name its run.
+message UnattributedCallCount {
+  string session_source = 1;  // As stored (`absent`, `none`, …), or `not_recorded`.
+  string run_kind = 2;        // As stored, or `not_recorded`.
+  int64 calls = 3;
+}
+
+message ToolUsageRow {
+  string tool_name = 1;
+  int64 call_count = 2;
+  string last_called_at = 3;  // ISO-8601 or "" when never called.
+
+  // Response quality, from `result_fingerprint` (AM-2.1 / AM-7.2).
+  //
+  // Added here rather than as a new RPC: this is the same per-tool grouping over the same
+  // table and window, so a second aggregation would compute what this one already can, and a
+  // second RPC would give the reader two roster merges to keep in step.
+  //
+  // `measured_count` is the denominator and it is NOT `call_count`: rows written before the
+  // extractor existed carry a NULL fingerprint, and dividing by every call would report those
+  // as healthy. A rate over an unmeasured call is an invention.
+  int64 measured_count = 4;
+  int64 empty_count = 5;      // Answered with nothing.
+  int64 degraded_count = 6;   // Incomplete answer (AM-1.6.b-1's declared degradation).
+  // A call that FAILED, whichever way: a refusal the tool returned as text, or a raise
+  // (`success = false`, recorded with an empty fingerprint). Until 2026-10-21 only the first was
+  // counted, and 663 raised calls of that month's window were on no panel.
+  int64 error_count = 7;
+  int64 raised_count = 15;    // The raises among `error_count` — the tool could not even answer.
+
+  // Field 8 was `corrected_count` — self-corrected LLM answers (AM-7.2). No MCP tool produces
+  // that fact any more: its only source was the stack-guidance model fallback, removed with the
+  // API-key substrate (ADR-072). Self-correction still happens on the host agent substrate and
+  // is reported where it is produced — the document-source and ticket-source run rows. A counter
+  // whose producers are all gone reads 0 forever, which is indistinguishable from "nothing
+  // needed correcting". RESERVED, not reused.
+  reserved 8;
+  reserved "corrected_count";
+
+  // Answers that came back with ZERO entries, from the per-tool extractors that report
+  // `entries`. This is the number an operator actually wants, and it is NOT `empty_count`:
+  // measured on the live table, `empty` fires 0 times in 2 649 measured rows, because a tool
+  // that finds nothing still returns a well-formed envelope — `<search_results total="0"/>` has
+  // characters in it. So `empty` means "answered with no text" (a broken tool) while this means
+  // "answered that there is nothing" (a query that found nothing). Conflating them would hide
+  // the common case behind a counter that never moves.
+  int64 no_results_count = 9;
+
+  // The denominator `no_results_count` must be read against, and it is NOT
+  // `measured_count`: it counts the calls whose fingerprint carries `entries` at all,
+  // i.e. the answers that COULD say whether they found something. A tool whose extractor
+  // reports no count contributes zero to the numerator by construction, so dividing by
+  // every measured call printed a confident `0/N` — "never came back empty" — for
+  // exactly the tools nothing was known about. Zero here means UNMEASURABLE, and the
+  // reader must render that as such rather than as a rate of zero (AF-77).
+  int64 results_measurable_count = 14;
+
+  // Retrieval quality, from the daily search aggregate (AM-4.1 / AF-5). Present only
+  // for the tools that can ASK a question; a fetch by identifier cannot fail to find.
+  //
+  // These come from `search_quality_daily` / `search_followup_daily` rather than from
+  // the raw table the counters above use, because a follow-up is a property of a PAIR
+  // of calls and the aggregate must outlive the partitions it was computed from.
+  //
+  // `searches_eligible` is this metric's own denominator and is again not `call_count`:
+  // it counts searches whose result is KNOWN to be non-empty. `searches_unmeasurable`
+  // counts those with no result fingerprint at all — 3 545 against 380 eligible on the
+  // live corpus, which is why leaving it out let the metric report a confident ~0%.
+  int64 searches_eligible = 10;
+  int64 searches_empty = 11;
+  int64 searches_unmeasurable = 12;
+  int64 followed_up = 13;
+}
+
+// One cell of the follow-up matrix: how often an answer from `first_tool` was chased
+// by a `second_tool` search.
+//
+// The matrix is carried rather than a per-tool total because the live shape is
+// lopsided — 116 of 162 pairs are `list_knowledge -> list_knowledge` — and a single
+// number would have hidden that. The three `disjoint_*` counters are ONE tri-state:
+// results share nothing, share something, or are unknowable because the tool records
+// no identifiers (AM-2.2). That distinction is what settled whether the dominant cell
+// is an agent going elsewhere (82 disjoint) or merely paging (34 overlapping).
+message FollowupPairRow {
+  string first_tool = 1;
+  string second_tool = 2;
+  int64 followups = 3;
+  int64 disjoint_true = 4;
+  int64 disjoint_false = 5;
+  int64 disjoint_unknown = 6;
+}
+
+message GetToolUsageResponse {
+  repeated ToolUsageRow tools = 1;
+  int32 window_days = 2;
+  // Same window and tenant scope as `tools`, ordered by `followups` descending.
+  repeated FollowupPairRow followup_pairs = 3;
+
+  // Whether the follow-up numbers above were computed at all for this request.
+  //
+  // A follow-up is a property of two consecutive calls in a SESSION, and a session is
+  // not owned by a project — an agent may search about several. So the aggregate is
+  // scoped by company and day, never by project, and a request carrying `project_id`
+  // gets no follow-up data rather than company-wide numbers dressed up as the
+  // project's.
+  //
+  // The flag exists because the alternative is zeros, and a zero here is exactly the
+  // failure this metric was built to stop: "no follow-ups" and "never computed" must
+  // not look the same to a reader.
+  bool followups_included = 4;
+
+  // Calls in the window that belong to no session, and the total they are out of.
+  //
+  // Attribution now rests entirely on the spawner naming the run: MCP protocol
+  // revision 2026-07-28 made every request self-contained, so the transport
+  // carries no session and never will again. When a spawner stops setting the
+  // header the telemetry does not fail — it quietly reports work nobody did.
+  // That happened: 100% of calls were attributed on 2026-08-17 and none on
+  // 2026-08-18, and the loss was found a week later by a person looking at a
+  // page. So the share is part of the answer, not a Grafana-only signal.
+  int64 unattributed_calls = 5;
+  int64 total_calls = 6;
+
+  // Calls that never reached this database at all, over the same window and tenant
+  // (AF-94). Sits beside `unattributed_calls` for the same reason: both describe the
+  // COVERAGE of the numbers above, and a count read without its coverage is a
+  // confident answer to a question nobody checked. `total_calls` counts rows that
+  // exist; this counts the ones known to be missing.
+  int64 dropped_events = 7;
+
+  // Days of `search_quality_day` that can no longer be recomputed, because the raw
+  // events behind them are gone (AF-192). The sibling aggregate has reported this
+  // where it is READ since AF-89; this one was stamped by the very same
+  // `_stamp_frozen_days` call and then reported nowhere, so the asymmetry only
+  // became visible once the other side was fixed.
+  //
+  // A follow-up rate over frozen days is correct as of the last reconcile and
+  // unrepairable afterwards. Without the count, a reader comparing two windows
+  // cannot tell that one of them stopped being updated.
+  int32 search_quality_frozen_days = 8;
+
+  // Hook events in this window by which clock stamped them (AF-194). Three counts,
+  // never a ratio, because the denominator is the whole argument: `unstamped` rows
+  // predate the columns and were never asked, so folding them into
+  // `hook_events_receipt_clock` would report a healthy install's hooks as stale.
+  //
+  // `receipt` is the actionable one: the hook sent no time of its own, which means
+  // an install predating the two-axis change. Its normal value is zero.
+  int64 hook_events_client_clock = 9;
+  int64 hook_events_receipt_clock = 10;
+  int64 hook_events_unstamped_clock = 11;
+
+  // Calls in the window per kind of run, over the same window and scope and NOT narrowed by
+  // `run_kinds`: the filter's own counts, so every kind keeps its number while another one is
+  // selected. Rows written before the kind was recorded count under `not_recorded`.
+  repeated RunKindCount run_kind_counts = 12;
+
+  // `unattributed_calls` by cause, within the `run_kinds` selection like the count itself.
+  // Rows written before the source was recorded count under `not_recorded`.
+  repeated UnattributedCallCount unattributed_by_cause = 13;
+
+  // Why `followups_included` is false: `project` (a follow-up spans a session, and a session is
+  // not owned by a project) or `run_kind` (the follow-up aggregate is kept per company and day,
+  // with no kind of run to narrow it by). Empty when follow-ups were included.
+  string followups_withheld_because = 14;
+
+  // Who sent the `hook_events_receipt_clock` events: the busiest few sessions, and how many
+  // sessions sent such events in all. A session id is what tells an old hook install from a
+  // script posting events itself — on 2026-10-21 all 213 such events were the smoke leg's, and
+  // the panel's "reinstall your hooks" was wrong for every one of them.
+  repeated SessionEventCount receipt_clock_sessions = 15;
+  int64 receipt_clock_session_count = 16;
+}
+
+message GetSlowestToolsRequest {
+  string project_id = 1;  // optional filter
+  int32 limit = 2;         // default 5, capped at 20
+  reserved 3;              // was `string company_id` — "" meant every tenant
+  reserved "company_id";
+  // ADR-065: which tenant may be read. Unset → the server refuses.
+  ai_council.common.v1.TenantScope scope = 4;
+}
+
+message GetSlowestToolsResponse {
+  // Tools ordered by p95 latency descending. Window is fixed at 24h.
+  // Tools with fewer than 5 calls in the window are excluded as noise.
+  repeated SlowToolEntry tools = 1;
+
+  // Events known lost over the same 24h window (AF-371). Carried because loss
+  // here does not merely shrink a sample: a tool that lost four calls falls
+  // under the five-call floor and DISAPPEARS from the answer, so the list reads
+  // as "these are the slowest" with the slow tool simply absent. A vanished row
+  // cannot carry its own marker, which is why the figure belongs to the panel.
+  int64 dropped_events = 2;
+}
+
+// --- Maintenance: CloseStaleSessions ---
+
+message CloseStaleSessionsRequest {
+  // Sessions whose last_activity_at is older than this many minutes
+  // become candidates for closure. Defaults to 60 server-side when 0.
+  int32 inactivity_minutes = 1;
+}
+
+message CloseStaleSessionsResponse {
+  int32 closed_count = 1;
+}
+
+message RollupKnowledgeAccessRequest {
+  reserved 1;       // was `int32 batch_size` — a cursor's pagination, and the
+  reserved "batch_size";  // cursor is gone (ADR-066)
+  // How far back a day may be reconciled. Defaults to 400 server-side when 0.
+  // Days older than this keep whatever rows they were last given, which is the
+  // point: once their raw partition is gone the aggregate is all there is.
+  int32 horizon_days = 2;
+}
+
+message ListKnowledgeAccessRequest {
+  reserved 1;       // was `string company_id` — "" meant every tenant
+  reserved "company_id";
+  // Only entries of this project. Empty = every project the tenant filter allows.
+  string project_id = 2;
+  // 0 means EVERY entry the filters allow, capped server-side. It used to mean
+  // "50", so curation — which asks for 0 — scored 50 entries out of 905 and read
+  // the other 855 as having no access history at all (AF-24).
+  int32 limit = 3;
+  // ADR-065: which tenant may be read. Unset → the server refuses.
+  ai_council.common.v1.TenantScope scope = 4;
+  // Also return per-day read counts. Off by default: the retention score needs
+  // them, the most-read panel does not, and they multiply the response by the
+  // width of the window.
+  bool include_days = 5;
+  // Read the per-channel sums — `tool_count`, `hook_count`, the render tiers, `unreportable_hook_count`,
+  // `silent_client_hook_count` — and `days` over the last N UTC days only, today included, and answer
+  // only the entries delivered in them, the window's most delivered first (KR-9: the knowledge-review
+  // queue weighs what agents read lately, not what they read once a year ago). `access_count` and
+  // `last_at` stay LIFETIME, so a reader comparing `access_count` with the sum of `days` sees the
+  // window is partial. 0 — no window: lifetime sums and `days` over the last 90 days, as before the
+  // field existed.
+  int32 window_days = 6;
+}
+
+// One day's reads of one entry. The retention score weighs an access by
+// `1 / days_since`, so a day and a count carry everything it needs — and cover the
+// whole retained history rather than the last twenty timestamps the aggregate used
+// to keep.
+message AccessDay {
+  string day = 1;   // ISO date, UTC.
+  int32 count = 2;
+}
+
+message KnowledgeAccessEntry {
+  // The hashed identifier as stored — `<pid>::knowledge/<type>/h<digest>`. The
+  // caller rejoins it to a title by hashing candidates from the graph; telemetry
+  // has no titles and must not.
+  string fqn = 1;
+  // LIFETIME total, so a caller comparing it with the sum of `days` can see for
+  // itself that the window below is partial.
+  int64 access_count = 2;
+  ai_council.common.v1.Timestamp last_at = 3;
+  // Empty unless `include_days` was set.
+  repeated AccessDay days = 4;
+  // The two channels apart. `access_count` above is their SUM, which cannot say
+  // which one delivers -- and the fields below refine only the hook half, so a
+  // reader without this denominator can only guess what it is dividing by.
+  int64 tool_count = 5;
+  int64 hook_count = 6;
+  // How the hook rendered those deliveries, as REPORTED BY THE HOOK, per tier
+  // (`CLIENT_HOOK_EVENT_TYPE_KNOWLEDGE_RENDERED`). Client-reported, so read them
+  // as the hook's account of itself rather than as the server's record.
+  //
+  // A hook delivery falls into one of THREE buckets, not two, and the reader must
+  // keep them apart:
+  //
+  //   reported      the four tiers below
+  //   unreportable  `unreportable_hook_count` -- older than the first report
+  //   unreported    hook_count minus the other two -- the only evidence of a loss
+  //
+  // So the residual a reader renders is
+  // `hook_count - unreportable_hook_count - (whole + quoted + named + not_shown)`,
+  // and the denominator it divides by is `hook_count - unreportable_hook_count`.
+  // Dividing by `hook_count` files every delivery made before clients could report
+  // as a lost report: measured 2026-09-09 that was 100 % of the live residual.
+  int64 shown_whole = 7;
+  int64 shown_quoted = 8;
+  int64 shown_named = 9;
+  int64 not_shown = 10;
+  // Of `hook_count`, the part that landed on a day older than the first render
+  // report this tenant ever saw. NOT a tier and not a report -- it is the
+  // population that could not answer the question, carried so that the rest of
+  // the residual can mean "a report was owed and did not come".
+  //
+  // Errs by counting a client rollout's silent first days as reportable, which
+  // over-states loss. That direction is deliberate: a false alarm costs a caveat,
+  // a false clean bill costs the finding.
+  int64 unreportable_hook_count = 11;
+  // Of `hook_count`, how much went to a session that reported NOTHING that day.
+  //
+  // The watermark above is tenant-wide and therefore cannot see this: once ONE
+  // session reports, every other session's deliveries become "reportable" and land
+  // in the residual a reader is told means a report went missing. Measured live
+  // 2026-09-09 over days at or after the watermark: 443 of 921 deliveries on
+  // 2026-09-08 came from sessions that said nothing all day, and 0 of 689 on
+  // 2026-09-09 - the zero being the control that this is not a constant.
+  //
+  // Computed by the FOLD, the only place session identity exists: the aggregate is
+  // keyed by (company, fqn, day) and carries no session, so no reader downstream
+  // can recompute it.
+  int64 silent_client_hook_count = 12;
+}
+
+message ListKnowledgeAccessResponse {
+  repeated KnowledgeAccessEntry entries = 1;
+  // The earliest day the aggregate has ever reconciled. This is what lets a reader
+  // tell "never read" from "written before anything was being recorded" — a
+  // distinction the retention score documents and could not previously make,
+  // because the only evidence was whether a row existed (AF-24).
+  ai_council.common.v1.Timestamp collecting_since = 2;
+
+  // Days inside the aggregate that can no longer be recomputed, because the raw
+  // events they were built from are gone (AF-89). Their numbers are frozen: correct
+  // as of the last reconcile and unrepairable afterwards.
+  //
+  // Reported here because this is where the aggregate is READ. The sweep always knew
+  // the count and only ever wrote it to a log line, which is the same as not knowing
+  // it — a reader comparing two weeks has no way to tell that one of them stopped
+  // being updated.
+  int32 frozen_days = 3;
+
+  // Days inside the aggregate whose counts are UNDER-REPORTED because a recorded
+  // ingest gap overlaps them (AF-371). A different loss from `frozen_days`, on the
+  // same data: an event the dispatcher never delivered was never in the raw day
+  // either, so the reconciler counted less than happened and nothing above says so.
+  // A surface can carry a coverage figure and still be blind to another loss.
+  //
+  // DAYS, not events, and that is the only computable answer rather than a coarser
+  // one. `ingest_gap` records how many events were lost and never what KIND they
+  // were, so "how many knowledge reads went missing" cannot be derived from it —
+  // putting the event count here would place a number next to knowledge reads that
+  // is not a count of knowledge reads.
+  //
+  // Unrepairable by construction: a frozen day lost its raw, this one never had it.
+  int32 days_with_lost_events = 4;
+
+  // The earliest day on which ANY client reported what it did with a delivery.
+  // Unset when no client has ever reported here at all — which is a different claim
+  // from "these deliveries predate the first report", and the reader cannot tell the
+  // two apart from `entries` alone: both leave every row with `unreportable_hook_count
+  // == hook_count` and a residual of zero. Unset therefore has to travel, or the
+  // tenant whose reporting channel has NEVER worked renders as the healthiest one on
+  // the page — the same defect `unreportable_hook_count` removed one layer down,
+  // reappearing one layer up.
+  //
+  // Company-scoped, never project-scoped: it answers "has this installation's
+  // reporting channel ever worked", and the day it comes from need not be among the
+  // rows a project filter left in view.
+  //
+  // Both directions of the error are real. Present but wrong-early understates the
+  // loss (deliveries get called unreportable that a client could have reported on);
+  // absent when reports do exist overstates it (a working channel reads as never
+  // installed). The watermark is therefore read from the same aggregate the tiers are
+  // read from, in the same pass, rather than probed separately.
+  ai_council.common.v1.Timestamp reports_since = 5;
+
+  // `entries` lists knowledge addresses only, and `limit` is spent on them (KR-50).
+  // Addresses of any other kind — a project's conventions, mostly — that the same filters
+  // and window allow are counted here instead, over the whole read: how many, and their
+  // lifetime reads. They do not move with `limit`. Before KR-50 the limit was spent first,
+  // and on ai_council the 8 places the panel asks for all went to conventions.
+  int32 not_knowledge_count = 6;
+  int64 not_knowledge_access_count = 7;
+}
+
+message RollupKnowledgeAccessResponse {
+  reserved 3;       // was `int64 watermark` — there is no cursor any more
+  reserved "watermark";
+  int32 events_read = 1;
+  int32 entries_touched = 2;
+  // Days recomputed this pass. Alone it cannot tell a quiet install from a broken
+  // fold, which is why the two counters above stay.
+  int32 days_reconciled = 4;
+
+  // Days recomputed although their fingerprint said nothing had changed — the audit
+  // slice that makes a divergence in the AGGREGATE self-healing (AF-116). Separate
+  // from `days_reconciled` because "5 days changed" and "5 days re-checked" are
+  // different facts, and one hiding inside the other would mask a fold that had
+  // stopped working.
+  int32 days_verified = 5;
+  // Days the sweep deliberately did not touch: their raw events are gone (AF-89), or
+  // they are older than the horizon. Reported so a bounded pass never reads as a
+  // total one.
+  int32 days_frozen_no_raw = 6;
+  int32 days_below_horizon = 7;
+}
+
+message ArchiveOldPartitionsRequest {
+  // Whole months of RAW telemetry to keep. 0 takes the server's configured window.
+  //
+  // The server raises anything shorter than its reconcile horizon rather than
+  // obeying it: retention taking days the aggregates may still recompute would
+  // silently convert "current" into "frozen", and a misconfigured window must not be
+  // able to destroy data the product still counts on.
+  int32 retention_months = 1;
+}
+
+message ArchiveOldPartitionsResponse {
+  int32 partitions_archived = 1;
+  // Rows counted BEFORE the drop. Afterwards there is nothing left to count, and a
+  // pass that removed a million rows must not look like one that removed nothing.
+  int64 rows_dropped = 2;
+  // What the server actually applied, which may be wider than what was asked.
+  int32 retention_months = 3;
+  // Partitions the pass could not archive and deliberately left alone — most often
+  // one created under a different owner, which answers DROP with SQLSTATE 42501
+  // (AF-193). Each is named with its SQLSTATE in the server log.
+  //
+  // It travels because `partitions_archived = 0` cannot distinguish "nothing was
+  // due" from "everything due was refused", and those need opposite responses.
+  int32 partitions_refused = 4;
+}
+
+message RollupSearchFollowupsRequest {
+  // How far back a day may be reconciled. Defaults to 400 server-side when 0.
+  // Days older than this keep whatever rows they were last given, which is the
+  // point: once their raw partition is gone the aggregate is all there is.
+  int32 horizon_days = 1;
+}
+
+message RollupSearchFollowupsResponse {
+  // Days whose raw fingerprint had moved, plus the neighbour each of them drags in
+  // (a day's pairs read three minutes past its own midnight). Settles near zero once
+  // history is backfilled; anything large in steady state means days are failing to
+  // record a ledger row and are being revisited forever.
+  int32 days_reconciled = 1;
+  int32 pairs = 2;
+  int32 eligible = 3;
+  int32 empty = 4;
+  int32 unmeasurable = 5;
+  // The same three as the sibling above, and for the same reasons (AF-90 put this
+  // aggregate on the same engine).
+  int32 days_verified = 6;
+  int32 days_frozen_no_raw = 7;
+  int32 days_below_horizon = 8;
+}
+
+// --- Outcome orchestration messages ---
+
+// Closed session summary returned by ListClosedSessionsWithoutOutcome.
+message ClosedSessionSummary {
+  string session_id = 1;
+  string project_id = 2;
+  string user_id = 3;
+  ai_council.common.v1.Timestamp started_at = 4;
+  ai_council.common.v1.Timestamp ended_at = 5;
+  ai_council.common.v1.Timestamp last_activity_at = 6;
+  repeated string edited_files = 7;
+}
+
+message ListClosedSessionsWithoutOutcomeRequest {
+  int32 max_sessions = 1;  // default 50
+}
+
+message ListClosedSessionsWithoutOutcomeResponse {
+  repeated ClosedSessionSummary sessions = 1;
+}
+
+message FindFileEditsAfterSessionRequest {
+  repeated string file_paths = 1;
+  ai_council.common.v1.Timestamp after = 2;     // check edits after this timestamp
+  ai_council.common.v1.Timestamp before = 3;    // up to this timestamp (after + 24h)
+  string exclude_session_id = 4;                // exclude edits from this session
+}
+
+message FindFileEditsAfterSessionResponse {
+  repeated string files_touched = 1;  // subset of file_paths that were edited
+}
+
+message SelectSessionCitedFilesRequest {
+  // The CLIENT session id — the one the hooks file `client_hook_event` under. Asked for by the
+  // hook, which always knows it: an MCP call carries the same id only when it comes through
+  // the interactive bridge (ADR-090, since 2026-09-09), and a call made any other way — a
+  // curation, a probe — carries a transport id that matches nothing here.
+  string session_id = 1;
+  // Start of the window, exclusive. The caller passes the moment of its PREVIOUS
+  // `store_knowledge` in this session, so each entry cites the work it describes rather than
+  // everything the session ever touched — otherwise a later change to one module marks every
+  // entry of that session suspect. Empty means "since the session started".
+  ai_council.common.v1.Timestamp since = 2;
+  // End of the window, exclusive, so the window cannot drift while the call is in flight.
+  ai_council.common.v1.Timestamp before = 3;
+  // Hard cap on the returned list; the server also clamps it to its own maximum. A claim rests
+  // on the files it names, and a list of thousands is neither readable nor a useful pathspec.
+  int32 limit = 4;
+}
+
+message LinkClientSessionRequest {
+  // Claude Code's own session id, as the hooks know it.
+  string client_session_id = 1;
+  // The MCP tool the hook just observed, e.g. `store_knowledge`. Both channels recorded this
+  // same call, which is what makes the pair identifiable.
+  string tool_name = 2;
+  // When the hook saw it. The server only considers MCP calls at or before this moment: the hook
+  // fires after the tool returns, so a later call is a different event.
+  ai_council.common.v1.Timestamp observed_at = 3;
+}
+
+message LinkClientSessionResponse {
+  bool linked = 1;
+  string mcp_session_id = 2;
+  // Why not, when `linked` is false. An AMBIGUOUS window is the expected refusal — several
+  // agents run side by side, and a wrong link would attribute one agent's edits to another's
+  // entries — so this says which case it was rather than reading as a malfunction.
+  string reason = 3;
+}
+
+message SelectSessionCitedFilesResponse {
+  // Repo-relative paths, ready to use as git pathspecs. Absolute paths are dropped: the hook
+  // records paths relative to the project root, so anything still absolute is a file OUTSIDE
+  // the project (an agent's own notes, a config in $HOME) and git cannot speak about it.
+  repeated string cited_files = 1;
+  // Which channel the list came from: "edited", "read", or "" when there was nothing in the
+  // window. Named rather than inferred, so a reader can tell a research session's citations
+  // from a session that actually changed the code.
+  string source = 2;
+  // What was available before the cap and the choice, so a truncated answer cannot read as a
+  // complete one.
+  int32 edited_available = 3;
+  int32 read_available = 4;
+}

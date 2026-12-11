@@ -1,0 +1,14 @@
+{
+ "hook_event_name": "on_session_start",
+ "tool_name": null,
+ "tool_input": null,
+ "session_id": "local-e6447d91bbcdd4b898ec6b3ea002ac417a6d4afae0cc9a3f31943eae7fe7f158",
+ "cwd": "/opt/hermes-agent",
+ "profile": "default",
+ "extra": {
+  "model": "fake-model",
+  "platform": "cli",
+  "telemetry_schema_version": "hermes.observer.v1",
+  "kanban_task_id": ""
+ }
+}

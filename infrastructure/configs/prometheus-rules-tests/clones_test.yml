@@ -1,0 +1,318 @@
+# Executable gate for the clone-cache alerts. Run every case file in this directory with:
+#
+#   bash scripts/run-tests.sh alerts
+#   uv run pytest tests/unit/test_infrastructure/test_alert_rules_pass_promtool.py
+#
+# Cases live outside ../prometheus-rules because Prometheus loads that directory with a glob
+# and would try to parse a test file as a rule file.
+rule_files:
+  - ../prometheus-rules/clones.yml
+
+evaluation_interval: 1m
+
+tests:
+  # ── BranchMirrorKeepsFallingBehind ──────────────────────────────────────────────────────────
+  #
+  # 1. MEASURED ON PRODUCTION, 2026-09-18 .. 09-21: the forge refused the owner's token for
+  #    big-crm on every hourly pass (36 times in 72 hours, "The project you were looking for could
+  #    not be found"), and only the log said so.
+  - interval: 15m
+    input_series:
+      - series: 'ai_council_branch_mirror_incomplete_passes_total{job="orchestrator",instance="orchestrator:8005",clone="ab000000-0000-4000-8000-00000000000b/big-crm",reason="git_failed"}'
+        values: '0+0.25x60'
+    alert_rule_test:
+      - eval_time: 12h
+        alertname: BranchMirrorKeepsFallingBehind
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              clone: ab000000-0000-4000-8000-00000000000b/big-crm
+              reason: git_failed
+            exp_annotations:
+              summary: "The branch mirror of ab000000-0000-4000-8000-00000000000b/big-crm failed in 12 separate hours of the last 24"
+              description: >-
+                git could not bring this clone's branches up to date with its forge. The exact
+                message is in the orchestrator log, on the line that starts "branch mirror of
+                /clones/ab000000-0000-4000-8000-00000000000b/big-crm". Seen on production: the
+                forge answered "The project you were looking for could not be found or you
+                don't have permission to view it" — the project owner's token no longer sees the
+                repository, or it has moved. Until the mirror succeeds, Council's picture of this
+                repository's branches — the branch sweep, branch review in AI Chat — stays as it
+                was at the last pass that worked. The alert stays for up to 24 hours after the
+                last bad pass.
+
+  # 2. A PASS THAT RAN OUT OF TIME is the other reason, and it is said as itself: nothing is
+  #    broken, the forge or the network is too slow for the pass's allowance.
+  - interval: 15m
+    input_series:
+      - series: 'ai_council_branch_mirror_incomplete_passes_total{job="orchestrator",instance="orchestrator:8005",clone="ac000000-0000-4000-8000-000000000000/huge-crm",reason="out_of_time"}'
+        values: '0x9 1x16 2x16 3x30'
+    alert_rule_test:
+      - eval_time: 16h
+        alertname: BranchMirrorKeepsFallingBehind
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              clone: ac000000-0000-4000-8000-000000000000/huge-crm
+              reason: out_of_time
+            exp_annotations:
+              summary: "The branch mirror of ac000000-0000-4000-8000-000000000000/huge-crm fell behind its forge in 3 separate hours of the last 24"
+              description: >-
+                Every one of those passes ran out of its time with new or moved branches still to
+                fetch. Progress is kept between passes, so a burst of pushes clears by itself
+                within a few of them; one that does not clear means the forge or the network is
+                too slow for the time a pass is allowed (the start_to_close of refresh_branch_refs
+                in orchestrator_service/workflows/sync_branches.py). Until the mirror succeeds,
+                Council's picture of this repository's branches — the branch sweep, branch review
+                in AI Chat — stays as it was at the last pass that worked. The alert stays for up
+                to 24 hours after the last bad pass.
+
+  # 3. THE THRESHOLD'S QUIET SIDE: two bad hours in a day are a burst, not a mirror that stopped.
+  - interval: 15m
+    input_series:
+      - series: 'ai_council_branch_mirror_incomplete_passes_total{job="orchestrator",instance="orchestrator:8005",clone="p/big-crm",reason="git_failed"}'
+        values: '0x9 1x16 2x40'
+    alert_rule_test:
+      - eval_time: 16h
+        alertname: BranchMirrorKeepsFallingBehind
+        exp_alerts: []
+
+  # 4. THE CONTROL: every pass reached the forge and fetched everything. The series exists at 0
+  #    (the orchestrator touches both reasons on every pass), and a rule that fired on the
+  #    series' mere presence would fail here.
+  - interval: 15m
+    input_series:
+      - series: 'ai_council_branch_mirror_incomplete_passes_total{job="orchestrator",instance="orchestrator:8005",clone="p/healthy",reason="git_failed"}'
+        values: '0x60'
+      - series: 'ai_council_branch_mirror_incomplete_passes_total{job="orchestrator",instance="orchestrator:8005",clone="p/healthy",reason="out_of_time"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 12h
+        alertname: BranchMirrorKeepsFallingBehind
+        exp_alerts: []
+
+  # ── ClonesFilesystemFillingUp ───────────────────────────────────────────────────────────────
+  #
+  # 5. THE MEASURED LEAK. Production lost ~300 MB an hour to half-received git packs until the
+  #    disk was full on 2026-09-20. Free space 9 GB at the start, falling steadily: at 10 hours
+  #    6 GB remain, which is 20 hours at that rate — inside the one-day horizon.
+  - interval: 5m
+    input_series:
+      - series: 'ai_council_clones_filesystem_avail_bytes{job="orchestrator",instance="orchestrator:8005"}'
+        values: '9000000000-25000000x200'
+    alert_rule_test:
+      - eval_time: 10h
+        alertname: ClonesFilesystemFillingUp
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: orchestrator
+              instance: orchestrator:8005
+            exp_annotations:
+              summary: "The filesystem holding Council's clones will be full in about 20h 0m 0s"
+              description: >-
+                That is the rate at which its free space has been falling over the last six
+                hours, and it is still falling over the last hour. On a single-host install this
+                is the disk every database lives on: on 2026-09-20 it filled with half-received
+                git packs and stopped all of them. A disk that is merely full does not raise
+                this — only one that keeps filling. What is growing inside the clones: du -sh
+                /clones/*/* in the orchestrator container; anything else on the host is outside
+                what Council measures.
+
+  # 6. THE TREND RULE STAYS A TREND. A disk that stays where it is never raises
+  #    ClonesFilesystemFillingUp, however little is left. Since 2026-10-08 the level rules speak
+  #    for a disk like this one (cases 10-15).
+  - interval: 5m
+    input_series:
+      - series: 'ai_council_clones_filesystem_avail_bytes{job="orchestrator",instance="orchestrator:8005"}'
+        values: '2000000000x200'
+    alert_rule_test:
+      - eval_time: 16h
+        alertname: ClonesFilesystemFillingUp
+        exp_alerts: []
+
+  # 7. ONE LARGE CLONE, THEN NOTHING. A 10 GB step makes the six-hour slope steep for six hours;
+  #    the one-hour window is what keeps it from firing. Checked across the whole step.
+  - interval: 5m
+    input_series:
+      - series: 'ai_council_clones_filesystem_avail_bytes{job="orchestrator",instance="orchestrator:8005"}'
+        values: '30000000000x24 20000000000x150'
+    alert_rule_test:
+      - eval_time: 2h30m
+        alertname: ClonesFilesystemFillingUp
+        exp_alerts: []
+      - eval_time: 3h
+        alertname: ClonesFilesystemFillingUp
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: ClonesFilesystemFillingUp
+        exp_alerts: []
+      - eval_time: 7h
+        alertname: ClonesFilesystemFillingUp
+        exp_alerts: []
+
+  # 8. A SLOW LEAK: the same rate on 50 GB is a week away. Real, but not an emergency, and the
+  #    horizon of this alert is one day.
+  - interval: 5m
+    input_series:
+      - series: 'ai_council_clones_filesystem_avail_bytes{job="orchestrator",instance="orchestrator:8005"}'
+        values: '50000000000-25000000x200'
+    alert_rule_test:
+      - eval_time: 16h
+        alertname: ClonesFilesystemFillingUp
+        exp_alerts: []
+
+  # 9. SPACE COMING BACK. Dividing by a positive slope gives a negative "time to full", which is
+  #    below any horizon — the guard on the direction is what keeps a cleanup from firing.
+  - interval: 5m
+    input_series:
+      - series: 'ai_council_clones_filesystem_avail_bytes{job="orchestrator",instance="orchestrator:8005"}'
+        values: '1000000000+25000000x200'
+    alert_rule_test:
+      - eval_time: 10h
+        alertname: ClonesFilesystemFillingUp
+        exp_alerts: []
+
+  # ── ClonesFilesystemLow / ClonesFilesystemCritical: the level ───────────────────────────────
+  #
+  # 10. THE 2026-10-06 SHAPE. Each deploy pulled 3-9 GiB at once and the disk then sat flat, so
+  #     the trend rule never fired. 9 GiB free of 197 GiB: under the gigabyte floor, warning
+  #     after fifteen minutes, nothing critical.
+  - interval: 1m
+    input_series:
+      - series: 'ai_council_clones_filesystem_avail_bytes{job="orchestrator",instance="orchestrator:8005"}'
+        values: '9663676416x60'
+      - series: 'ai_council_clones_filesystem_size_bytes{job="orchestrator",instance="orchestrator:8005"}'
+        values: '211527139328x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ClonesFilesystemLow
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ClonesFilesystemLow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: orchestrator
+              instance: orchestrator:8005
+            exp_annotations:
+              summary: "Only 9GiB free on the filesystem holding Council's clones"
+              description: >-
+                On a single-host install this is the disk every database writes to. Below 10 GiB
+                the next release's images (up to ~9 GiB) and the hourly branch-overlay working
+                copy (up to ~1.9 GiB) may not fit; below 10 % free a bundled analyzer's
+                Elasticsearch stops and the analyzer with it. What holds the space: docker system
+                df, and du on /var/lib/docker, /var/lib/containerd and the clones directory. A
+                deploy removes release images older than the previous release by itself.
+      - eval_time: 20m
+        alertname: ClonesFilesystemCritical
+        exp_alerts: []
+
+  # 11. THE DATABASES' EDGE. 3 GiB left: critical after five minutes.
+  - interval: 1m
+    input_series:
+      - series: 'ai_council_clones_filesystem_avail_bytes{job="orchestrator",instance="orchestrator:8005"}'
+        values: '3221225472x60'
+      - series: 'ai_council_clones_filesystem_size_bytes{job="orchestrator",instance="orchestrator:8005"}'
+        values: '211527139328x60'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ClonesFilesystemCritical
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ClonesFilesystemCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: orchestrator
+              instance: orchestrator:8005
+            exp_annotations:
+              summary: "3GiB free on the filesystem holding Council's clones — the databases are about to stop"
+              description: >-
+                Neo4j, PostgreSQL and Qdrant stop when they cannot write: on 2026-10-06 Neo4j
+                went into "critical error, needs to be restarted" and the gateway answered 503
+                for four and a half hours. What holds the space: docker system df. Release images
+                older than the previous release can go (docker rmi); volumes that hold data must
+                not (never docker volume prune).
+
+  # 12. THE FRACTION. 20 GiB of 197 GiB is 10.2 %: plenty of gigabytes, yet past the 12 % floor
+  #     and close to where SonarQube's Elasticsearch gives up. The warning fires on the
+  #     fraction alone.
+  - interval: 1m
+    input_series:
+      - series: 'ai_council_clones_filesystem_avail_bytes{job="orchestrator",instance="orchestrator:8005"}'
+        values: '21474836480x60'
+      - series: 'ai_council_clones_filesystem_size_bytes{job="orchestrator",instance="orchestrator:8005"}'
+        values: '211527139328x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ClonesFilesystemLow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: orchestrator
+              instance: orchestrator:8005
+            exp_annotations:
+              summary: "Only 20GiB free on the filesystem holding Council's clones"
+              description: >-
+                On a single-host install this is the disk every database writes to. Below 10 GiB
+                the next release's images (up to ~9 GiB) and the hourly branch-overlay working
+                copy (up to ~1.9 GiB) may not fit; below 10 % free a bundled analyzer's
+                Elasticsearch stops and the analyzer with it. What holds the space: docker system
+                df, and du on /var/lib/docker, /var/lib/containerd and the clones directory. A
+                deploy removes release images older than the previous release by itself.
+
+  # 13. CONTROL: production after the 2026-10-06 cleanup, 44 GiB of 197 GiB (22 %). Nothing.
+  - interval: 1m
+    input_series:
+      - series: 'ai_council_clones_filesystem_avail_bytes{job="orchestrator",instance="orchestrator:8005"}'
+        values: '47244640256x60'
+      - series: 'ai_council_clones_filesystem_size_bytes{job="orchestrator",instance="orchestrator:8005"}'
+        values: '211527139328x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ClonesFilesystemLow
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: ClonesFilesystemCritical
+        exp_alerts: []
+
+  # 14. AN ORCHESTRATOR ONE RELEASE BEHIND exports no size: the gigabyte floor still holds.
+  - interval: 1m
+    input_series:
+      - series: 'ai_council_clones_filesystem_avail_bytes{job="orchestrator",instance="orchestrator:8005"}'
+        values: '9663676416x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ClonesFilesystemLow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: orchestrator
+              instance: orchestrator:8005
+            exp_annotations:
+              summary: "Only 9GiB free on the filesystem holding Council's clones"
+              description: >-
+                On a single-host install this is the disk every database writes to. Below 10 GiB
+                the next release's images (up to ~9 GiB) and the hourly branch-overlay working
+                copy (up to ~1.9 GiB) may not fit; below 10 % free a bundled analyzer's
+                Elasticsearch stops and the analyzer with it. What holds the space: docker system
+                df, and du on /var/lib/docker, /var/lib/containerd and the clones directory. A
+                deploy removes release images older than the previous release by itself.
+
+  # 15. A BLINK. Under the floor from minute 11 to 16 while a working copy is written, then
+  #     back: the warning waits fifteen minutes and stays quiet. Judged at the last minute of
+  #     the dip, where a shorter `for` would already fire, and again after it.
+  - interval: 1m
+    input_series:
+      - series: 'ai_council_clones_filesystem_avail_bytes{job="orchestrator",instance="orchestrator:8005"}'
+        values: '30000000000x10 9663676416x5 30000000000x45'
+      - series: 'ai_council_clones_filesystem_size_bytes{job="orchestrator",instance="orchestrator:8005"}'
+        values: '211527139328x60'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: ClonesFilesystemLow
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: ClonesFilesystemLow
+        exp_alerts: []

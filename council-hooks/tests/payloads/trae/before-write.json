@@ -1,0 +1,15 @@
+{
+ "session_id": "0d4c5f8e-trae-session-from-the-docs",
+ "cwd": "/work/cwd",
+ "workspace_roots": [
+  "/work/cwd"
+ ],
+ "hook_event_name": "PreToolUse",
+ "tool_use_id": "toolcall-2",
+ "tool_name": "Write",
+ "llm_tool_name": "Write",
+ "tool_input": {
+  "file_path": "/work/cwd/new.txt",
+  "content": "one\n"
+ }
+}

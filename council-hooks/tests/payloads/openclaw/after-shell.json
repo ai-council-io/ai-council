@@ -1,0 +1,32 @@
+{
+ "hook_event_name": "after_tool_call",
+ "session_id": "fix1",
+ "cwd": "/work",
+ "event": {
+  "toolName": "exec",
+  "params": {
+   "command": "echo probe-shell > shell.txt && cat shell.txt"
+  },
+  "runId": "7dc8764c-0e16-48d5-b1e2-d0917c31aa27",
+  "toolCallId": "call_0",
+  "result": {
+   "content": [
+    {
+     "type": "text",
+     "text": "probe-shell"
+    }
+   ],
+   "details": {
+    "status": "completed",
+    "exitCode": 0,
+    "exitSignal": null,
+    "exitReason": "exit",
+    "durationMs": 126,
+    "aggregated": "probe-shell\n",
+    "noOutputTimedOut": false,
+    "cwd": "/work"
+   }
+  },
+  "durationMs": 918
+ }
+}

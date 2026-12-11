@@ -1,0 +1,15 @@
+{
+  "hook_event_name": "PostToolUse",
+  "session_id": "00000000-0000-4000-8000-000000000209",
+  "timestamp": "2026-12-02T06:11:20.167Z",
+  "cwd": "/work/cwd",
+  "tool_use_id": "call_1",
+  "tool_name": "Read",
+  "tool_input": {
+    "path": "hello.txt"
+  },
+  "tool_result": {
+    "result_type": "success",
+    "text_result_for_llm": "hello\n"
+  }
+}

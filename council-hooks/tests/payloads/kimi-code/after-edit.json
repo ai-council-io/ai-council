@@ -1,0 +1,14 @@
+{
+ "hook_event_name": "PostToolUse",
+ "session_id": "session_eed2eaf1-2b4b-4840-a6be-2a1834def193",
+ "cwd": "/work/cwd",
+ "client_type": "kimi_code_cli",
+ "tool_name": "Edit",
+ "tool_input": {
+  "path": "a.txt",
+  "old_string": "one",
+  "new_string": "two"
+ },
+ "tool_call_id": "call_2",
+ "tool_output": "Replaced 1 occurrence in a.txt"
+}

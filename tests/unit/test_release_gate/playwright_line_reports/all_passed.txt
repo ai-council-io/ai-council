@@ -1,0 +1,22 @@
+
+Running 7 tests using 1 worker
+
+[1A[2K[1/7] [knowledge-search] › e2e/knowledge-search.spec.ts:282:3 › The knowledge page: the server answers the search, and an entry is a link › a query the old substring filter could not answer returns rows
+[1A[2K[knowledge-search] › e2e/knowledge-search.spec.ts:282:3 › The knowledge page: the server answers the search, and an entry is a link › a query the old substring filter could not answer returns rows
+subject: {"projectId":"17c639bd-ad74-4c38-b552-9ec2e1e8b123","term":"cfg","beyondSubstring":"Knowledge search probe 2879669-1792933293: the config loader reads the environment first","entryFqn":"17c639bd-ad74-4c38-b552-9ec2e1e8b123::knowledge/note/76092e07818d4bc1b5b4616eead4ad8a","entryTitle":"Knowledge search probe 2879669-1792933293: the config loader reads the environment first","vanishes":"Knowledge search probe 2879669-1792933293: a long branch list keeps the header on screen","explained":"disk cleanup","hasBranchPicker":true}
+
+[1A[2Kexamined: 'cfg' reached "Knowledge search probe 2879669-1792933293: the config loader reads the environme" — a title the typed string is absent from
+
+[1A[2K[2/7] [knowledge-search] › e2e/knowledge-search.spec.ts:310:3 › The knowledge page: the server answers the search, and an entry is a link › an empty page says why, in the server’s words
+[1A[2K[3/7] [knowledge-search] › e2e/knowledge-search.spec.ts:342:3 › The knowledge page: the server answers the search, and an entry is a link › the notice is silent on a page nobody searched (control)
+[1A[2K[4/7] [knowledge-search] › e2e/knowledge-search.spec.ts:347:3 › The knowledge page: the server answers the search, and an entry is a link › nothing the search draws lands outside its clipping box
+[1A[2K[knowledge-search] › e2e/knowledge-search.spec.ts:347:3 › The knowledge page: the server answers the search, and an entry is a link › nothing the search draws lands outside its clipping box
+examined 258 rendered elements, 0 drawn out of reach
+
+[1A[2K[5/7] [knowledge-search] › e2e/knowledge-search.spec.ts:360:3 › The knowledge page: the server answers the search, and an entry is a link › a branch name wider than the window cannot widen the picker (control)
+[1A[2K[knowledge-search] › e2e/knowledge-search.spec.ts:360:3 › The knowledge page: the server answers the search, and an entry is a link › a branch name wider than the window cannot widen the picker (control)
+long branch name on screen — examined 349 rendered elements, 0 drawn out of reach
+
+[1A[2K[6/7] [knowledge-search] › e2e/knowledge-search.spec.ts:424:3 › The knowledge page: the server answers the search, and an entry is a link › an entry is a link: its address opens it, and opening one writes the address
+[1A[2K[7/7] [knowledge-search] › e2e/knowledge-search.spec.ts:462:3 › The knowledge page: the server answers the search, and an entry is a link › a link the server refuses says so instead of leaving an empty panel
+[1A[2K  7 passed (12.6s)

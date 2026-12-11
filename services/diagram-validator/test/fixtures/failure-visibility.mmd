@@ -1,0 +1,58 @@
+%% Two paths share ONE probe: probe_sonarqube() — unauthenticated GET /api/system/status,
+%% never raises, every non-UP message points at docs/troubleshooting.md §32 (and §33).
+%% Path A (on demand): the operator presses "Test connection".
+%% Path B (during an analysis): pre-flight in scan AND pull; failures are COLLECTED,
+%% never swallowed, so a dead source ends the job visibly degraded — never green.
+%%
+%% CONTRACT — do not "fix" this into a status match:
+%%   the JOB ROW is persisted as the LITERAL status "completed" with a non-empty
+%%   error_message. "completed_with_errors" exists ONLY on the NATS event and the
+%%   workflow output; it NEVER arrives from the backend as a job status.
+%%   The only correct UI key is (status === 'COMPLETED' && error_message).
+flowchart TB
+    PROBE["probe_sonarqube()<br/>ai_council_plugins.providers.sonarqube_status<br/><br/>GET /api/system/status (no auth)<br/>NEVER raises<br/>UP · STARTING · RESTARTING · DOWN<br/>DB_MIGRATION_NEEDED · DB_MIGRATION_RUNNING<br/>+ synthetic UNREACHABLE · NOT_SONARQUBE<br/>every non-UP msg → docs/troubleshooting.md §32"]
+    SQ[("SonarQube<br/>image: sonarqube:community — floating tag, NOT pinned<br/>ANY container recreation can upgrade it → DB_MIGRATION_NEEDED<br/>migration OK but disk past the ES high watermark → exits 0 → UNREACHABLE (§33)")]
+    PROBE -->|"HTTP"| SQ
+
+    subgraph A ["Path A — Test connection (on demand)"]
+        direction TB
+        UI_SRC["AnalysisSourcesPage.tsx<br/>Test-connection button + live status badge<br/>(replaced the fake 'Connected' = row-exists badge)"]
+        GW["api-gateway (thin proxy)<br/>POST /api/v1/admin/analysis-sources/{source_id}/test<br/>routes/analysis_sources_admin.py"]
+        AW_R["analysis-worker (owns the domain)<br/>POST /analysis-source-connections/{source_id}/test<br/>routes/analysis_sources.py — provider→probe registry"]
+        UI_SRC --> GW --> AW_R
+    end
+    AW_R --> PROBE
+
+    subgraph B ["Path B — during an analysis run"]
+        direction TB
+        SCAN["scan-service · activities/sonarqube_scan.py<br/>PRE-FLIGHT before the clone<br/>(one place covers cli · dotnet · dotnet-fw)"]
+        PULL["analysis-worker · activities/external_analysis.py<br/>_pull_sonarqube — pre-flight before the pull"]
+        TEMP{{"Temporal — activity fails<br/>with the actionable message"}}
+        ORCH["orchestrator · workflows/analyze_project.py<br/>_scan_and_pull_source() → list[str]<br/>RETURNS errors (was: except Exception → log.warning)<br/>CancelledError re-raised, never collected<br/>replay-safe: no activity command added or reordered"]
+        ERRS["workflow errors[] — folded in at both call sites<br/>(reuses the vectorization-failure precedent)"]
+        SPLIT{"analyze_project.py:716<br/>status = 'completed' if not errors<br/>else 'completed_with_errors'"}
+        JOB[("JOB ROW (state-service / PG)<br/>status = 'completed' — the LITERAL string<br/>error_message = '; '.join(errors) + §32/§33 pointer<br/>⚠ 'completed_with_errors' is NEVER persisted here")]
+        EVT>"NATS event + AnalyzeProjectOutput<br/>status = 'completed_with_errors'<br/>(the ONLY places that string exists)"]
+        SCAN --> TEMP
+        PULL --> TEMP
+        TEMP --> ORCH --> ERRS --> SPLIT
+        SPLIT -->|"_update_progress(job_id, 'completed', …, '; '.join(errors))"| JOB
+        SPLIT -->|"publish_event / workflow return"| EVT
+    end
+    SCAN -.->|"asks first"| PROBE
+    PULL -.->|"asks first"| PROBE
+
+    subgraph UI ["The three UI surfaces — one source of truth"]
+        direction TB
+        JS["analysis/lib/job-status.ts — the ONLY correct key:<br/>hasWarnings(job) = status === 'COMPLETED' && error_message<br/>COMPLETED_WITH_WARNINGS is a UI-ONLY tone; there is NO<br/>such backend status to match on<br/>(ProjectDetailPage had a DUPLICATE status map — that is how<br/>one surface stayed green while another went amber)"]
+        P1["AnalysisProgressPage.tsx<br/>amber 'Completed with warnings' /<br/>'This run is incomplete' panel + message"]
+        P2["AnalysisHistory.tsx<br/>'warnings' badge + message"]
+        P3["ProjectDetailPage.tsx<br/>compact 'Recent Analysis' list"]
+        JS --- P1
+        JS --- P2
+        JS --- P3
+    end
+    JOB --> UI
+
+    HC["docker-compose.sonarqube.yml<br/>healthcheck gates on \"status\":\"UP\"<br/>→ a parked server no longer shows 'Up' in docker ps"]
+    SQ -.-> HC

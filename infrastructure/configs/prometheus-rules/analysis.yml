@@ -1,0 +1,147 @@
+# Alerts for "an analysis stopped and nobody was told".
+#
+# The first rules in this install, and they exist because of a measured failure:
+# on 2026-08-18 seven analyses froze one step from the end and stayed that way
+# for three days. Everything needed to notice was already there — the job row,
+# the orchestrator log, a Temporal UI — and all of it was PULL. The outage was
+# found by a person opening a page for an unrelated reason.
+#
+# The reconciliation sweep (every 600s) now turns each of these conditions into a
+# number on the orchestrator's /metrics, which Prometheus already scrapes. These
+# rules are what makes a number say something.
+groups:
+  - name: analysis-liveness
+    interval: 1m
+    rules:
+      # The 2026-08-18 signature exactly: a workflow that is alive, retrying its
+      # workflow task forever, unable to progress and unable to report. One
+      # occurrence is worth waking up for, because it is never transient — a
+      # workflow task that has failed five times in a row is waiting for a code
+      # fix, not for luck.
+      - alert: AnalysisStalled
+        expr: increase(ai_council_analysis_jobs_reconciled_total{outcome="stalled"}[15m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "An analysis is stuck: its workflow cannot progress or report"
+          description: >-
+            The reconciliation sweep closed at least one job whose workflow was
+            RUNNING but had failed its workflow task repeatedly. Read the row's
+            error_message for the cause, and the orchestrator log for
+            'Failed activation'. This does not self-heal without a deploy.
+
+      # The sweep could not judge a row — Temporal or a project queue would not
+      # answer. This is the dangerous silence: a blind sweep writes nothing and
+      # looks exactly like a sweep with nothing to do, so without this rule the
+      # detector can fail in the same invisible way as the thing it detects.
+      - alert: AnalysisReconciliationBlind
+        expr: increase(ai_council_analysis_jobs_reconcile_blind_total[30m]) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The analysis reconciliation sweep is running blind"
+          description: >-
+            Rows were left unjudged ({{ $labels.reason }}) because there was no
+            evidence to act on. Sustained, it means the sweep is no longer a
+            detector: check Temporal reachability and whether a project queue
+            workflow is zombied.
+
+      # Analyses ending silently is not by itself an emergency — an orphan row is
+      # exactly what the sweep is for. A STEADY stream of them is: something is
+      # killing analyses upstream and the sweep is only cleaning up after it.
+      - alert: AnalysesEndingSilently
+        expr: increase(ai_council_analysis_jobs_reconciled_total{outcome="reaped"}[1h]) > 5
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Analyses keep ending without reporting their outcome"
+          description: >-
+            More than five job rows in an hour were closed because their workflow
+            had vanished or ended without stamping a status. Look for worker
+            restarts, execution timeouts, or a deploy that zombified in-flight
+            workflows (ADR-047).
+
+      # Nobody sees a backlog from a single row. A number that climbs and does not
+      # come back down means analyses are piling up faster than they finish.
+      - alert: AnalysisBacklogGrowing
+        expr: ai_council_analysis_jobs_open_beyond_floor > 10
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Analysis rows are piling up past the reconciliation floor"
+          description: >-
+            {{ $value }} analyses have been open longer than the sweep's age
+            floor for half an hour. Either the queue is saturated or runs are
+            starting faster than they complete.
+
+      # The detector itself. If the sweep stops running, every alert above goes
+      # quiet — which reads identically to "everything is fine".
+      #
+      # This was `absent(ai_council_analysis_jobs_open_beyond_floor)` until
+      # 2026-09-10, and the comment above it already said what was meant: "a
+      # gauge that is never refreshed". `absent()` does not ask that. It asks
+      # whether the SERIES is missing, and a Gauge that a live orchestrator owns
+      # is exported with its last value on every scrape, forever. The two
+      # questions coincide only when the whole process dies — which `ServiceDown`
+      # already covers.
+      #
+      # Measured cost: the `analysis-job-reconciliation` schedule stopped firing
+      # on 2026-08-22 (its Temporal timer task was lost and the scheduler
+      # workflow never re-armed) and was not noticed until 2026-09-10. The series
+      # this alert watched carried thousands of samples a day right through:
+      #
+      #   count_over_time(ai_council_analysis_jobs_open_beyond_floor[1d])
+      #     2026-08-27  5750    2026-09-04  2935    2026-09-10  5759
+      #
+      # Nineteen days in which the alert was structurally incapable of firing.
+      #
+      # So the predicate now reads a TIMESTAMP the sweep stamps on every
+      # completed pass, and asks how old it is. `absent()` survives as the second
+      # disjunct because it remains the right question for the one case staleness
+      # cannot express: a target that stopped being scraped exports no timestamp
+      # to be stale.
+      #
+      # `for: 15m` is one sweep interval (600 s) plus five minutes, and the extra is
+      # not slack. A restarted orchestrator's gauge starts at 0, so the alert goes
+      # pending at once, and only the new process's first pass can clear it — that
+      # pass has to FINISH and be SCRAPED before `for` runs out. It was `for: 10m`,
+      # equal to the interval, which a restart landing right after a pass loses by
+      # the pass's own duration. Measured on the local stand 2026-09-15: a restart
+      # 86 s after a slot went pending at 14:42:30 and was cleared by the 14:50 pass
+      # 2.5 min before it would have fired. The price of the margin: a sweep that has
+      # really stopped is reported 45 min after its last pass instead of 40.
+      #
+      # The staleness is taken over the `max` of every series, not per series.
+      # Measured on production 2026-09-15: the gauge was declared in a module
+      # every service imports, so ten services exported it at 0 beside the
+      # orchestrator's real stamp, and a per-series predicate raised ten warnings
+      # while the sweep had reported 238 s earlier. The gauge now lives in the
+      # orchestrator, but `max` is the question the alert asks regardless: Temporal
+      # hands the sweep to ONE worker, so with two replicas the other one's gauge
+      # stays at 0 for its whole life. "Did a sweep finish" — not "did every
+      # process sweep".
+      #
+      # Held by infrastructure/configs/prometheus-rules-tests/analysis_liveness_test.yml
+      # (promtool): the present-but-frozen gauge of 2026-08-22, a control where
+      # the sweep is alive, the absent target, the production shape of
+      # 2026-09-15, two replicas, and a restart right after a pass.
+      - alert: AnalysisReconciliationNotRunning
+        expr: >-
+          (time() - max(ai_council_analysis_jobs_reconcile_last_success_timestamp_seconds) > 1800)
+          or absent(ai_council_analysis_jobs_reconcile_last_success_timestamp_seconds)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The analysis reconciliation sweep has not reported in 30m"
+          description: >-
+            No sweep has published a successful result for over 30 minutes.
+            Either the schedule (analysis-job-reconciliation) has stopped
+            firing, or the orchestrator is not running it — in both cases a
+            stuck analysis is invisible again. A present-but-frozen gauge is
+            what this looks like from outside, so do not read the other
+            analysis panels as healthy.

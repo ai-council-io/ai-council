@@ -1,0 +1,148 @@
+# "Council's clone cache went wrong, and only a log said so."
+#
+# 2026-09-20: the production disk filled with 171 half-received git packs (36 GB) left in one
+# clone by a branch-mirror fetch that Temporal cancelled every hour, and every database on the
+# host stopped. ADR-115 fixed the cause. These rules are for the next cause, whatever it is.
+#
+# Both metrics come from the orchestrator, which owns /clones (orchestrator_service/metrics.py).
+#
+# A TREND AND A LEVEL. On 2026-09-21 the owner chose a trend only, so a full disk that stays full
+# would raise nothing. 2026-10-06 showed what that misses: every deploy pulled 3-9 GiB of images in
+# one step and the disk then sat flat, so ClonesFilesystemFillingUp never fired, and Neo4j stopped
+# on ENOSPC (knowledge/note/67d0119eb6a744f4b607b09ca836df30). On 2026-10-08 the owner reversed it:
+# ClonesFilesystemLow and ClonesFilesystemCritical read the level (ADR-115, amendment of that day).
+#
+# WHAT THESE RULES DO NOT SEE, first, because a quiet page will be read as a healthy one:
+#   * the rest of the host: free space is measured on the filesystem holding /clones. On a
+#     single-host install that is the disk the databases live on; where docker's data or the
+#     databases sit on another filesystem, that one is not watched by anything here;
+#   * WHAT holds the space: the level rules say how little is left, not who took it — that is
+#     `docker system df` and `du` on the host;
+#   * a local-provider repository's branches: there is no mirror for them, since they are read
+#     straight from the user's own checkout;
+#   * the WORDS git failed with: they do not fit a label, and they are in the orchestrator log on
+#     the line `branch mirror of <path>: ...`.
+groups:
+  - name: clone-cache
+    interval: 1m
+    rules:
+      # Three separate hours of a day, the same shape as WorkflowKeepsFailing: a forge that
+      # blinks once is not a mirror that stopped. The counter counts PASSES that left the clone
+      # behind its forge, by why — `git_failed` (listing or a fetch failed) or `out_of_time`
+      # (the allowance ran out with branches still to fetch; progress is kept, so a burst
+      # clears by itself).
+      #
+      # Measured on production before the metric existed (orchestrator log, 72 h to
+      # 2026-09-21): big-crm — "The project you were looking for could not be found" on 36
+      # passes; cowork-gitlab-connector — "Read-only file system" on 38, which was a defect
+      # (a local repository mirrored through its symlink into the read-only /projects) and is
+      # fixed with this rule, so it does not fire here.
+      #
+      # A counter rather than a "heads behind" gauge: a gauge keeps the last value of a
+      # repository that was removed from its project, and would hold this alert until the
+      # orchestrator restarts. A removed repository's counter simply stops growing.
+      - alert: BranchMirrorKeepsFallingBehind
+        expr: >-
+          count_over_time(
+            (
+              sum by (clone, reason) (
+                increase(ai_council_branch_mirror_incomplete_passes_total[1h])
+              ) > 0
+            )[24h:1h]
+          ) >= 3
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            The branch mirror of {{ $labels.clone }} {{ if eq $labels.reason "git_failed" }}failed{{ else }}fell
+            behind its forge{{ end }} in {{ $value }} separate hours of the last 24
+          description: >-
+            {{ if eq $labels.reason "git_failed" }}git could not bring this clone's branches up to
+            date with its forge. The exact message is in the orchestrator log, on the line that
+            starts "branch mirror of /clones/{{ $labels.clone }}". Seen on production: the forge
+            answered "The project you were looking for could not be found or you don't have
+            permission to view it" — the project owner's token no longer sees the repository, or
+            it has moved.{{ else }}Every one of those passes ran out of its time with new or moved
+            branches still to fetch. Progress is kept between passes, so a burst of pushes clears
+            by itself within a few of them; one that does not clear means the forge or the network
+            is too slow for the time a pass is allowed (the start_to_close of refresh_branch_refs
+            in orchestrator_service/workflows/sync_branches.py).{{ end }} Until the mirror
+            succeeds, Council's picture of this repository's branches — the branch sweep, branch
+            review in AI Chat — stays as it was at the last pass that worked. The alert stays for
+            up to 24 hours after the last bad pass.
+
+      # The trend half (the level half is below). Time to full at the six-hour rate must be
+      # under a day, AND the last hour must still be falling: one large clone is a step that
+      # keeps the six-hour slope steep for six hours, while the one-hour window is flat again
+      # an hour after it — `for: 1h` then never completes. The value is the time left.
+      #
+      # At the 2026-09-20 rate (~300 MB an hour) this fires with ~7 GB still free, a day before
+      # the disk is full; that leak ran for days before it got there.
+      - alert: ClonesFilesystemFillingUp
+        expr: >-
+          (
+            ai_council_clones_filesystem_avail_bytes
+              / -deriv(ai_council_clones_filesystem_avail_bytes[6h])
+            < 86400
+          )
+          and deriv(ai_council_clones_filesystem_avail_bytes[6h]) < 0
+          and deriv(ai_council_clones_filesystem_avail_bytes[1h]) < 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "The filesystem holding Council's clones will be full in about {{ $value | humanizeDuration }}"
+          description: >-
+            That is the rate at which its free space has been falling over the last six hours,
+            and it is still falling over the last hour. On a single-host install this is the disk
+            every database lives on: on 2026-09-20 it filled with half-received git packs and
+            stopped all of them. A disk that is merely full does not raise this — only one that
+            keeps filling. What is growing inside the clones: du -sh /clones/*/* in the
+            orchestrator container; anything else on the host is outside what Council measures.
+
+      # The level half. Two floors, and the warning takes whichever is crossed first:
+      #   * 10 GiB — what the next deploy pulls (3-9 GiB of images, measured on production
+      #     2026-10-06) plus the hourly branch-overlay working copy (up to ~1.9 GiB, measured
+      #     2026-10-08) must still fit;
+      #   * 12 % — SonarQube's bundled Elasticsearch judges the disk by FRACTION: past 90 % used
+      #     it relocates shards away, the cluster never turns yellow and SonarQube stops itself
+      #     with exit 0 (knowledge/note/57995185147d438d89833d79e3d36ad7). On a large disk that
+      #     happens with tens of gigabytes still free. An orchestrator one release behind exports
+      #     no size; the fraction then has no series and the gigabyte floor alone holds.
+      # `and` keeps the left-hand value, so $value is the free bytes whichever floor fired.
+      - alert: ClonesFilesystemLow
+        expr: >-
+          ai_council_clones_filesystem_avail_bytes
+            and (
+              ai_council_clones_filesystem_avail_bytes < 10737418240
+              or ai_council_clones_filesystem_avail_bytes
+                   / ai_council_clones_filesystem_size_bytes < 0.12
+            )
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Only {{ $value | humanize1024 }}B free on the filesystem holding Council's clones"
+          description: >-
+            On a single-host install this is the disk every database writes to. Below 10 GiB the
+            next release's images (up to ~9 GiB) and the hourly branch-overlay working copy (up
+            to ~1.9 GiB) may not fit; below 10 % free a bundled analyzer's Elasticsearch stops
+            and the analyzer with it. What holds the space: docker system df, and du on
+            /var/lib/docker, /var/lib/containerd and the clones directory. A deploy removes
+            release images older than the previous release by itself.
+
+      # 4 GiB is where a database stops being able to write a checkpoint or a transaction log;
+      # five minutes because nothing that drops this low recovers by itself.
+      - alert: ClonesFilesystemCritical
+        expr: ai_council_clones_filesystem_avail_bytes < 4294967296
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $value | humanize1024 }}B free on the filesystem holding Council's clones — the databases are about to stop"
+          description: >-
+            Neo4j, PostgreSQL and Qdrant stop when they cannot write: on 2026-10-06 Neo4j went
+            into "critical error, needs to be restarted" and the gateway answered 503 for four
+            and a half hours. What holds the space: docker system df. Release images older than
+            the previous release can go (docker rmi); volumes that hold data must not (never
+            docker volume prune).

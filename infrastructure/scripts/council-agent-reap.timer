@@ -1,0 +1,14 @@
+[Unit]
+Description=Periodic reclaim of orphaned and condemned task-stand storage
+
+[Timer]
+# Hourly is the wrong cadence for a leak that lands tens of GB per task: on a busy
+# day a stand can be created and deleted several times inside one hour. Quarter-
+# hourly costs one `docker ps` and a few stats.
+OnBootSec=10min
+OnUnitActiveSec=15min
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

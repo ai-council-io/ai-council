@@ -1,0 +1,169 @@
+# MCP Tool Profiles — declarative tool classification and profile definitions.
+#
+# Markers classify tools by capability. Profiles select subsets of tools
+# by including/excluding marker groups. This file is the single source of
+# truth for which tools belong to which profile.
+#
+# Override chain (first wins):
+#   1. <project_root>/.ai-council/mcp_tool_profiles.yml
+#   2. ~/.ai-council/mcp_tool_profiles.yml
+#   3. This file (packaged default)
+
+markers:
+  ReadOnly:
+    description: "Tools that only read data, never modify state"
+  Write:
+    description: "Tools that create, modify, or delete data"
+  Reflection:
+    description: "Metacognitive checkpoint tools for agent self-review"
+  Optional:
+    description: "Nice-to-have tools, excluded from minimal profiles"
+  Beta:
+    description: "Experimental tools under validation"
+  Ops:
+    description: "Operational and administrative tools"
+  Meta:
+    description: "Infrastructure tools that are always available regardless of profile"
+  HookDelivered:
+    description: "Function is guaranteed by a deterministic hook (A1); the tool no longer depends on the model choosing it and is excluded from default profiles (A3 path 1). Capability preserved via hooks and the 'all' profile."
+  ModelRun:
+    description: "Starts a model run the project pays for (the project's reviewer) on material the caller sends. Changes no profile; it only withholds readOnlyHint, so a client that runs read-only tools unasked still asks the person (HK-7.28)."
+
+tools:
+  # deployment.py — how to run this project, and what was placed in the stand.
+  # The read is ReadOnly; the two writes edit the project's deployment record
+  # (never a secret VALUE, which no tool can return).
+  how_to_run_this_project:      [ReadOnly]
+  record_deployment_recipe:     [Write]
+  record_check_commands:        [Write]
+  record_deployment_secret_path: [Write]
+  # projects.py
+  list_projects:          [ReadOnly]
+  get_project_overview:   [ReadOnly]
+  # graph.py
+  explore_entity:         [ReadOnly]
+  get_dependency_graph:   [ReadOnly]
+  find_usages:            [ReadOnly]
+  find_path:              [ReadOnly]
+  architecture_as_of:     [ReadOnly]
+  # search.py
+  search_code:            [ReadOnly]
+  grep_code:              [ReadOnly]
+  ask_question:           [ReadOnly, Optional]
+  # analysis.py
+  start_analysis:         [Ops]
+  get_analysis_progress:  [ReadOnly]
+  # conventions_tool.py
+  create_convention:      [Write]
+  list_conventions:       [ReadOnly]
+  update_convention:      [Write]
+  delete_convention:      [Write]
+  # knowledge_tool.py
+  store_knowledge:        [Write]
+  batch_store_knowledge:  [Write]
+  update_knowledge:       [Write]
+  delete_knowledge:       [Write]
+  supersede_knowledge:    [Write]
+  get_knowledge:          [ReadOnly]
+  why_was_chosen:         [ReadOnly]
+  read_task_note:         [ReadOnly]
+  write_task_note:        [Write]
+  list_knowledge:         [ReadOnly]
+  merge_knowledge:        [Write, Optional]
+  # knowledge_files_tool.py
+  store_knowledge_files:  [Write]
+  # defects_tool.py (ADR-234): the writers go where store_knowledge goes, the list where list_knowledge goes.
+  create_defect:          [Write]
+  update_defect:          [Write]
+  list_defects:           [ReadOnly]
+  # export.py (T12.1)
+  export_project_knowledge: [ReadOnly, Ops]
+  # import_knowledge.py (T12.2.d)
+  import_project_knowledge: [Write, Ops]
+  # metrics.py
+  get_quality_dashboard:  [ReadOnly]
+  # requirements.py (KC-2.13)
+  get_requirement_coverage: [ReadOnly]
+  get_architecture_overview: [ReadOnly]
+  # problems.py — unified problems (native + external, ADR-040)
+  list_problem_kinds:     [ReadOnly]
+  get_problems_of_kind:   [ReadOnly]
+  get_riskiest_problems:  [ReadOnly]
+  # stack.py
+  get_technology_stack:   [ReadOnly]
+  get_stack_guidance:     [ReadOnly, Optional]
+  # dependencies.py
+  # enforcement.py
+  brief_me_on:            [ReadOnly]
+  check_conventions_before_editing: [ReadOnly]
+  find_similar_implementations:     [ReadOnly]
+  # reflection.py — the completion checklist is guaranteed by the Stop hook
+  # (completion-check.sh), which renders through the same reflection_core function.
+  # A HookDelivered tool without such a road fails
+  # tests/unit/test_mcp_server/test_a_hook_delivered_tool_is_rendered_outside_the_tool.py.
+  think_about_whether_you_are_done:   [Reflection, HookDelivered]
+  # impediments.py — the agent's own account of something it could not do
+  # (ADR-055). `Meta`, and that is the whole point rather than a convenience:
+  # `Write` is what it does, but Write is excluded by `minimal` and `review`, and
+  # those are the most restricted postures — precisely where an agent is most
+  # likely to be blocked and least likely to be heard. A complaint channel that
+  # disappears under the profiles that cause complaints reads as "no problems".
+  report_impediment:                  [Meta]
+  # switch_mode.py (always available)
+  switch_mode:                        [Meta]
+  # task_workspace.py (T-WD-009, ADR-034)
+  get_task_diff:                      [ReadOnly]
+  brief_me_on_diff:                   [ReadOnly]
+  check_diff_conventions:             [ReadOnly]
+  # local_review.py — reviews UNCOMMITTED work (source I5). `Write`, not a marker
+  # of its own: the run stores review state and findings into the branch overlay.
+  # That is also why it is ABSENT from the `review` profile, which excludes Write
+  # — surprising by name and right by behaviour, since "code review mode, no
+  # writes" cannot host a tool whose whole output is a stored verdict.
+  # NOT `Beta`: every profile but `all` excludes Beta, so the marker would make
+  # the tool unreachable under the shipped default and its findings would read
+  # as "nothing to report" forever.
+  review_local_changes:               [Write, ModelRun]
+  # local_review.py — source I4, the same subsystem and the OTHER marker. This
+  # one stores nothing: it has no line of development to store on, so it modifies
+  # no state and `ReadOnly` is literal rather than generous. It therefore reaches
+  # the `review` profile, which its sibling cannot. Both start the project's
+  # reviewer, a model run the company pays for: `ModelRun` keeps readOnlyHint off
+  # this one, so a client that runs read-only tools unasked still asks (HK-7.28).
+  review_supplied_diff:               [ReadOnly, ModelRun]
+  # task_workspace.py task-local analysis (T11.5.c.3.c) — the in-task coding
+  # agent self-checks its work pre-merge. Trigger is a state-changing dev
+  # action (Write → in dev/ops); reading the report is ReadOnly.
+  run_task_analysis:                  [Write]
+  get_task_analysis_report:           [ReadOnly]
+  # tickets.py (ADR-056) — read/query the ticketing overlay; no writes, no LLM.
+  list_tickets:                       [ReadOnly]
+  get_ticket:                         [ReadOnly]
+  find_tickets_for:                   [ReadOnly]
+  recommend_for_ticket:               [ReadOnly]
+
+profiles:
+  minimal:
+    description: "Read-only exploration, no writes or ops"
+    include_markers: [ReadOnly]
+    exclude_markers: [Optional, Ops, Beta, HookDelivered]
+
+  dev:
+    description: "Full development workflow with read, write, and reflection"
+    include_markers: [ReadOnly, Write, Reflection]
+    exclude_markers: [Ops, Beta, HookDelivered]
+
+  review:
+    description: "Code review mode — read and reflect, no writes"
+    include_markers: [ReadOnly, Reflection]
+    exclude_markers: [Write, Ops, Beta, HookDelivered]
+
+  ops:
+    description: "Operational tools for analysis management"
+    include_markers: [ReadOnly, Write, Ops]
+    exclude_markers: [Beta, HookDelivered]
+
+  all:
+    description: "All tools enabled without restrictions"
+    include_markers: []
+    exclude_markers: []

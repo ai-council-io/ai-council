@@ -1,0 +1,32 @@
+{
+  "session_id": "01a206ec-9ef3-7f93-84c7-9048203fcc8f",
+  "turn_id": "01a206ec-9f7b-7591-84dd-bb72ad05ebb0",
+  "transcript_path": "/work/home/.codex/sessions/rollout.jsonl",
+  "cwd": "/work/cwd",
+  "hook_event_name": "PostToolUse",
+  "model": "smoke",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "mcp__ai_council__store_knowledge",
+  "tool_input": {
+    "type": "note",
+    "project": "ai_council",
+    "title": "HK-3.1 codex probe (delete me)",
+    "content": "probe",
+    "tags": [
+      "hk-probe"
+    ]
+  },
+  "tool_response": {
+    "content": [
+      {
+        "type": "text",
+        "text": "<knowledge_error>Branch unknown, so the entry was NOT written.\n\n<lookup session_sent=\"no\" session_source=\"no_bridge\" tree_sent=\"no\" session=\"not_sent\" tree=\"not_sent\" tree_from=\"none\" project=\"several\" window_seconds=\"43200\"/></knowledge_error>"
+      }
+    ],
+    "structuredContent": {
+      "result": "<knowledge_error>Branch unknown, so the entry was NOT written.\n\n<lookup session_sent=\"no\" session_source=\"no_bridge\" tree_sent=\"no\" session=\"not_sent\" tree=\"not_sent\" tree_from=\"none\" project=\"several\" window_seconds=\"43200\"/></knowledge_error>"
+    },
+    "isError": false
+  },
+  "tool_use_id": "call_1"
+}

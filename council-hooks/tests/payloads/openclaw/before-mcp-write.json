@@ -1,0 +1,14 @@
+{
+ "hook_event_name": "before_tool_call",
+ "session_id": "fix3",
+ "cwd": "/work",
+ "event": {
+  "toolName": "ai-council__update_knowledge",
+  "params": {
+   "fqn": "knowledge/note/0138bab0387e4b1b99697c017e6ae1a4",
+   "append_content": "probe"
+  },
+  "runId": "66cb9983-9b19-4806-b603-e90b4a1b0a2f",
+  "toolCallId": "tool_call:call_0:ai-council__update_knowledge:1"
+ }
+}

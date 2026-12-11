@@ -1,0 +1,17 @@
+{
+ "break": "",
+ "version": "0.70.0",
+ "install_rc": 0,
+ "gemini_rc": 0,
+ "notice": "HK66-NOTICE-PROBE",
+ "checkpoint_expected": true,
+ "trusted": {
+  "first_request": 200,
+  "rc": 0
+ },
+ "mcp_recorded": true,
+ "gemini_sessions": [
+  "00000000-0000-4000-8000-000000000001",
+  "00000000-0000-4000-8000-000000000002"
+ ]
+}

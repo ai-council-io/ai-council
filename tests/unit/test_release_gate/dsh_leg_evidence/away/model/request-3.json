@@ -1,0 +1,260 @@
+{
+ "model": "deepseek-flash",
+ "tools": [
+  {
+   "name": "bash"
+  },
+  {
+   "name": "create_goal"
+  },
+  {
+   "name": "edit"
+  },
+  {
+   "name": "get_goal"
+  },
+  {
+   "name": "glob"
+  },
+  {
+   "name": "grep"
+  },
+  {
+   "name": "job_kill"
+  },
+  {
+   "name": "job_list"
+  },
+  {
+   "name": "job_output"
+  },
+  {
+   "name": "list_agents"
+  },
+  {
+   "name": "list_mcp_resource_templates"
+  },
+  {
+   "name": "list_mcp_resources"
+  },
+  {
+   "name": "read"
+  },
+  {
+   "name": "read_image"
+  },
+  {
+   "name": "read_mcp_resource"
+  },
+  {
+   "name": "send_message"
+  },
+  {
+   "name": "skill"
+  },
+  {
+   "name": "subagent"
+  },
+  {
+   "name": "subagent_fork"
+  },
+  {
+   "name": "todo_write"
+  },
+  {
+   "name": "update_goal"
+  },
+  {
+   "name": "wait_agent"
+  },
+  {
+   "name": "web_fetch"
+  },
+  {
+   "name": "web_search"
+  },
+  {
+   "name": "workflow"
+  },
+  {
+   "name": "working_directory"
+  },
+  {
+   "name": "write"
+  },
+  {
+   "name": "mcp__ai-council__architecture_as_of"
+  },
+  {
+   "name": "mcp__ai-council__ask_question"
+  },
+  {
+   "name": "mcp__ai-council__batch_store_knowledge"
+  },
+  {
+   "name": "mcp__ai-council__brief_me_on"
+  },
+  {
+   "name": "mcp__ai-council__brief_me_on_diff"
+  },
+  {
+   "name": "mcp__ai-council__check_conventions_before_editing"
+  },
+  {
+   "name": "mcp__ai-council__check_diff_conventions"
+  },
+  {
+   "name": "mcp__ai-council__create_convention"
+  },
+  {
+   "name": "mcp__ai-council__create_defect"
+  },
+  {
+   "name": "mcp__ai-council__delete_convention"
+  },
+  {
+   "name": "mcp__ai-council__delete_knowledge"
+  },
+  {
+   "name": "mcp__ai-council__explore_entity"
+  },
+  {
+   "name": "mcp__ai-council__find_path"
+  },
+  {
+   "name": "mcp__ai-council__find_similar_implementations"
+  },
+  {
+   "name": "mcp__ai-council__find_tickets_for"
+  },
+  {
+   "name": "mcp__ai-council__find_usages"
+  },
+  {
+   "name": "mcp__ai-council__get_analysis_progress"
+  },
+  {
+   "name": "mcp__ai-council__get_architecture_overview"
+  },
+  {
+   "name": "mcp__ai-council__get_dependency_graph"
+  },
+  {
+   "name": "mcp__ai-council__get_knowledge"
+  },
+  {
+   "name": "mcp__ai-council__get_problems_of_kind"
+  },
+  {
+   "name": "mcp__ai-council__get_project_overview"
+  },
+  {
+   "name": "mcp__ai-council__get_quality_dashboard"
+  },
+  {
+   "name": "mcp__ai-council__get_requirement_coverage"
+  },
+  {
+   "name": "mcp__ai-council__get_riskiest_problems"
+  },
+  {
+   "name": "mcp__ai-council__get_stack_guidance"
+  },
+  {
+   "name": "mcp__ai-council__get_task_analysis_report"
+  },
+  {
+   "name": "mcp__ai-council__get_task_diff"
+  },
+  {
+   "name": "mcp__ai-council__get_technology_stack"
+  },
+  {
+   "name": "mcp__ai-council__get_ticket"
+  },
+  {
+   "name": "mcp__ai-council__grep_code"
+  },
+  {
+   "name": "mcp__ai-council__how_to_run_this_project"
+  },
+  {
+   "name": "mcp__ai-council__list_conventions"
+  },
+  {
+   "name": "mcp__ai-council__list_defects"
+  },
+  {
+   "name": "mcp__ai-council__list_knowledge"
+  },
+  {
+   "name": "mcp__ai-council__list_problem_kinds"
+  },
+  {
+   "name": "mcp__ai-council__list_projects"
+  },
+  {
+   "name": "mcp__ai-council__list_tickets"
+  },
+  {
+   "name": "mcp__ai-council__merge_knowledge"
+  },
+  {
+   "name": "mcp__ai-council__read_task_note"
+  },
+  {
+   "name": "mcp__ai-council__recommend_for_ticket"
+  },
+  {
+   "name": "mcp__ai-council__record_check_commands"
+  },
+  {
+   "name": "mcp__ai-council__record_deployment_recipe"
+  },
+  {
+   "name": "mcp__ai-council__record_deployment_secret_path"
+  },
+  {
+   "name": "mcp__ai-council__report_impediment"
+  },
+  {
+   "name": "mcp__ai-council__review_local_changes"
+  },
+  {
+   "name": "mcp__ai-council__review_supplied_diff"
+  },
+  {
+   "name": "mcp__ai-council__run_task_analysis"
+  },
+  {
+   "name": "mcp__ai-council__search_code"
+  },
+  {
+   "name": "mcp__ai-council__store_knowledge"
+  },
+  {
+   "name": "mcp__ai-council__store_knowledge_files"
+  },
+  {
+   "name": "mcp__ai-council__supersede_knowledge"
+  },
+  {
+   "name": "mcp__ai-council__switch_mode"
+  },
+  {
+   "name": "mcp__ai-council__update_convention"
+  },
+  {
+   "name": "mcp__ai-council__update_defect"
+  },
+  {
+   "name": "mcp__ai-council__update_knowledge"
+  },
+  {
+   "name": "mcp__ai-council__why_was_chosen"
+  },
+  {
+   "name": "mcp__ai-council__write_task_note"
+  }
+ ]
+}

@@ -1,0 +1,26 @@
+{
+  "session_id": "530bf75a-1138-4144-b9f5-98a5b68c0100",
+  "transcript_path": "/work/.claude/projects/-work/530bf75a-1138-4144-b9f5-98a5b68c0100.jsonl",
+  "cwd": "/work",
+  "scratchpad_dir": "/work/scratchpad",
+  "prompt_id": "8eb33f8e-f066-4efd-abac-20391a2722a8",
+  "permission_mode": "bypassPermissions",
+  "effort": {
+    "level": "xhigh"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "cat > /work/scratchpad/probe/q.sql <<'EOF'\nselect table_name from information_schema.tables where table_schema='public' and (table_name ilike '%review%' or table_name ilike '%run%') order by 1;\nEOF\ntimeout 30 ssh -o BatchMode=yes council 'docker exec -i ai-council-postgres-1 sh -c \"psql -U \\$POSTGRES_USER -d ai_council -At\"' < /work/scratchpad/probe/q.sql",
+    "description": "List prod review-related tables read-only"
+  },
+  "tool_response": {
+    "stdout": "branch_sync_run\ndocument_ingest_run\nknowledge_seed_run\nproject_mr_review_watermark\nreview_request\nticket_ingest_run",
+    "stderr": "",
+    "interrupted": false,
+    "isImage": false,
+    "noOutputExpected": false
+  },
+  "tool_use_id": "toolu_01Had5AoZ5nbUgWJrX3nDByq",
+  "duration_ms": 2381
+}

@@ -1,0 +1,29 @@
+# council-agent-update.service (T-VMU) — privileged toolkit updater.
+#
+# Root oneshot launched by council-agent-update.path.  Deliberately NOT
+# sandboxed: it must write /opt/council-agent (the agent's read-only venv
+# tree) and run systemctl.  ExecStopPost is a backstop that rolls back an
+# UNCONFIRMED swap if the updater itself was killed mid-update (it no-ops
+# when the updater exited cleanly, which is the normal case — the updater
+# does its own health gate + rollback).
+[Unit]
+Description=AI Council toolkit updater (T-VMU, privileged)
+After=council-agent.service network-online.target
+# Cap a pathological re-fire loop: if a persistently-killed updater keeps
+# leaving request.json behind, refuse to restart more than 5 times per
+# 10 min instead of hammering curl/systemctl as root.  (The ExecStopPost
+# hook now removes request.json on every exit, so this is a backstop.)
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/local/sbin/council-agent-update.sh
+ExecStopPost=/usr/local/sbin/council-agent-rollback-if-unconfirmed.sh
+# Budget: the runtime download from Council (bounded by the lib's
+# CAV_DOWNLOAD_SECONDS, 1800s — half a gigabyte over a slow link) + the unpack
+# + a 90s health gate + a rollback's second ~90s gate. 2400s leaves headroom so
+# the updater is not SIGKILLed mid-rollback (which would leave the box on the bad
+# bundle for the boot-guard to recover).
+TimeoutStartSec=2400

@@ -1,0 +1,55 @@
+[project]
+name = "claude-bridge"
+version = "0.1.0"
+description = "Vendor CLI runner core + Council-side WebSocket bridge to the UI"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+# Default deps are the runner-core surface — the subprocess+protocol
+# pieces that any process spawning a vendor CLI (Claude Code / Codex /
+# Gemini) needs. Modules covered by this default set:
+#   runner_protocol, claude_code_runner, codex_runner, gemini_runner,
+#   protocol, commit_message, config (BridgeSettings), task_settings,
+#   codex_config, gemini_settings.
+# Both pydantic-settings (BridgeSettings) and structlog (runner logs)
+# are pulled here so a runner-core consumer (e.g. council-agent on a
+# developer VM) gets a working `from claude_bridge.X import ...` chain
+# with no extras.
+dependencies = [
+    "pydantic-settings>=2.7",
+    "structlog>=25.1",
+]
+
+# `service` extra adds the Council-side WebSocket bridge surface:
+#   main.py / session_manager.py / auth.py / permission_server.py /
+#   permission_router.py / project_resolver.py / client_ip.py.
+# These are NOT needed for runner-core consumers — they only matter
+# when someone runs `python -m claude_bridge.main` to host the host-side
+# WebSocket bridge that the UI talks to. Keeping these out of the
+# default keeps deps off the developer VM (no websockets / pyjwt /
+# httpx tail on every agent install).
+#
+# Install with extras: `uv sync --package claude-bridge --extra service`
+# (or, from the host, the start-bridge.sh script).
+[project.optional-dependencies]
+service = [
+    "websockets>=15.0",
+    "pyjwt>=2.10",
+    "httpx>=0.28",
+    # ``auth.py`` (Council-side bridge JWT validation) imports
+    # ``ai_council_shared.auth`` since T3.6.b. Listed here, not in the
+    # default deps, because the runner-core modules don't use it —
+    # adding it to defaults would re-bloat developer-VM agent installs
+    # which is exactly what the runner-core / service split avoids.
+    "ai-council-shared",
+    # ``main.py`` (the WebSocket bridge) uses the shared replay-buffer core
+    # for chat resume. Service-only — runner-core consumers (VM agent) never
+    # import main.py, so this stays out of the slim default deps.
+    "resumable-turn-stream",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/claude_bridge"]

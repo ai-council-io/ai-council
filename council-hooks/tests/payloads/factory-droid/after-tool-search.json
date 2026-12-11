@@ -1,0 +1,12 @@
+{
+  "session_id": "c8ef5a1c-329e-4c4e-9587-767bf9337289",
+  "transcript_path": "/work/home/.factory/sessions/-work-cwd/c8ef5a1c-329e-4c4e-9587-767bf9337289.jsonl",
+  "cwd": "/work/cwd",
+  "permission_mode": "auto-high",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "ToolSearch",
+  "tool_input": {
+    "query": "list_projects"
+  },
+  "tool_response": "Loaded 1 tool(s) matching \"list_projects\": ai-council___list_projects. These are in your tool list now; call them directly."
+}

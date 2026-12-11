@@ -1,0 +1,13 @@
+{
+ "hook_event_name": "PostToolUse",
+ "session_id": "session-261202-185502-qkhi",
+ "cwd": "/work/junie-home",
+ "project_path": "/work/project",
+ "tool_name": "mcp_ai-council_list_projects",
+ "tool_input": {},
+ "tool_response": {
+  "output": "PROJECTS-ANSWER"
+ },
+ "tool_use_id": "call_4",
+ "duration_ms": 15
+}

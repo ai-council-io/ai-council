@@ -1,0 +1,30 @@
+[project]
+name = "graph-service"
+version = "0.1.0"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = [
+    "grpclib>=0.4",
+    "fastapi>=0.110.0",
+    "uvicorn>=0.27.0",
+    "neo4j>=5.17.0",
+    # Required by graph_service/apoc_export.py for signal-with-start
+    # against the orchestrator's debouncer workflow (ADR-023 layer 2).
+    # Client-only usage; graph-service is NOT a Temporal worker.
+    "temporalio[opentelemetry]>=1.5.0",
+    # graph_service/diagram_validation.py calls the diagram-validator sidecar
+    # over HTTP (ADR-054).
+    "httpx>=0.27.0",
+    # graph_service/review_health_metrics.py exports the knowledge review queue's numbers for the
+    # 3 h alarm (KC-2.9) through a custom collector.
+    "prometheus-client>=0.21",
+    "ai-council-shared[proto]",
+    "ai-council-proto",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/graph_service"]

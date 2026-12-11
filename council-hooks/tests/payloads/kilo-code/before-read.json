@@ -1,0 +1,13 @@
+{
+  "hook_event_name": "tool.execute.before",
+  "session_id": "ses_dc84391f9ffer7AHDpPWnS3VuS",
+  "cwd": "/work",
+  "event": {
+    "tool": "read",
+    "sessionID": "ses_dc84391f9ffer7AHDpPWnS3VuS",
+    "callID": "call_3",
+    "args": {
+      "filePath": "probe.txt"
+    }
+  }
+}

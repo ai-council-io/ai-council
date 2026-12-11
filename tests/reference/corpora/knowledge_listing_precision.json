@@ -1,0 +1,113 @@
+{
+  "name": "knowledge-listing-precision-v1",
+  "project": "kb-listing",
+  "_what_this_measures": [
+    "The surface an agent uses FIRST: list_knowledge(name_match=...) over knowledge titles.",
+    "Until this corpus existed, no column of the AM-8 scorecard touched it — the code-retrieval",
+    "corpus measures search_entities over code FQNs — which is exactly why AF-30 (a two-word",
+    "query answered with seven entries about one of the words) lived behind a green benchmark.",
+    "PRECISION is the metric that matters here, not recall: this listing has no relevance rank",
+    "(recency is its contract), so a false positive is not something ranked low, it is something",
+    "printed instead of the answer."
+  ],
+  "_why_the_ids_are_titles": [
+    "A knowledge FQN is a random UUID (deliberately — see create_knowledge), so it cannot be",
+    "written down in a fixture. The title is the other identity key in this system: store_knowledge",
+    "upserts by (title, type). So gold is a title, and the adapter returns titles in listing order.",
+    "The seeding step verifies every gold title exists, so a typo fails the run instead of scoring",
+    "zero forever and reading as a retrieval failure."
+  ],
+  "_limits_stated_here_rather_than_discovered_later": [
+    "Eight hand-written entries, not a real base: this is a regression gate on the FILTER, not",
+    "evidence about retrieval quality on a real project's 800 entries.",
+    "Titles are prose in the shape the live base has (English, some carrying code identifiers).",
+    "No embeddings are involved — this is the lexical listing path only.",
+    "The decoys are seeded LAST on purpose, so recency puts them above the answer. That is not a",
+    "trick: it is what the live base does to any answer older than the noise around it."
+  ],
+  "ks": [1, 5, 10],
+  "entries": [
+    {
+      "title": "Response budget for the curator page",
+      "type": "decision",
+      "_role": "answer: contains both words of q-multiword-response-budget"
+    },
+    {
+      "title": "The response budget is per surface, not per tool",
+      "type": "note",
+      "_role": "answer: contains both words, in the other order"
+    },
+    {
+      "title": "Kubernetes manifests live in infrastructure/helm",
+      "type": "note",
+      "_role": "answer for q-abbrev-k8s — reachable only through synonym expansion"
+    },
+    {
+      "title": "CouncilAgentService bootstraps from the VM image",
+      "type": "decision",
+      "_role": "answer for q-multiword-council-agent — reachable only by matching the two words separately, since the title has no space between them"
+    },
+    {
+      "title": "Turn budget measures silence, not lifetime",
+      "type": "decision",
+      "_role": "decoy: matches only 'budget' (this is a real title from the live base)"
+    },
+    {
+      "title": "Budget enforcement architecture, two layers",
+      "type": "decision",
+      "_role": "decoy: matches only 'budget'"
+    },
+    {
+      "title": "ListPointHashes is paginated — no unbounded unary responses",
+      "type": "note",
+      "_role": "decoy: matches only 'response' (also a real one — it was answer #3 to the live query)"
+    },
+    {
+      "title": "The agent settles a sign-in card from history",
+      "type": "changelog",
+      "_role": "decoy: matches only 'agent'"
+    }
+  ],
+  "questions": [
+    {
+      "id": "q-multiword-response-budget",
+      "question": "response budget",
+      "kind": "multi-word",
+      "_gold_rationale": "the two entries whose titles carry both words; the three 'budget'/'response' entries answer a different question and must not appear at all",
+      "gold": [
+        "Response budget for the curator page",
+        "The response budget is per surface, not per tool"
+      ]
+    },
+    {
+      "id": "q-multiword-council-agent",
+      "question": "council agent",
+      "kind": "multi-word",
+      "_gold_rationale": "code has no spaces, so the phrase cannot reach CouncilAgentService — only the per-word conjunction can. This is the recall the split (AM-4.9) was added for, and it must survive the precision fix.",
+      "gold": [
+        "CouncilAgentService bootstraps from the VM image"
+      ]
+    },
+    {
+      "id": "q-abbrev-k8s",
+      "question": "k8s",
+      "kind": "abbreviation",
+      "_gold_rationale": "the acceptance pair of AM-4.2: asking for k8s must find the entry that says kubernetes",
+      "gold": [
+        "Kubernetes manifests live in infrastructure/helm"
+      ]
+    },
+    {
+      "id": "q-single-word-budget",
+      "question": "budget",
+      "kind": "control",
+      "_gold_rationale": "CONTROL CASE. One word has no conjunction and no looser reading, so this question must be answered identically before and after AF-30 — every title containing 'budget', newest first. A fix that moved this has changed a listing its callers read as chronological.",
+      "gold": [
+        "Response budget for the curator page",
+        "The response budget is per surface, not per tool",
+        "Turn budget measures silence, not lifetime",
+        "Budget enforcement architecture, two layers"
+      ]
+    }
+  ]
+}

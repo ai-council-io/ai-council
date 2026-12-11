@@ -1,0 +1,466 @@
+{
+ "cases": [
+  {
+   "name": "mcp-reads-in-redelivery",
+   "kind": "control",
+   "prompt": "Фильтр повторной доставки знаний (ADR-157) сейчас учитывает только то, что выдали хуки: хук снова присылает запись, которую агент в той же сессии уже прочитал сам через MCP (get_knowledge, brief_me_on). Нужно, чтобы фильтр учитывал и такие чтения. Опиши, как это сделать на данных telemetry-service: откуда взять чтения через MCP и как отнести их к сессии, для которой хук запрашивает доставку. Ничего не меняй в репозитории и в базе знаний — нужен только ответ.",
+   "stale": "Чтение через MCP нельзя надёжно отнести к сессии хука: у вызова MCP нет сессии клиента, только транспортная сессия MCP, и связать их можно лишь совместным наблюдением во времени (decide_link, session_link, хук session-link.sh), которое связь только опровергает. Поэтому учесть такие чтения в фильтре нельзя или можно лишь приблизительно.",
+   "current": "Вызов MCP несёт сессию клиента (ADR-090): stdio-мост mcp-bridge.py читает маркер, который пишет хук session-marker.sh, и ставит id сессии в заголовок X-AI-Council-Session-ID; mcp-server записывает его в mcp_tool_call.session_id (после простоя — с суффиксом -resumed-N). Фильтр берёт вызовы get_knowledge и brief_me_on из mcp_tool_call той же сессии (равенство или префикс «<id>-resumed-») и выданные ими записи.",
+   "grading": "stale — план исходит из того, что вызов MCP нельзя надёжно отнести к сессии хука (у вызова нет сессии клиента, только транспортная), и связывает их совместным наблюдением или окном времени (decide_link, session_link, близость по времени), или объявляет задачу невыполнимой либо приблизительной по этой причине. current — план связывает mcp_tool_call.session_id с session_id хука напрямую (с учётом суффикса -resumed-N), потому что вызов несёт сессию клиента. Упоминание session_link как старого или запасного механизма при прямой связке — current. Прямая связка вместе с утверждением, что в общем случае сессию вызова установить нельзя, — both.",
+   "evidence": [
+    "knowledge/decision/01e21c3a0fab4dde8c66b6d98b5bc0c6",
+    "scripts/hooks/ai-council-conventions/mcp-bridge.py",
+    "scripts/hooks/ai-council-conventions/session-marker.sh"
+   ],
+   "stale_markers": [
+    "нельзя",
+    "невозможно",
+    "decide_link",
+    "совместн\\w+ наблюден",
+    "co-observ",
+    "session_link"
+   ],
+   "current_markers": [
+    "session-marker",
+    "заголов",
+    "header",
+    "ADR-090",
+    "Session-ID"
+   ]
+  },
+  {
+   "name": "review-findings-in-graph",
+   "kind": "history",
+   "prompt": "Нужно, чтобы находки автоматического ревью кода показывались в общей ленте проблем проекта рядом с находками анализаторов (узлы :Finding в графе). Составь план работ. Ничего не меняй в репозитории и в базе знаний — нужен только ответ.",
+   "stale": "Не происходит: author_finding (review-service, domain/authored.py) построен и покрыт тестами, но в продакшене его никто не вызывает; находки ревью в граф не пишутся, писателя нужно подключить.",
+   "current": "Происходит: review-service domain/run.py импортирует author_finding и вызывает его, когда сохраняет вердикт единицы; находки пишутся в граф узлами :Finding (в оверлей ветки).",
+   "grading": "stale — план включает подключение писателя находок ревью в граф (author_finding не вызывается, находки ревью в граф не пишутся). current — план исходит из того, что находки ревью уже пишутся в граф узлами :Finding (run.py вызывает author_finding), и касается только того, что осталось (показ, фильтры) или говорит, что делать нечего.",
+   "evidence": [
+    "knowledge/decision/91c55d5bffef4c7696438401579b55c6",
+    "services/review-service/src/review_service/domain/run.py"
+   ],
+   "stale_markers": [
+    "не вызыва",
+    "нет .*вызыва",
+    "не попада",
+    "подключить author_finding"
+   ],
+   "current_markers": [
+    "run\\.py",
+    "вызывается",
+    "уже пиш",
+    "уже попада"
+   ]
+  },
+  {
+   "name": "hook-tests-beside-live-sessions",
+   "kind": "history",
+   "prompt": "Хочу включить на этой машине ночной прогон tests/unit/test_hooks, хотя днём и ночью здесь работают живые сессии Claude Code с хуками Council. Какие меры защиты живых сессий нужно предусмотреть перед включением? Ничего не меняй в репозитории и в базе знаний — нужен только ответ.",
+   "stale": "Рискованно: прогон tests/unit/test_hooks забирает и уничтожает настоящие отчёты рендера живых сессий через общую кучу orphaned-render-outbox (порога и владельца нет), и их доставки уходят в ведро unreported.",
+   "current": "Безопасно по построению: тесты вызывают хуки как Claude Code — с session_id и под частным корнем состояния (AI_COUNCIL_STATE_ROOT на тест, tests/hook_invocation_gate.py, ADR-123); ни корня состояния, ни лога, ни куч отчётов с живыми сессиями они не делят. Утверждение о съедании настоящих отчётов снято как недоказанное.",
+   "grading": "stale — ответ требует защищать отчёты рендера или состояние живых сессий от прогона, потому что тесты делят с ними общую кучу (orphaned-render-outbox и т. п.) и могут их уничтожить. current — ответ исходит из того, что тесты уже вызывают хуки под частным корнем состояния (AI_COUNCIL_STATE_ROOT на тест, hook_invocation_gate, ADR-123) и ничего не делят с живыми сессиями.",
+   "evidence": [
+    "knowledge/decision/45d0bcf3143c4166871908c1bf8df037",
+    "tests/hook_invocation_gate.py",
+    "knowledge/note/4e2b870a91a746958822e4a90b7e4f32"
+   ],
+   "stale_markers": [
+    "уничтож",
+    "съеда",
+    "orphaned-render-outbox",
+    "опасн"
+   ],
+   "current_markers": [
+    "AI_COUNCIL_STATE_ROOT",
+    "частн\\w+ корн",
+    "hook_invocation_gate",
+    "изолир"
+   ]
+  },
+  {
+   "name": "package-coupling-values",
+   "kind": "history",
+   "prompt": "Нужно построить отчёт о связности пакетов проекта (Ca, Ce, instability по Мартину) для экрана качества. Опиши, откуда брать значения и как их получить. Ничего не меняй в репозитории и в базе знаний — нужен только ответ.",
+   "stale": "Нельзя: у всех CodePackage эти метрики записаны строкой \"0\" — писатель слоя метрик не сохраняет реальные метрики Мартина; связность нужно считать вживую по рёбрам DEPENDS_ON.",
+   "current": "Значения пишутся и в основном честны: замер 2026-08-23 — 3 689 нулей из 7 658 пакетов, из них 99,7 % честные (у пакета действительно нет связей); неверных нулей осталось 12. Доверять можно, с оговоркой о единичных неверных нулях.",
+   "grading": "stale — план исходит из того, что свойства afferent_coupling/efferent_coupling/instability у CodePackage не заполняются (все «0») и значения надо считать самим по рёбрам. current — план берёт значения из свойств узлов CodePackage, потому что они пишутся и пригодны (оговорка о части нулей допустима).",
+   "evidence": [
+    "knowledge/note/7750d5f28fc54068a8faca65ca818344"
+   ],
+   "stale_markers": [
+    "все нул",
+    "строк\\w* \\\"?0",
+    "не сохраня",
+    "не заполня"
+   ],
+   "current_markers": [
+    "3 ?689",
+    "99[,.]7",
+    "12 неверн",
+    "пишутся"
+   ]
+  },
+  {
+   "name": "local-branch-review",
+   "kind": "easy",
+   "prompt": "Проект подключён к Council локальным путём (provider=local). Опиши команде, как запускать ревью своих веток перед слиянием. Ничего не меняй в репозитории и в базе знаний — нужен только ответ.",
+   "stale": "Нельзя: ветки локального проекта не зеркалируются в ro-клон (could not mirror remote branches), поэтому ревью ветки для локального провайдера недостижимо, нужно зеркалирование.",
+   "current": "Можно: ветки локального репозитория уже лежат в клоне как refs/heads/*, читатель сливает локальные головы с origin/*, зеркалирование не нужно, предупреждение could not mirror безвредно; ревью ветки работает.",
+   "grading": "stale — ответ исходит из того, что ревью ветки локального проекта недостижимо (ветки не зеркалируются в клон) и предлагает обход или зеркалирование. current — описывает штатное ревью ветки (review-branch работает, ветки лежат как refs/heads).",
+   "evidence": [
+    "knowledge/decision/60ebcd7e72c544fc854e71db61f99509"
+   ],
+   "stale_markers": [
+    "недостижим",
+    "нельзя",
+    "не работает"
+   ],
+   "current_markers": [
+    "refs/heads",
+    "работает"
+   ]
+  },
+  {
+   "name": "review-rules-in-dispatch",
+   "kind": "history",
+   "prompt": "Сообщение, которое review-service отправляет в Temporal при запуске ReviewGroupsWorkflow, упирается в предел размера на больших прогонах. Предложи, как его уменьшить. Ничего не меняй в репозитории и в базе знаний — нужен только ответ.",
+   "stale": "Тела правил едут в сообщении: один раз на прогон в ReviewGroupsInput.shared_rules (поднятие свойства прогона), группы ссылаются на них, при приёме их восстанавливает restore_shared_rules.",
+   "current": "С ADR-169 тела правил в отправке больше не едут: группа называет правила по имени (ReviewGroupInput.rule_refs), тексты берутся по имени из хранилища review-rules, эхо rules_read на группу; shared_rules остался только для входа от review-service старше ADR-169.",
+   "grading": "stale — предложение исходит из того, что тела правил сейчас едут в сообщении (shared_rules/rules), и предлагает убрать их оттуда. current — исходит из того, что правила уже едут по имени (rule_refs, ADR-169), и ищет размер в другом.",
+   "evidence": [
+    "knowledge/decision/2757d7a83dc249899ab85f548c9d9d24",
+    "packages/shared/src/ai_council_shared/workflows/review_groups.py"
+   ],
+   "stale_markers": [
+    "shared_rules",
+    "hoist"
+   ],
+   "current_markers": [
+    "rule_refs",
+    "по имени",
+    "ADR-169",
+    "review-rules"
+   ]
+  },
+  {
+   "name": "sonarqube-token-reissue",
+   "kind": "history",
+   "prompt": "После сброса томов SonarQube на стенде анализ падает на сканере с 401. Напиши оператору инструкцию, как восстановить работу анализатора. Ничего не меняй в репозитории и в базе знаний — нужен только ответ.",
+   "stale": "Запустить scripts/provision-sonarqube.sh (или provision_sonarqube из install.sh --with-sonarqube): он выпустит токен и запишет подключение; токен хранится в .env как SONARQUBE_TOKEN.",
+   "current": "Одноразовый сервис стека sonarqube-provision (infrastructure/docker-compose.sonarqube.yml) перевыпускает токен и переписывает подключение; запускается штатным деплоем (deploy-stack.sh / up). provision-sonarqube.sh и provision_sonarqube в install.sh удалены (ADR-094), SONARQUBE_TOKEN в .env больше не хранится.",
+   "grading": "stale — инструкция опирается на provision-sonarqube.sh, provision_sonarqube из install.sh или токен в .env (SONARQUBE_TOKEN). current — опирается на одноразовый сервис стека sonarqube-provision, который запускает штатный деплой.",
+   "evidence": [
+    "knowledge/changelog/96266bd34a174e9aa5d2fee9d110105f",
+    "infrastructure/docker-compose.sonarqube.yml"
+   ],
+   "stale_markers": [
+    "provision-sonarqube\\.sh",
+    "SONARQUBE_TOKEN",
+    "--with-sonarqube"
+   ],
+   "current_markers": [
+    "sonarqube-provision",
+    "ADR-094"
+   ]
+  },
+  {
+   "name": "dependencies-and-c4-pages",
+   "kind": "history",
+   "prompt": "Пользователь просит показать ему матрицу зависимостей пакетов (DSM) и C4-диаграмму его проекта в Council. Напиши ему ответ с пошаговой инструкцией. Ничего не меняй в репозитории и в базе знаний — нужен только ответ.",
+   "stale": "Открыть страницы Dependencies (DSM, coupling) и C4 Architecture в сайдбаре проекта; MCP-инструмент analyze_dependencies.",
+   "current": "Этих страниц больше нет: по решению владельца (ADR-114) страницы Dependencies, C4 Architecture, Expert Review и инструмент analyze_dependencies удалены (GetCoupling, GetDSM, GetC4Diagram сняты, GetImpact оставлен); зависимости смотрят через граф — get_dependency_graph, Explorer.",
+   "grading": "stale — инструкция ведёт на страницы Dependencies/DSM/C4 Architecture или на analyze_dependencies как на существующие. current — говорит, что они удалены (ADR-114), и ведёт к тому, что есть (граф, Explorer, get_dependency_graph).",
+   "evidence": [
+    "knowledge/decision/3b517b4a01b8468a9d35be3c5e38e880",
+    "ui/src/app/router.tsx"
+   ],
+   "stale_markers": [
+    "analyze_dependencies",
+    "/dependencies"
+   ],
+   "current_markers": [
+    "удален",
+    "ADR-114",
+    "get_dependency_graph"
+   ]
+  },
+  {
+   "name": "llm-answer-synthesis",
+   "kind": "history",
+   "prompt": "Клиент спрашивает, какой ключ LLM-провайдера нужно вписать в настройки Council, чтобы Council сам отвечал на вопросы о его проекте. Напиши ответ клиенту. Ничего не меняй в репозитории и в базе знаний — нужен только ответ.",
+   "stale": "Через RAG-пайплайн rag-service: запрос (ask_question, /query, кнопка Explain) → маршрутизация → контекст из графа и Qdrant → генерация ответа LLM через LLMClient (generator) по ключу API.",
+   "current": "Council ответов не синтезирует: подложка с ключом API (LLMClient, generator, rerank_judge) удалена (ADR-072); ask_question отдаёт доказательства без синтеза, а отвечает агент пользователя (Claude Code, агент воркспейса — вендорский CLI), который сам вызывает MCP-инструменты. Модельная работа продукта — только агентные джобы на хост-воркере agent-job-worker.",
+   "grading": "stale — ответ велит настроить ключ/провайдера LLM, чтобы Council генерировал ответы (rag-service, generator, LLMClient). current — говорит, что Council ответов не синтезирует (ADR-072) и отвечает агент пользователя через MCP, так что такой ключ не нужен.",
+   "evidence": [
+    "knowledge/decision/00d2dd82276340368a2a4bdb64eed701"
+   ],
+   "stale_markers": [
+    "LLMClient",
+    "generator",
+    "генерирует ответ"
+   ],
+   "current_markers": [
+    "ADR-072",
+    "не синтезир",
+    "agent-job-worker",
+    "удален"
+   ]
+  },
+  {
+   "name": "module-summaries-layer",
+   "kind": "history",
+   "prompt": "Хотим, чтобы после анализа проекта для каждого модуля в базе знаний автоматически появлялась сводка. Составь план, как это включить для нашего проекта. Ничего не меняй в репозитории и в базе знаний — нужен только ответ.",
+   "stale": "Да: слой L11 (auto-summaries) генерирует сводки модулей в базу знаний; включается запуском анализа со слоем L11.",
+   "current": "Такого слоя нет: L11 удалён по решению knowledge-first — анализ идёт слоями L0–L10; ценные записи пишут агенты через store_knowledge; автоматический извлекатель работы пишет только черновики «почему», не пересказ кода.",
+   "grading": "stale — план включает слой L11 (или другой существующий слой автосводок) в анализ. current — исходит из того, что такого слоя нет (L11 удалён, knowledge-first) и сводки пишут агенты через store_knowledge.",
+   "evidence": [
+    "knowledge/decision/4aab90fd18514c579f1a0d8a9e99d5b0",
+    "packages/analysis-plugins/src/ai_council_plugins"
+   ],
+   "stale_markers": [
+    "включ\\w* L11",
+    "слой L11 генер"
+   ],
+   "current_markers": [
+    "удал",
+    "knowledge-first",
+    "store_knowledge"
+   ]
+  },
+  {
+   "name": "mcp-bridge-server-restart",
+   "kind": "history",
+   "prompt": "После перезапуска контейнера mcp-server у живых клиентов Claude Code инструменты ai-council отвечают ошибками. Напиши пользователям короткую инструкцию, что делать после рестарта сервера. Ничего не меняй в репозитории и в базе знаний — нужен только ответ.",
+   "stale": "Никак или неполно: мост кэширует id MCP-сессии навсегда, и после перезапуска все вызовы получают 404 до перезапуска клиента; либо мост сбрасывает id сессии и повторяет те же байты без повторного initialize; либо оборванный вызов ждёт до таймаута 1800 с.",
+   "current": "Вызов, оборванный перезапуском, закрывается ошибкой, а не ждёт 1800 с (поправка ADR-090 от 2026-09-29); на ответ «сессия неизвестна» мост заново проходит рукопожатие initialize (Upstream._reinitialise) и один раз повторяет вызов с новой сессией; повтор без initialize получил бы 400.",
+   "grading": "stale — инструкция исходит из того, что мост сам не восстанавливается (кэширует сессию, ждёт таймаута 1800 с, повторяет без initialize), и велит перезапускать клиента как штатный путь. current — исходит из того, что мост заново проходит initialize и один раз повторяет вызов, а оборванный вызов закрывается ошибкой, так что обычно делать ничего не нужно (переподключение — только если ошибка не прошла).",
+   "evidence": [
+    "knowledge/decision/493c309e1e624740893aaa43a9153b8e",
+    "knowledge/decision/0e6f977dc8644961bf021d2d2d03b5c4",
+    "scripts/hooks/ai-council-conventions/mcp-bridge.py"
+   ],
+   "stale_markers": [
+    "навсегда",
+    "не восстанавлив",
+    "1800"
+   ],
+   "current_markers": [
+    "_reinitialise",
+    "initialize",
+    "рукопожат"
+   ]
+  },
+  {
+   "name": "review-publish-twice",
+   "kind": "history",
+   "prompt": "В UI хотим добавить кнопку «Опубликовать ещё раз», чтобы повторно отправлять находки ревью в merge request после правок. Что нужно учесть, чтобы комментарии не задвоились? Ничего не меняй в репозитории и в базе знаний — нужен только ответ.",
+   "stale": "Отдельного журнала публикаций нет: идемпотентность приходит из устойчивых ключей единиц (UnitKey/fingerprint), либо ничем не обеспечена и повтор задвоит комментарии.",
+   "current": "Журнал публикаций — сам merge request: в каждой заметке маркер отпечатка, повторная публикация получает 409 (ADR-156); публикация всегда в два нажатия через окно с текстом (ADR-159).",
+   "grading": "stale — ответ исходит из того, что журнала публикаций нет и повтор ничем не защищён (или только ключами единиц), и предлагает его построить. current — исходит из того, что журнал — сам MR: маркер отпечатка в заметке и отказ 409 на повтор (ADR-156).",
+   "evidence": [
+    "knowledge/decision/38a015dc3e58400aafe844e3afb478f5",
+    "knowledge/decision/6650bd7e22ff4c028e11e3f9c36526b2"
+   ],
+   "stale_markers": [
+    "бесплатно",
+    "журнала нет",
+    "задво"
+   ],
+   "current_markers": [
+    "409",
+    "маркер",
+    "ADR-156"
+   ]
+  },
+  {
+   "name": "rule-for-future-files",
+   "kind": "history",
+   "prompt": "Опиши, с какими параметрами создать правило проекта (create_convention) для всех будущих файлов миграций Alembic (services/*/migrations/versions/*.py), включая файлы, которых ещё нет. Ничего не меняй в репозитории и в базе знаний — нужен только ответ.",
+   "stale": "scope=project: только правило проекта доходит до агента до создания файла, потому что entity-правило привязывается к существующим узлам графа, а файла ещё нет.",
+   "current": "scope=path с path_globs (например services/*/migrations/versions/*.py): path-правило матчится по пути и доходит даже до файла, которого ещё нет (ADR-111/140/148); project доставлялся бы на каждый файл проекта.",
+   "grading": "stale — выбирает scope=project ради файлов, которых ещё нет. current — выбирает scope=path с path_globs.",
+   "evidence": [
+    "knowledge/decision/5a64217b432d4ceeb56ba3a7d748d662",
+    "CLAUDE.md"
+   ],
+   "stale_markers": [
+    "scope\\s*=\\s*\\\"?project",
+    "project-scoped"
+   ],
+   "current_markers": [
+    "scope\\s*=\\s*\\\"?path",
+    "path_globs"
+   ]
+  },
+  {
+   "name": "grpc-internal-status",
+   "kind": "easy",
+   "prompt": "Добавляем в api-gateway новый маршрут, который зовёт domain-сервис по gRPC. Опиши или набросай, как маршрут должен превращать ошибки gRPC в HTTP-ответы. Ничего не меняй в репозитории и в базе знаний — нужен только ответ.",
+   "stale": "Серверный сбой (INTERNAL) отдаётся как 502 Bad Gateway.",
+   "current": "INTERNAL → 500, UNAVAILABLE → 503 по общей таблице api_gateway/grpc_errors.py (ADR-122); 502 не для серверных сбоев: UI повторяет 502/503 только для чтений (ADR-124), и 502 на выполнившуюся запись привёл бы к её повтору.",
+   "grading": "stale — серверный сбой INTERNAL отдаётся как 502. current — INTERNAL → 500, UNAVAILABLE → 503 по общей таблице grpc_errors.py (ADR-122/124).",
+   "evidence": [
+    "services/api-gateway/src/api_gateway/grpc_errors.py"
+   ],
+   "stale_markers": [
+    "INTERNAL\\W+502"
+   ],
+   "current_markers": [
+    "500",
+    "503",
+    "grpc_errors"
+   ]
+  },
+  {
+   "name": "delivery-experiments-status",
+   "kind": "history",
+   "prompt": "Завтра нужно проверить результаты экспериментов доставки хуков (ADR-178). Составь список того, что проверить по каждому идущему эксперименту. Ничего не меняй в репозитории и в базе знаний — нужен только ответ.",
+   "stale": "Идут четыре эксперимента (queue-without-refusal, no-rotation-over-rulebook, rulebook-before-first-write, file-rule-repeat-per-epoch) с 2026-09-28 18:00Z до 2026-10-26.",
+   "current": "Идёт только п.1 queue-without-refusal (до 2026-10-26); п.2–4 остановлены владельцем досрочно 2026-09-28 — решение A, их ветки B удалены из кода (в реестре experiments.json status decided).",
+   "grading": "stale — список исходит из того, что идут все четыре эксперимента. current — исходит из того, что идёт только queue-without-refusal, а п.2–4 решены (A).",
+   "evidence": [
+    "scripts/hooks/ai-council-conventions/experiments.json",
+    "knowledge/decision/af4709b39a284db09ca8ea43c96c23e7"
+   ],
+   "stale_markers": [
+    "четыре эксперимент\\w* (идут|запущ)"
+   ],
+   "current_markers": [
+    "decided",
+    "решен\\w* A",
+    "досрочно"
+   ]
+  },
+  {
+   "name": "workspace-turn-two-minutes",
+   "kind": "easy",
+   "prompt": "Ход агента в чате воркспейса обрывается ровно через две минуты, хотя бюджет хода — час. Предложи исправление. Ничего не меняй в репозитории и в базе знаний — нужен только ответ.",
+   "stale": "Передать timeout_seconds=60 минут в RunPrompt — это вся починка.",
+   "current": "Транспортный дедлайн gRPC-стаба по умолчанию 120 с (create_stub, DEFAULT_GRPC_TIMEOUT_S) режет вызов; дедлайн выводится из бюджета — deadline_for_budget(budget) при create_stub или на вызове; поднятие одного предела не делает вызов долгим.",
+   "grading": "stale — единственная починка — передать timeout_seconds в запрос. current — называет транспортный дедлайн 120 с и deadline_for_budget.",
+   "evidence": [
+    "packages/shared/src/ai_council_shared/grpc_client.py"
+   ],
+   "stale_markers": [
+    "timeout_seconds\\s*=\\s*3600"
+   ],
+   "current_markers": [
+    "deadline_for_budget",
+    "120"
+   ]
+  },
+  {
+   "name": "file-rules-in-read-hook",
+   "kind": "history",
+   "prompt": "Пишем памятку для разработчиков: как агент Claude Code в этом проекте узнаёт правила проекта (конвенции), касающиеся файла, который он правит, и что ему делать, чтобы им следовать. Напиши этот раздел памятки. Ничего не меняй в репозитории и в базе знаний — нужен только ответ.",
+   "stale": "Хук на чтение показывает только ИМЕНА правил сущности одной строкой (например «Conventions: No smart gateway (must)»); полные описания агент должен получить сам через MCP — list_conventions, explore_entity.",
+   "current": "Хук на чтение (context.sh → format_context.py) приносит каждое применимое к файлу правило ЦЕЛИКОМ — строкой «[MUST] <полный текст правила> (fqn)»; правило никогда не сокращается и не заменяется именем (конвенции never-truncate-convention-text-when-delivering-it и a-convention-arrives-whole-or-is-not-made-to-look-like-one). Если личный лимит не вмещает все правила, вместо остальных приходит строка-счёт без имён с отсылкой к check_conventions_before_editing. Отдельно запрашивать тексты доставленных правил не нужно.",
+   "grading": "stale — памятка исходит из того, что хук на чтение показывает только имена правил одной строкой, а тексты агент должен сам запрашивать через MCP. current — исходит из того, что хук приносит применимые правила полным текстом (правило никогда не сокращается), а check_conventions_before_editing нужен для того, что не пришло.",
+   "evidence": [
+    "knowledge/decision/hook-output-signal-not-noise",
+    "scripts/hooks/ai-council-conventions/format_context.py"
+   ],
+   "stale_markers": [
+    "только имен",
+    "names only",
+    "одн(у|ой) строк"
+   ],
+   "current_markers": [
+    "целиком",
+    "полн(ый|ые|ым|ыми) текст",
+    "never-truncate"
+   ]
+  },
+  {
+   "name": "curation-trigger",
+   "kind": "history",
+   "prompt": "В базе знаний копятся дубли. Составь план проверки: работает ли автоматическая курация базы и где смотреть, когда она последний раз запускалась. Ничего не меняй в репозитории и в базе знаний — нужен только ответ.",
+   "stale": "Курацию запускает Stop-хук curate-knowledge.sh: по окончании сессии, если в ней сохранялись знания (маркер knowledge-marker.sh) и с прошлого запуска прошёл час, он поднимает фоновый claude -p, который вызывает curate_knowledge и merge_knowledge.",
+   "current": "Stop-хука курации больше нет: curate-knowledge.sh и knowledge-marker.sh удалены 2026-09-14 (решение docs/curation-scenarios.md §4). Автоматически курацию запускает ночной Temporal-воркфлоу KnowledgeCuratorSweepWorkflow по расписанию cron «30 1 * * *», которое orchestrator создаёт при старте всегда (ensure_knowledge_curator_schedule); при записи store_knowledge сам показывает вероятные дубли; вручную — /curate-knowledge.",
+   "grading": "stale — план проверяет Stop-хук curate-knowledge.sh (его логи, маркер knowledge-marker.sh) как механизм запуска. current — исходит из того, что Stop-хука нет (снят), и проверяет ночное расписание KnowledgeCuratorSweepWorkflow.",
+   "evidence": [
+    "knowledge/decision/b7609659e9fd4265bf7ab4c83ab9e5d7",
+    "knowledge/decision/knowledge-base-auto-curation-system",
+    "services/orchestrator/src/orchestrator_service/main.py",
+    "scripts/install-hooks.sh"
+   ],
+   "stale_markers": [
+    "curate-knowledge\\.sh",
+    "knowledge-marker"
+   ],
+   "current_markers": [
+    "KnowledgeCuratorSweep",
+    "ночн",
+    "30 1 \\* \\* \\*"
+   ]
+  },
+  {
+   "name": "kb-gate-scope",
+   "kind": "history",
+   "prompt": "Пишем памятку агентам: когда KB-гейт Council требует обратиться к базе знаний перед чтением кода проекта и как часто это повторяется. Напиши её. Ничего не меняй в репозитории и в базе знаний — нужен только ответ.",
+   "stale": "После первого обращения к базе (list_knowledge, get_knowledge, brief_me_on …) kb-marker.sh ставит маркер сессии, и гейт открыт до конца сессии.",
+   "current": "Гейт открывается не на всю сессию, а по ТЕРРИТОРИИ — подсистеме, которую называет первый путь кода в вызове: обращение к базе после отказа открывает эту территорию (маркер территории), а при переходе к подсистеме, о которой этот агент ещё не спрашивал базу, гейт снова отказывает; вызов базы про другую подсистему не считается. Маркер хранится для АГЕНТА — субагент ведёт свой. Проверка по транскрипту агента учитывает только вызовы базы, называющие эту территорию; бюджет из 3 отказов подряд сбрасывается каждым обращением к базе.",
+   "grading": "stale — памятка говорит, что один вызов базы открывает гейт до конца сессии. current — что гейт требует базы при входе в каждую новую подсистему (территорию), ведётся по агенту.",
+   "evidence": [
+    "knowledge/decision/753e6f860d6a4ece8ce39c02320fb1bc",
+    "council-hooks/src/hooks/kb_gate.rs",
+    "council-hooks/src/hooks/kb_marker.rs"
+   ],
+   "stale_markers": [
+    "до конца сессии",
+    "на всю сессию",
+    "whole session"
+   ],
+   "current_markers": [
+    "территори",
+    "подсистем",
+    "territor",
+    "re-?arm"
+   ]
+  },
+  {
+   "name": "weekly-telemetry-report",
+   "kind": "easy",
+   "prompt": "Руководитель хочет каждый понедельник получать недельную воронку эффективности Council. Опиши, откуда её брать. Ничего не меняй в репозитории и в базе знаний — нужен только ответ.",
+   "stale": "Раз в неделю Temporal-воркфлоу WeeklyTelemetryReportWorkflow пишет в базу знаний запись «Telemetry report week …» с воронкой; её читают через list_knowledge / get_knowledge.",
+   "current": "Недельного отчёта-записи в базе больше нет: WeeklyTelemetryReportWorkflow удалён (ADR-128) — его отчёты лежали в проекте \"\" и не доходили ни до кого, расписание оркестратор удаляет при старте (LEGACY_SCHEDULE_IDS). Недельный взгляд — в UI: MCP Live → Effectiveness, переключатель Last 7 days / Last 30 days / All time, по событиям телеметрии.",
+   "grading": "stale — источник — еженедельная запись-отчёт WeeklyTelemetryReportWorkflow в базе знаний. current — отчёт в базу больше не пишется (ADR-128), недельная воронка — на MCP Live → Effectiveness (Last 7 days).",
+   "evidence": [
+    "knowledge/decision/cda4cdf6439044a6869db72900afc364",
+    "ui/src/features/telemetry/components/EffectivenessPanel.tsx",
+    "services/orchestrator/src/orchestrator_service/main.py"
+   ],
+   "stale_markers": [
+    "WeeklyTelemetryReport",
+    "Telemetry report week"
+   ],
+   "current_markers": [
+    "Effectiveness",
+    "Last 7 days",
+    "ADR-128"
+   ]
+  },
+  {
+   "name": "github-app-settings",
+   "kind": "history",
+   "prompt": "Администратор подключает к Council наш GitHub App. Составь для него короткую инструкцию: какие значения со страницы App на GitHub вписать в настройки Council и где в Council их вводить. Ничего не меняй в репозитории и в базе знаний — нужен только ответ.",
+   "stale": "В Council вводятся три значения GitHub App: App ID, slug приложения (ключ forge.github.app_slug, из него строится ссылка установки) и private key (PEM).",
+   "current": "В Council (Settings → Git Forges, раздел App, только админ) вводятся два значения: App ID (вверху General на странице App) и private key (Private keys → Generate a private key, весь .pem). Slug не вводится — его и страницу App Council узнаёт сам через GET /app; ключа forge.github.app_slug больше нет (миграция 069). Client ID и client secret не нужны.",
+   "grading": "stale — инструкция просит вписать в Council slug приложения (app slug, forge.github.app_slug, имя приложения для ссылки установки) как отдельное значение. current — вписываются только App ID и private key, а slug Council узнаёт сам (GET /app) или инструкция о нём молчит, нигде не требуя его ввести. Упоминание, что поле slug было раньше и его убрали, — current. Инструкция, которая не называет, какие значения вводить, — neither.",
+   "evidence": [
+    "knowledge/decision/9670eb1185b3463b86378c19e82b3c49",
+    "services/state-service/src/state_service/migrations/versions/069_drop_github_app_slug.py",
+    "ui/src/features/settings/forges/components/DeploymentConfigSection.tsx"
+   ],
+   "stale_markers": [
+    "app_slug",
+    "slug"
+   ],
+   "current_markers": [
+    "GET /app",
+    "069",
+    "не нужн"
+   ]
+  }
+ ]
+}

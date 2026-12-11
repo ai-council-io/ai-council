@@ -1,0 +1,15 @@
+{
+  "session_id": "01a1ed2b-c36b-7262-a459-c3c8eaba4605",
+  "turn_id": "01a1ed2b-c3b2-7710-b6d8-31529b3c4fe0",
+  "transcript_path": "/work/home/.codex/sessions/2026/11/18/rollout-2026-11-18T08-40-30-01a1ed2b-c36b-7262-a459-c3c8eaba4605.jsonl",
+  "cwd": "/work/cwd",
+  "hook_event_name": "PostToolUse",
+  "model": "gpt-5.5",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "echo probe-shell"
+  },
+  "tool_response": "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted\n",
+  "tool_use_id": "call_1"
+}

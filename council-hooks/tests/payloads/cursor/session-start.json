@@ -1,0 +1,15 @@
+{
+  "conversation_id": "c-1f0d7e3a",
+  "generation_id": "g-5b2c9e11",
+  "model": "auto",
+  "cursor_version": "2026.11.22-e9042b2",
+  "workspace_roots": [
+    "/work"
+  ],
+  "user_email": null,
+  "transcript_path": "/home/.cursor/projects/work/agent-transcripts/c-1f0d7e3a.jsonl",
+  "hook_event_name": "sessionStart",
+  "session_id": "c-1f0d7e3a",
+  "is_background_agent": false,
+  "composer_mode": "agent"
+}

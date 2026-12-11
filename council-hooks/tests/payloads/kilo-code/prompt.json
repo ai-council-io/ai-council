@@ -1,0 +1,22 @@
+{
+  "hook_event_name": "chat.message",
+  "session_id": "ses_dc84391f9ffer7AHDpPWnS3VuS",
+  "cwd": "/work",
+  "event": {
+    "sessionID": "ses_dc84391f9ffer7AHDpPWnS3VuS",
+    "model": {
+      "providerID": "smoke",
+      "modelID": "smoke-model"
+    },
+    "messageID": "msg_237bc782c001iuaWx6zCXS9Tww",
+    "parts": [
+      {
+        "type": "text",
+        "text": "\"write, edit, read\"",
+        "messageID": "msg_237bc782c001iuaWx6zCXS9Tww",
+        "sessionID": "ses_dc84391f9ffer7AHDpPWnS3VuS",
+        "id": "prt_237bc783c0015prddqn90GDnf4"
+      }
+    ]
+  }
+}

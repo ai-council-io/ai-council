@@ -1,0 +1,108 @@
+# Executable gate for the knowledge review alerts (ADR-195, KC-2.7, R-KR-24). Run with:
+#
+#   bash scripts/run-tests.sh alerts
+#   uv run pytest tests/unit/test_infrastructure/test_alert_rules_pass_promtool.py
+#
+# The queue has no wait alarm since KC-2.21. The first rule watches the reader: without it, a reader
+# that stopped would leave the mismatch rule quiet, which reads exactly like every application
+# reading back as written.
+#
+# Every firing case has a control beside it that differs in the one thing the rule judges.
+rule_files:
+  - ../prometheus-rules/knowledge_review.yml
+
+evaluation_interval: 1m
+
+tests:
+  # 1. THE READER STOPPED. graph-service is up and scraped, so the series stay present; the read
+  #    time stops at 10m. Stale from 21m (60*21 - 600 > 600), `for: 10m` holds by 31m.
+  - interval: 1m
+    input_series:
+      - series: 'ai_council_knowledge_review_health_read_timestamp_seconds{job="graph-service",instance="graph-service:8002"}'
+        values: '0+60x10 600x40'
+      - series: 'ai_council_knowledge_review_applications_mismatched{job="graph-service",instance="graph-service:8002"}'
+        values: '0x50'
+    alert_rule_test:
+      - eval_time: 28m
+        alertname: KnowledgeReviewNotWatched
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: KnowledgeReviewNotWatched
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "The knowledge review queue has not been read for 10 minutes"
+              description: >-
+                graph-service reads the review queue every minute to export these numbers, and has
+                not managed to for 10 minutes — so KnowledgeReviewApplicationMismatched cannot fire,
+                which looks the same as every application reading back as written. The graph-service log says why ('Reading the
+                knowledge review queue for /metrics failed'). System Health section 07 reads the
+                queue itself and may still answer.
+
+  # 2. THE CONTROL. The read time tracks the clock: nothing fires.
+  - interval: 1m
+    input_series:
+      - series: 'ai_council_knowledge_review_health_read_timestamp_seconds{job="graph-service",instance="graph-service:8002"}'
+        values: '0+60x60'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: KnowledgeReviewNotWatched
+        exp_alerts: []
+
+  # 3. THE READER NEVER STARTED. No read time at all — staleness cannot be computed from nothing,
+  #    which is what the `absent()` half is for.
+  - interval: 1m
+    input_series:
+      - series: 'ai_council_knowledge_review_requests_waiting{job="graph-service",instance="graph-service:8002"}'
+        values: '3x30'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: KnowledgeReviewNotWatched
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "The knowledge review queue has not been read for 10 minutes"
+              description: >-
+                graph-service reads the review queue every minute to export these numbers, and has
+                not managed to for 10 minutes — so KnowledgeReviewApplicationMismatched cannot fire,
+                which looks the same as every application reading back as written. The graph-service log says why ('Reading the
+                knowledge review queue for /metrics failed'). System Health section 07 reads the
+                queue itself and may still answer.
+
+  # 4. An application read back different from what was written (R-KR-24): the alarm fires on the
+  #    count, and clears ten minutes after the delta is undone.
+  - interval: 1m
+    input_series:
+      - series: 'ai_council_knowledge_review_applications_mismatched{job="graph-service",instance="graph-service:8002"}'
+        values: '0x5 1x10 0x30'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: KnowledgeReviewApplicationMismatched
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: KnowledgeReviewApplicationMismatched
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "1 applied knowledge review verdict(s) read back different from what was written"
+              description: >-
+                After a review verdict was applied to a knowledge entry's position, the position read back
+                was not what the verdict wrote (R-KR-24). The project's Knowledge review journal lists the
+                delta; undo it and the next review applies it again. System Health section 07 names the
+                project.
+      - eval_time: 35m
+        alertname: KnowledgeReviewApplicationMismatched
+        exp_alerts: []
+
+  # 5. THE CONTROL. Applications read back as written — a measured zero: nothing fires.
+  - interval: 1m
+    input_series:
+      - series: 'ai_council_knowledge_review_applications_mismatched{job="graph-service",instance="graph-service:8002"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: KnowledgeReviewApplicationMismatched
+        exp_alerts: []

@@ -1,0 +1,5 @@
+[ok] Kilo Code: /home/person/.config/kilo/plugin: Council's plugin put in (hooks on plugin.setup, session.created, chat.message, tool.execute.after, session.idle)
+[ok] Kilo Code: /home/person/.config/kilo/kilo.jsonc: the ai-council server written
+[ok] Kilo Code: /home/person/.config/kilo/skills/ai-council: the skill linked
+[ok] Kilo Code: /home/person/.kilo/rules/ai-council.md: written
+  - Kilo Code (directory /home/person/.config/kilo): Council installed hooks, mcp, skill, rules

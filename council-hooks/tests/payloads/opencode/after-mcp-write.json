@@ -1,0 +1,28 @@
+{
+  "hook_event_name": "tool.execute.after",
+  "session_id": "ses_df8d7d52cffel5PqceL08tueSq",
+  "cwd": "/work",
+  "event": {
+    "tool": "ai-council_update_knowledge",
+    "sessionID": "ses_df8d7d52cffel5PqceL08tueSq",
+    "agent": "build",
+    "messageID": "msg_207282d2b001LmEdoK8N1w95a8",
+    "id": "call_0",
+    "input": {
+      "fqn": "a1000000-0000-4000-8000-000000000001::knowledge/note/0138bab0387e4b1b99697c017e6ae1a4",
+      "append_content": "\n\nopencode probe of the knowledge-tree hook."
+    },
+    "status": "completed",
+    "result": {
+      "output": {
+        "result": "<knowledge_updated fqn=\"a1000000-0000-4000-8000-000000000001::knowledge/note/0138bab0387e4b1b99697c017e6ae1a4\" linked_count=\"0\" appended=\"true\" replaced=\"false\" content_hash=\"72559e37d32ac196137f33391ad66dee71cc882d7a8c1a7c996766a93f63a7f6\">\n  \"HK-3.1 live probe: knowledge-tree from claude -p (delete me)\" appended 57 chars; body is now 662 chars.\n  Linked to 0 code entities.\n</knowledge_updated>"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "<knowledge_updated fqn=\"a1000000-0000-4000-8000-000000000001::knowledge/note/0138bab0387e4b1b99697c017e6ae1a4\" linked_count=\"0\" appended=\"true\" replaced=\"false\" content_hash=\"72559e37d32ac196137f33391ad66dee71cc882d7a8c1a7c996766a93f63a7f6\">\n  \"HK-3.1 live probe: knowledge-tree from claude -p (delete me)\" appended 57 chars; body is now 662 chars.\n  Linked to 0 code entities.\n</knowledge_updated>"
+        }
+      ]
+    }
+  }
+}

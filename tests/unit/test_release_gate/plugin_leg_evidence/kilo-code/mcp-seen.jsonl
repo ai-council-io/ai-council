@@ -1,0 +1,5 @@
+{"method": "initialize", "session": "ses_daf7c656effeq0Yd8mn5TY2Fbl", "source": "hook", "tree": "0f1e2d3c4b5a6978"}
+{"method": "notifications/initialized", "session": "ses_daf7c656effeq0Yd8mn5TY2Fbl", "source": "hook", "tree": "0f1e2d3c4b5a6978"}
+{"method": "tools/list", "session": "ses_daf7c656effeq0Yd8mn5TY2Fbl", "source": "hook", "tree": "0f1e2d3c4b5a6978"}
+{"method": "tools/call", "session": "ses_daf7c656effeq0Yd8mn5TY2Fbl", "source": "hook", "tree": "0f1e2d3c4b5a6978"}
+{"method": "notifications/cancelled", "session": "ses_daf7c656effeq0Yd8mn5TY2Fbl", "source": "hook", "tree": "0f1e2d3c4b5a6978"}

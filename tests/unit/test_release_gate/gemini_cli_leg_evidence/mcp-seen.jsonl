@@ -1,0 +1,12 @@
+{"method": "initialize", "session": "", "source": "none", "tree": "9a53d03bb134beaf"}
+{"method": "notifications/initialized", "session": "", "source": "none", "tree": "9a53d03bb134beaf"}
+{"method": "prompts/list", "session": "", "source": "none", "tree": "9a53d03bb134beaf"}
+{"method": "tools/list", "session": "", "source": "none", "tree": "9a53d03bb134beaf"}
+{"method": "resources/list", "session": "", "source": "none", "tree": "9a53d03bb134beaf"}
+{"method": "tools/call", "session": "00000000-0000-4000-8000-000000000001", "source": "hook", "tree": "9a53d03bb134beaf"}
+{"method": "initialize", "session": "", "source": "none", "tree": "d3942a9f7c90df6b"}
+{"method": "notifications/initialized", "session": "", "source": "none", "tree": "d3942a9f7c90df6b"}
+{"method": "prompts/list", "session": "", "source": "none", "tree": "d3942a9f7c90df6b"}
+{"method": "tools/list", "session": "", "source": "none", "tree": "d3942a9f7c90df6b"}
+{"method": "resources/list", "session": "", "source": "none", "tree": "d3942a9f7c90df6b"}
+{"method": "tools/call", "session": "00000000-0000-4000-8000-000000000002", "source": "hook", "tree": "d3942a9f7c90df6b"}
