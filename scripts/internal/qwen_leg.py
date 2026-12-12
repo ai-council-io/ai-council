@@ -52,6 +52,7 @@ import leg_hooks
 import leg_knowledge
 import leg_machine
 import leg_mcp_recorder
+import leg_tree
 import leg_trust
 
 TOOL = "list_projects"
@@ -369,9 +370,15 @@ def drive(origin: str, work: Path) -> dict:
         # agent_session keeps whole seconds, so the run counts from the start of its second.
         since = float(math.floor(time.time()))
         port = model.server_address[1]
-        qwen_rc = _run_qwen(_argv(qwen), work, home, port, (tree, name))
+        # A tree the bridge can name. The smoke's analysed fixture is a bare directory on purpose
+        # — a `local` project without `.git` is a supported shape — and a folder in no git tree
+        # has no identity to send, so `qwen[call-names-the-tree]` could never pass here. The Codex
+        # leg has run in such a copy since it was written; this one was red on 2026-12-11/12
+        # (tree: '' on every call) against a bridge that behaved as designed.
+        copy = leg_tree.git_copy(tree, work / "tree", SUBJECT, "16zr") if tree else ""
+        qwen_rc = _run_qwen(_argv(qwen), work, home, port, (copy, name))
         trusted = leg_trust.rerun(work, _argv(qwen), lambda argv, where: _run_qwen(
-            argv, where, home, port, (tree, name)))
+            argv, where, home, port, (copy, name)))
         sessions = _qwen_sessions(origin, token, since)
     finally:
         model.shutdown()

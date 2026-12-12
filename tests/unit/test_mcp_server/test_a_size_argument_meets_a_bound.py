@@ -27,6 +27,16 @@ caller sets the size": `limit`, `offset`, `depth`, `snippet_lines`,
 A tool with neither is the AF-107 defect itself: a caller-settable size with
 nothing on the other end.
 
+## How the call walk resolves a name
+
+A function is read from its own module, and a bare call inside it is resolved the
+way Python would: the name defined in that module, else the name the module
+imports from another tool module. That matters because names collide: a method
+`render` in one module and a different `render` in another are not the same
+function, and counting by text made the walk take 104 of 482 functions — its own
+"implausible" bound caught it. Calls through an attribute (`x.format_y(`) are
+never counted: that is another object's method sharing a name.
+
 ## What it does not see
 
 **A size the PROJECT sets.** The population is "a caller-settable size", so a tool with no
@@ -45,6 +55,8 @@ from __future__ import annotations
 
 import ast
 import re
+import textwrap
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -57,42 +69,94 @@ _BUDGET_CALL = re.compile(r"take_within_budget|take_within_share|share_budget")
 _DECLARES = re.compile(r"^\s*Response size:", re.MULTILINE)
 
 
-def _functions() -> list[tuple[str, str]]:
-    """``(name, source)`` of every function in the tool modules, bar the budget primitives'."""
-    found = []
+@cache
+def _modules() -> dict[str, dict[str, str]]:
+    """``module -> {function: source}`` of every tool module, bar the budget primitives'."""
+    modules: dict[str, dict[str, str]] = {}
     for path in sorted(_TOOLS_DIR.glob("*.py")):
         if path.name == "response_budget.py":
             continue
         source = path.read_text()
         lines = source.splitlines()
-        found.extend(
-            (node.name, "\n".join(lines[node.lineno - 1 : node.end_lineno]))
+        modules[path.stem] = {
+            node.name: "\n".join(lines[node.lineno - 1 : node.end_lineno])
             for node in ast.walk(ast.parse(source))
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        )
+        }
+    return modules
+
+
+@cache
+def _imports() -> dict[str, dict[str, str]]:
+    """``module -> {local name: tool module it came from}``, from ``from .x import y``.
+
+    Only a name imported into the module can be called bare; an attribute call is another
+    object's method, and ``import x`` is not how these modules take each other.
+    """
+    found: dict[str, dict[str, str]] = {}
+    for path in sorted(_TOOLS_DIR.glob("*.py")):
+        if path.name == "response_budget.py":
+            continue
+        mapping: dict[str, str] = {}
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                origin = node.module.split(".")[-1]
+                for alias in node.names:
+                    mapping[alias.asname or alias.name] = origin
+        found[path.stem] = mapping
     return found
 
 
-def _budgeted_formatters() -> set[str]:
+def _calls(source: str) -> set[str]:
+    """Names called BARE in this function — `format_x(` yes, `x.format_x(` no, text in a docstring no.
+
+    Read from the parsed call nodes: a docstring or a comment naming a function is not a call,
+    and counting it told the walk a function spends a budget it never touches.
+    """
+    return {
+        node.func.id
+        for node in ast.walk(ast.parse(textwrap.dedent(source)))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+
+
+def _resolve(module: str, name: str) -> tuple[str, str] | None:
+    """Where a bare name called in ``module`` is defined: its own module first, then its import."""
+    if name in _modules().get(module, {}):
+        return module, name
+    origin = _imports().get(module, {}).get(name)
+    if origin and name in _modules().get(origin, {}):
+        return origin, name
+    return None
+
+
+def _budgeted_formatters() -> set[tuple[str, str]]:
     """Functions that spend the budget themselves, so the tools calling them inherit it.
 
     Read from EVERY tool module. Until 2026-09-23 only `formatters.py` was read, so
     `enforcement._fmt_similar` was invisible here and its tool passed on a declared bound alone.
 
-    Closed over calls: a formatter that delegates to one that spends the budget spends it too.
-    Until 2026-09-29 only a DIRECT call counted, so `format_code_search` — which since ADR-182
-    hands every answer to `_format_code_search` — read as unbounded and failed `grep_code`, a
-    tool whose answer never stopped being budgeted.
+    Closed over calls: a formatter that delegates to one that spends the budget spends it too, and
+    the name is resolved to the module that defines or exports it. Until 2026-09-29 only a DIRECT
+    call counted, so `format_code_search` — which since ADR-182 hands every answer to
+    `_format_code_search` — read as unbounded and failed `grep_code`. Reading the text instead of
+    the calls made the walk take 104 of 482 functions on 2026-12-11 (a bare `render`, a docstring
+    naming a formatter), which its own implausible-count assertion caught.
     """
-    functions = _functions()
-    budgeted = {name for name, source in functions if _BUDGET_CALL.search(source)}
+    modules = _modules()
+    budgeted = {
+        (module, name)
+        for module, functions in modules.items()
+        for name, source in functions.items()
+        if _BUDGET_CALL.search(source)
+    }
     while True:
         grown = {
-            name for name, source in functions
-            if name not in budgeted
-            # Not a call through an attribute: `x.render(` or `client.list_conventions(` is another object's
-            # method that only shares a budgeted function's name, and counting it let the walk take 107 of 459.
-            and any(re.search(rf"(?<!def )(?<![\w.])\b{f}\s*\(", source) for f in budgeted)
+            (module, name)
+            for module, functions in modules.items()
+            for name, source in functions.items()
+            if (module, name) not in budgeted
+            and any(_resolve(module, call) in budgeted for call in _calls(source))
         }
         if not grown:
             return budgeted
@@ -100,13 +164,13 @@ def _budgeted_formatters() -> set[str]:
 
 
 class _Tool:
-    def __init__(self, name: str, ints: list[str], body: str, doc: str) -> None:
-        self.name, self.ints, self.body, self.doc = name, ints, body, doc
+    def __init__(self, module: str, name: str, ints: list[str], body: str, doc: str) -> None:
+        self.module, self.name, self.ints, self.body, self.doc = module, name, ints, body, doc
 
-    def bounded(self, budgeted: set[str]) -> bool:
+    def bounded(self, budgeted: set[tuple[str, str]]) -> bool:
         if _BUDGET_CALL.search(self.body):
             return True
-        return any(re.search(rf"\b{f}\s*\(", self.body) for f in budgeted)
+        return any(_resolve(self.module, call) in budgeted for call in _calls(self.body))
 
     def declares(self) -> bool:
         return bool(_DECLARES.search(self.doc))
@@ -135,7 +199,7 @@ def _sizeable_tools() -> list[_Tool]:
             ]
             if ints:
                 found.append(_Tool(
-                    node.name, ints,
+                    path.stem, node.name, ints,
                     "\n".join(lines[node.lineno - 1 : node.end_lineno]),
                     ast.get_docstring(node) or "",
                 ))
@@ -180,12 +244,12 @@ class TestNothingIsSizedByTheCallerAlone:
                     assert len(said) >= 20, f"{tool.name}: 'Response size:' names nothing"
 
     def test_the_graph_budget_actually_bites(self) -> None:
-        """The gate above reads TEXT; this reads the OUTPUT.
+        """The gate above reads the SOURCE; this reads the OUTPUT.
 
-        `_budgeted_formatters` matches on the presence of a budget call, so a call
-        that is present and inert would satisfy it — a weakness demonstrated by a
-        mutation that shadowed the call with `(10**9, 10**9) or share_budget(...)`
-        and passed. Text cannot tell a spent budget from a mentioned one.
+        `_budgeted_formatters` reads the calls a function makes, so a call that is present and
+        inert would satisfy it — a weakness demonstrated by a mutation that shadowed the call
+        with `(10**9, 10**9) or share_budget(...)` and passed. Source cannot tell a spent budget
+        from a mentioned one.
 
         `format_graph` is where that matters, because it is the surface AF-107
         found unbounded, so its budget is checked by executing it on an input no
@@ -240,11 +304,12 @@ class TestNothingIsSizedByTheCallerAlone:
         and it would pass while checking nothing.
         """
         budgeted = _budgeted_formatters()
-        assert {"format_graph", "format_architecture", "_fmt_similar"} <= budgeted, (
-            f"known budget spenders are missing from {sorted(budgeted)} — the walk is broken"
+        names = {name for _, name in budgeted}
+        assert {"format_graph", "format_architecture", "_fmt_similar"} <= names, (
+            f"known budget spenders are missing from {sorted(names)} — the walk is broken"
         )
-        everything = {name for name, _ in _functions()}
-        assert len(budgeted) * 5 < len(everything), (
-            f"{len(budgeted)} of {len(everything)} functions claim to spend the budget — "
+        everything = sum(len(functions) for functions in _modules().values())
+        assert len(budgeted) * 5 < everything, (
+            f"{len(budgeted)} of {everything} functions claim to spend the budget — "
             f"implausible, the walk is matching too much"
         )

@@ -167,6 +167,24 @@ def test_a_body_cut_short_reddens_only_the_context(tmp_path: Path) -> None:
     _assert_only(out, "FAIL  junie[context-reaches-the-model]")
 
 
+def test_a_request_without_the_gate_s_refusal_reddens_only_the_gate(tmp_path: Path) -> None:
+    """The refusal replaced by a notice that is not the gate's: the search went through."""
+    def cut(d: Path) -> None:
+        _replace(d / REQUEST, "BLOCKED by the AI Council KB-first gate", "a notice that is not the gate")
+
+    out = _run(tmp_path, cut)
+    _assert_only(out, "FAIL  junie[gate-refusal-reaches-the-model]")
+
+
+def test_a_request_without_the_recall_hint_reddens_only_the_recall(tmp_path: Path) -> None:
+    """The hint replaced by text that names neither the term nor its entry: recall never arrived."""
+    def cut(d: Path) -> None:
+        _replace(d / REQUEST, '[Recall] You have used \\"', "[Recall removed ")
+
+    out = _run(tmp_path, cut)
+    _assert_only(out, "FAIL  junie[recall-reaches-the-model]")
+
+
 def test_a_run_without_the_smoke_s_project_warns_that_the_context_is_not_verified(tmp_path: Path) -> None:
     out = _run(tmp_path, lambda d: _replace(d / "evidence.json", _evidence(d)["context_marker"], ""))
     assert "junie[context-reaches-the-model] is NOT verified" in out, out

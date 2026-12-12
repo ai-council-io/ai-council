@@ -41,14 +41,32 @@ def host_is_loopback(host: str) -> bool:
     return h.endswith(".localhost") or h.endswith(".local")
 
 
+_FORWARDED_SCHEMES = frozenset({"http", "https"})
+
+
+def _forwarded_scheme(request: Request) -> str:
+    """The scheme the browser used, as the edge measured it; ``""`` when nothing measured it.
+
+    The gateway is reached over plain http from the ui container's nginx, so the request itself
+    cannot say. nginx sends ``X-Forwarded-Proto``: its own ``$scheme`` when it terminates TLS,
+    or the value a TLS-terminating proxy in front passed on (the ``map`` in ``ui/nginx.conf`` —
+    the other half of this contract). Only the two scheme spellings count as a measurement;
+    anything else leaves the caller to the host heuristic.
+    """
+    raw = request.headers.get("x-forwarded-proto", "")
+    proto = raw.split(",", 1)[0].strip().lower()
+    return proto if proto in _FORWARDED_SCHEMES else ""
+
+
 def resolve_council_origin(request: Request) -> tuple[str, str]:
     """Derive the ``(scheme, host)`` the operator used to reach Council.
 
     Host precedence: ``X-Forwarded-Host`` (first hop) → ``Host`` header →
-    Starlette's parsed netloc. Scheme is ``https`` unless the host is
-    loopback/local, because the UI's reverse proxy terminates TLS and rewrites
-    ``X-Forwarded-Proto`` to its own upstream (http) — trusting it would
-    mislabel every FQDN deployment as http.
+    Starlette's parsed netloc.
+
+    Scheme: the edge's own ``X-Forwarded-Proto`` when it names a scheme, since only the edge
+    knows whether the browser spoke TLS (see :func:`_forwarded_scheme`). Without one, ``https``
+    unless the host is loopback/local — the local docker-compose smoke.
 
     Returns ``("", "")`` when no host can be determined; the caller then falls
     back to ``settings.ui_base_url`` (see :func:`council_origin`) and finally a
@@ -62,7 +80,7 @@ def resolve_council_origin(request: Request) -> tuple[str, str]:
         host = (request.url.netloc or request.url.hostname or "").strip()
     if not host:
         return "", ""
-    scheme = "http" if host_is_loopback(host) else "https"
+    scheme = _forwarded_scheme(request) or ("http" if host_is_loopback(host) else "https")
     return scheme, host
 
 

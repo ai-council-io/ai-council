@@ -218,6 +218,15 @@ def test_every_not_judged_road_names_a_road_that_exists() -> None:
     assert set(NOT_JUDGED_BY_ADDRESS) <= set(POPULATION) - set(EXEMPT)
 
 
+def _title_search_term(value: ast.expr) -> ast.expr:
+    """The term the domain searches by: `TitleRoad(search=…)` carries it (HK-7.31), else it is the value."""
+    if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id == "TitleRoad":
+        for kw in value.keywords:
+            if kw.arg == "search":
+                return kw.value
+    return value
+
+
 @pytest.mark.parametrize("rpc", sorted(NOT_JUDGED_BY_ADDRESS))
 def test_a_search_by_title_is_narrowed_to_the_writer_s_line(rpc: str) -> None:
     """BR-1.3: the domain gets `upsert_by_title` only as `title_search` answers it for this request."""
@@ -229,11 +238,13 @@ def test_a_search_by_title_is_narrowed_to_the_writer_s_line(rpc: str) -> None:
     ]
     assert passed, f"{rpc} hands the domain no upsert_by_title at all — the derivation is blind"
     for value in passed:
-        assert isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id == "title_search", (
+        term = _title_search_term(value)
+        assert isinstance(term, ast.Call) and isinstance(term.func, ast.Name) and term.func.id == "title_search", (
             f"{rpc} passes upsert_by_title={ast.unparse(value)}: a search by title that skips "
-            "`title_search` spans every branch, whatever the writer's line"
+            "`title_search` spans every branch, whatever the writer's line — and a `bool(...)` "
+            "around it collapses the line the domain would search by"
         )
-        assert ast.unparse(value.args[0]) in {"req", "request"}, f"{rpc} narrows by {ast.unparse(value.args[0])}"
+        assert ast.unparse(term.args[0]) in {"req", "request"}, f"{rpc} narrows by {ast.unparse(term.args[0])}"
 
 
 @pytest.mark.parametrize("rpc", JUDGED)

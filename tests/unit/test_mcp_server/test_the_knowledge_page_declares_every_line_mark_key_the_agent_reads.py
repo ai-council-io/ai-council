@@ -61,11 +61,49 @@ def _entry_keys() -> set[str]:
     return keys
 
 
+def _type_files() -> dict[str, str]:
+    """Every file of the page's type catalog, by name — a base interface lives in its own module."""
+    return {path.name: path.read_text(encoding="utf-8") for path in API_TYPES.parent.glob("*.ts")}
+
+
+def _imports_of(text: str) -> dict[str, str]:
+    """Local type name -> the file it is imported from, inside the same catalog."""
+    found: dict[str, str] = {}
+    for match in re.finditer(r"import(?: type)?\s*\{([^}]+)\}\s*from\s*['\"]\./([\w.-]+)['\"]", text):
+        for part in match.group(1).split(","):
+            found[part.split(" as ")[-1].strip()] = f"{match.group(2)}.ts"
+    return found
+
+
 def _declared(interface: str) -> set[str]:
-    text = API_TYPES.read_text(encoding="utf-8")
-    found = re.search(rf"^export interface {interface} \{{\n(.*?)^\}}", text, re.MULTILINE | re.DOTALL)
-    assert found, f"{API_TYPES} declares no `export interface {interface}`"
-    return set(re.findall(r"^  (\w+)\??:", found.group(1), re.MULTILINE))
+    """The keys an interface declares, its `extends` bases included, across the type catalog.
+
+    The panel's type carries a base (`KnowledgeDetail extends LineTextsCarried`), which lives in
+    its own file; a key declared on the base is declared on the page, and a parser that read one
+    interface in one file would call that key missing.
+    """
+    files = _type_files()
+    keys: set[str] = set()
+    pending, seen = [(interface, API_TYPES.name)], set()
+    while pending:
+        name, filename = pending.pop()
+        if (name, filename) in seen:
+            continue
+        seen.add((name, filename))
+        text = files[filename]
+        found = re.search(
+            rf"^export interface {name}(?: extends ([^{{]+))? \{{\n(.*?)^\}}",
+            text,
+            re.MULTILINE | re.DOTALL,
+        )
+        assert found, f"ui/src/types/{filename} declares no `export interface {name}`"
+        if found.group(1):
+            imported = _imports_of(text)
+            for part in found.group(1).split(","):
+                base = part.split("<")[0].strip()
+                pending.append((base, imported.get(base, filename)))
+        keys |= set(re.findall(r"^  (\w+)\??:", found.group(2), re.MULTILINE))
+    return keys
 
 
 def test_the_renderers_read_both_states() -> None:

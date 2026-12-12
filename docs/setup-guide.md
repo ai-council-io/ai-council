@@ -104,7 +104,7 @@ source ~/.bashrc  # or restart the terminal
 npm install -g @anthropic-ai/claude-code
 
 # Option 2: via curl
-curl -fsSL https://claude.ai/install.sh | sh
+curl -fsSL https://claude.ai/install.sh | bash
 ```
 
 After installing, log in:

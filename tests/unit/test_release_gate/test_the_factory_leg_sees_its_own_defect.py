@@ -18,10 +18,10 @@ search sent again and refused by the gate, the read of ``reporting/service.py`` 
 was queued, sent again and refused with that knowledge handed over, sent again and run, the tool search,
 Council's answer, ``echo recall`` — run, its recollection queued — and ``echo after``, refused with the
 recollection handed over, sent again and run; the model names the leg's term in its own text beside the
-search, the read, Council's tool and ``echo recall``. Trimmed for the repository and nothing else: the tool declarations keep only their names,
-the system prompt, the prompt hook's rulebook after the notice, a gate's refusal after its sentence, a
-hand-over's opening, its rulebook's closing words, its recall line and the last line of each of the leg's
-entries, and the
+search, the read, Council's tool and ``echo recall``. Trimmed for the repository and nothing else: the
+tool declarations keep only their names, the system prompt, the prompt hook's rulebook after the notice, a
+gate's refusal after its sentence, a hand-over's opening, its rulebook's closing words, its recall line and
+the last line of each of the leg's entries, and the
 long user message keep the parts judged, the stand's project list is one project, the tree id is neutral,
 and machine paths are ``<work>``.
 

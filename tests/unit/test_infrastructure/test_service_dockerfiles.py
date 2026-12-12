@@ -631,19 +631,45 @@ def _site_id(site: tuple[Path, int, str, str]) -> str:
     return f"{site[0].relative_to(_REPO_ROOT).as_posix()}:{site[1]}"
 
 
+def _scripts_naming_a_build(root: Path = _SCRIPTS) -> set[str]:
+    """Every script with ``docker build`` on a line that is not a comment.
+
+    A second, plainer reading of the same population: two words in a row after
+    splitting on whitespace, no regex and no continuation folding. A walk that
+    loses a site loses its file here too, and the two answers are compared.
+    """
+    named: set[str] = set()
+    for path in sorted(root.rglob("*.sh")):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.lstrip().startswith("#"):
+                continue
+            words = line.split()
+            if any(a == "docker" and b == "build" for a, b in zip(words, words[1:], strict=False)):
+                named.add(path.relative_to(_REPO_ROOT).as_posix())
+                break
+    return named
+
+
 def test_the_build_sites_are_found() -> None:
     """A parser that matches nothing passes the rule below forever.
 
-    Named here are sites of the open tree; the release's own are checked where the
-    release tooling lives.
+    The size of the population is deliberately NOT written here. It differs
+    between the full tree and the open one, and a number remembered from one of
+    them goes stale the day a build script is added or removed — the open tree's
+    unit run is where that surfaces, months later, as a release that will not go
+    out. Compared instead are two independent readings of the same population,
+    plus one member whose presence is known in advance.
     """
-    sites = _docker_build_sites()
-    assert len(sites) >= 4, f"only {len(sites)} `docker build` sites found — parser broke"
-    scripts = {s[0].relative_to(_REPO_ROOT).as_posix() for s in sites}
-    for expected in (
-        "scripts/build-vector-base.sh",  # the embedding model's base image
-    ):
-        assert expected in scripts, f"{expected} dropped out of the walk"
+    walked = {site[0].relative_to(_REPO_ROOT).as_posix() for site in _docker_build_sites()}
+    missed = _scripts_naming_a_build() - walked
+    assert not missed, (
+        f"the walk reports no site in {sorted(missed)}, where a plain line scan finds "
+        "`docker build` on a line that is not a comment — the matcher, the root or "
+        "the continuation folding broke"
+    )
+    assert "scripts/build-vector-base.sh" in walked, (
+        "scripts/build-vector-base.sh (the embedding model's base image) dropped out of the walk"
+    )
 
 
 def test_the_exempt_kind_of_build_site_exists() -> None:

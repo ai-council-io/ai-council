@@ -37,6 +37,7 @@ from graph_service.domain.visibility import ReadScope, UnseenEntry, WriterLine
 from graph_service.rows import integer, text
 
 if TYPE_CHECKING:
+    from graph_service.domain.knowledge.write_scope import SeenFrom
     from graph_service.repository import Neo4jRepository
 
 
@@ -123,7 +124,9 @@ class TitleAsk:
 class TitleRoad:
     """The terms of a store by title: where its search spans, and what version its caller read (HK-7.31)."""
 
-    search: bool = True
+    #: The term `found_by_title` searches by — `True` (the whole project) or the writer's line
+    #: (`SeenFrom`, BR-1.3). A plain `bool` here would collapse the line and widen the search.
+    search: bool | SeenFrom = True
     expected: str = ""
 
 

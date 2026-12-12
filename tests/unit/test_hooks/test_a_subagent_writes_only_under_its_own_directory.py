@@ -79,6 +79,12 @@ SHARED_BY_DESIGN: dict[str, str] = {
     "context-delivery-spent-announced": (
         "that the session total ran out is said ONCE per conversation, not once per agent"
     ),
+    "telemetry-reported": (
+        "whether THIS CONVERSATION's events reached Council — the sweep of an abandoned session "
+        "files its end from this mark (`council-hooks/src/purge.rs`), and every agent in the "
+        "conversation reports into the same session; a per-agent mark would leave the sweep "
+        "unable to tell a reported conversation from one that never reached Council"
+    ),
 }
 
 

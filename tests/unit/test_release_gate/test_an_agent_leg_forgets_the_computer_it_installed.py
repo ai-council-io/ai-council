@@ -46,14 +46,42 @@ def test_the_population_holds_the_legs_known_to_mint() -> None:
     assert {"codex_leg", "qwen_leg", "grok_leg", "hermes_leg"} <= names, names
 
 
+def _forgets(path: Path, drive: ast.FunctionDef) -> bool:
+    """Whether ``drive``'s finally forgets the computer — directly, or through one helper it calls.
+
+    A leg may keep its cleanup in a helper (`qwen_leg._clear` takes back its entries, its computer
+    and its key together); what is asked is that the finally reaches `leg_machine.forget`, not
+    that the call stands on the finally's own line.
+    """
+    helpers = {
+        node.name: ast.unparse(node)
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name != "drive"
+    }
+    for node in ast.walk(drive):
+        if not isinstance(node, ast.Try):
+            continue
+        for stmt in node.finalbody:
+            text = ast.unparse(stmt)
+            if "leg_machine.forget(" in text:
+                return True
+            called = {
+                call.func.id for call in ast.walk(stmt)
+                if isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+            }
+            if any("leg_machine.forget(" in helpers.get(name, "") for name in called):
+                return True
+    return False
+
+
 @pytest.mark.parametrize("leg", _legs(), ids=lambda path: path.stem)
 def test_a_leg_that_mints_a_key_forgets_its_computer(leg: Path) -> None:
     drive = _drive(leg)
     assert drive is not None
-    finals = [ast.unparse(stmt) for node in ast.walk(drive) if isinstance(node, ast.Try) for stmt in node.finalbody]
-    assert any("leg_machine.forget(" in line for line in finals), (
-        f"{leg.name}: drive() must call leg_machine.forget(origin, token, home) in its finally, "
-        "or every run leaves the computer its install reported on the stand"
+    assert _forgets(leg, drive), (
+        f"{leg.name}: drive() must call leg_machine.forget(origin, token, home) in its finally "
+        "(directly or through a helper it calls there), or every run leaves the computer its "
+        "install reported on the stand"
     )
 
 

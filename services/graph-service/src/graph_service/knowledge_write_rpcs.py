@@ -197,7 +197,9 @@ class KnowledgeWriteRpcs(ImportAuditRpcs):
                 # HK-7.31: the title road is an edit, and carries the same compare-and-set as the edit
                 # road — both terms travel together because the size ratchet refuses a new keyword.
                 upsert_by_title=TitleRoad(
-                    search=bool(title_search(req, upsert_by_title=req.upsert_by_title)),
+                    # Not `bool(...)`: `title_search` answers with the writer's line (BR-1.3) while the
+                    # rule is on, and collapsing it to a bool makes the search span every branch.
+                    search=title_search(req, upsert_by_title=req.upsert_by_title),
                     expected=req.expected_content_hash,
                 ),
                 validator=self._validator,

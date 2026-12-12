@@ -68,6 +68,37 @@ class TestResolveCouncilOrigin:
         assert resolve_council_origin(_req({})) == ("", "")
 
 
+class TestTheSchemeIsTheEdgeS:
+    """nginx measures the scheme the browser used and sends it; guessing from the host name
+    labelled every install without TLS `https` (defect a9c287d6)."""
+
+    def test_forwarded_http_beats_the_fqdn_guess(self) -> None:
+        assert resolve_council_origin(
+            _req({"x-forwarded-host": "10.0.0.5", "x-forwarded-proto": "http"}),
+        ) == ("http", "10.0.0.5")
+
+    def test_forwarded_https_beats_the_loopback_guess(self) -> None:
+        assert resolve_council_origin(
+            _req({"host": "localhost:8443", "x-forwarded-proto": "https"}),
+        ) == ("https", "localhost:8443")
+
+    def test_first_hop_of_a_proxy_chain(self) -> None:
+        assert resolve_council_origin(
+            _req({"host": "council.example.com", "x-forwarded-proto": "https, http"}),
+        ) == ("https", "council.example.com")
+
+    def test_spelling_is_not_sensitive(self) -> None:
+        assert resolve_council_origin(
+            _req({"host": "10.0.0.5", "x-forwarded-proto": "HTTP"}),
+        ) == ("http", "10.0.0.5")
+
+    def test_a_value_that_is_not_a_scheme_falls_back_to_the_host(self) -> None:
+        """Only the two spellings are measurements; anything else is not one."""
+        assert resolve_council_origin(
+            _req({"host": "council.example.com", "x-forwarded-proto": "ftp"}),
+        ) == ("https", "council.example.com")
+
+
 class TestCouncilOrigin:
     def test_request_wins_over_setting(self) -> None:
         assert council_origin(

@@ -33,6 +33,11 @@ function readTokenFromStorageState(): string | undefined {
 }
 
 test('Knowledge — an unmeasured and a held entry say so, and the filter finds both (HK-D25 rule 8)', async ({ page, request }) => {
+  // The release gate runs this spec beside every other leg on one machine. Alone it finishes in
+  // 5–7 s; under the gate it was red 2 of 3 runs (2026-12-11, 12) on an element that does appear.
+  // The window grows for a loaded stand; what is asserted does not change.
+  test.setTimeout(90_000)
+  const shown = expect.configure({ timeout: 20_000 })
   const token = readTokenFromStorageState()
   const headers = token ? { Authorization: `Bearer ${token}` } : {}
   let projectId = process.env.SMOKE_PROJECT_ID ?? ''
@@ -77,28 +82,40 @@ test('Knowledge — an unmeasured and a held entry say so, and the filter finds 
     await seed(unmeasuredTitle, { line_unmeasured: unmeasuredReason })
     const heldFqn = await seed(heldTitle, { line_unmeasured: unmeasuredReason, held_reason: heldReason, held_lines: offered })
 
+    // The page fetches its listing ONCE, so a fetch that raced the write stays empty and the
+    // assertion below then polls an element that can never appear. Wait until the listing the
+    // page will read holds both entries — the held one only under the filter's two flags.
+    // Measured 2026-12-12: 4/4 green run alone, 2 of 3 red in the release gate.
+    const listed = async (title: string, withHeld = false): Promise<boolean> => {
+      const query = withHeld ? '?only_line_unmeasured=true&include_held=true' : ''
+      const res = await request.get(`${API_BASE}${listPath}${query}`, { headers })
+      return res.ok() && (await res.text()).includes(title)
+    }
+    await expect.poll(() => listed(unmeasuredTitle), { timeout: 30_000, message: 'the listing never held the unmeasured entry' }).toBe(true)
+    await expect.poll(() => listed(heldTitle, true), { timeout: 30_000, message: 'the filtered listing never held the held entry' }).toBe(true)
+
     // The default listing: the unmeasured entry is knowledge of the project, marked; the held one is not knowledge yet.
     await page.goto(listPath)
     await search.fill(`Line marks probe ${stamp}`)
-    await expect(card(unmeasuredTitle)).toBeVisible()
-    await expect(card(heldTitle)).toHaveCount(0)
-    await expect(row(unmeasuredTitle).getByText('branch not measured', { exact: true })).toBeVisible()
+    await shown(card(unmeasuredTitle)).toBeVisible()
+    await shown(card(heldTitle)).toHaveCount(0)
+    await shown(row(unmeasuredTitle).getByText('branch not measured', { exact: true })).toBeVisible()
 
     // The filter: both, each with its own badge.
     await page.getByRole('button', { name: 'Branch not measured' }).click()
-    await expect(card(unmeasuredTitle)).toBeVisible()
-    await expect(card(heldTitle)).toBeVisible()
-    await expect(row(heldTitle).getByText('held', { exact: true })).toBeVisible()
-    await expect(row(unmeasuredTitle).getByText('branch not measured', { exact: true })).toBeVisible()
+    await shown(card(unmeasuredTitle)).toBeVisible()
+    await shown(card(heldTitle)).toBeVisible()
+    await shown(row(heldTitle).getByText('held', { exact: true })).toBeVisible()
+    await shown(row(unmeasuredTitle).getByText('branch not measured', { exact: true })).toBeVisible()
 
     // The held entry, opened by its address: why, what it means, the offered branches, and nothing to press.
     await page.goto(entryPath(heldFqn))
     const notice = page.getByTestId('line-marks-notice')
-    await expect(notice).toBeVisible()
-    await expect(notice).toContainText('Held — not knowledge yet')
-    await expect(notice).toContainText(heldReason)
-    for (const line of offered) await expect(notice.getByText(line, { exact: true })).toBeVisible()
-    await expect(notice.getByRole('button')).toHaveCount(0)
+    await shown(notice).toBeVisible()
+    await shown(notice).toContainText('Held — not knowledge yet')
+    await shown(notice).toContainText(heldReason)
+    for (const line of offered) await shown(notice.getByText(line, { exact: true })).toBeVisible()
+    await shown(notice.getByRole('button')).toHaveCount(0)
     await page.screenshot({ path: 'test-results/knowledge-line-marks-held.png' })
   } finally {
     for (const fqn of seeded) {

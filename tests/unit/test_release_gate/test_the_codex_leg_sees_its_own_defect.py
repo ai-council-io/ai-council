@@ -177,7 +177,7 @@ def test_a_hint_that_reached_the_model_passes_the_recall(tmp_path: Path) -> None
 
 def test_a_hint_that_never_reached_the_model_reddens_only_the_recall(tmp_path: Path) -> None:
     out = _run(tmp_path, lambda d: _plant_hint(d, "nothing about the term"))
-    _assert_only(out, f"FAIL  {RECALL}", warn=0)
+    _assert_only(out, "FAIL  codex[recall-reaches-the-model]", warn=0)
 
 
 def test_an_installer_that_left_codex_out_reddens_only_the_install(tmp_path: Path) -> None:

@@ -401,6 +401,8 @@ async def list_defects(
     Rows: short id (the first 8 characters of the FQN's hash), status, severity, component, age in days, title, FQN —
     50 per page, newest first. It reads your own line of development; `all_branches` reads every branch.
 
+    Response size: 50 rows per page — `offset` moves that window and never widens it.
+
     Args:
         project: Project name or UUID.
         status: Which rows to list: active (open and in-progress, the default), a single status, none (entries with no

@@ -210,7 +210,13 @@ chat_signin_leg() {
   }
 
   _chat_signin_drive "$tmp/mcp-control" "$tmp/control.json" env -u CLAUDE_CONFIG_DIR
+  # The dead cell must not reach a gateway. A machine whose shell exports ANTHROPIC_BASE_URL and
+  # ANTHROPIC_AUTH_TOKEN (the owner's does) sends `claude` down that road and ignores the file
+  # below — measured 2026-12-12: the turn answered `ok` in 1.72 s and three markers reddened over
+  # a product that was fine. Cleared here only: the control's whole purpose is the machine's road.
   _chat_signin_drive "$tmp/mcp-dead" "$tmp/dead.json" env \
+    -u ANTHROPIC_BASE_URL \
+    -u ANTHROPIC_AUTH_TOKEN \
     CLAUDE_CONFIG_DIR="$tmp/dead" \
     AI_COUNCIL_BRIDGE_CLAUDE_CREDENTIALS_PATH="$tmp/dead/.credentials.json"
 
