@@ -23,8 +23,13 @@ about.
 
 ## Quick start
 
-AI Council runs as a stack of containers on one Linux machine with Docker. The images of every release are
-published with it, so nothing has to be built.
+AI Council runs as a stack of containers on one Linux machine with Docker (Compose v2.24+). The images of
+every release are published with it, so nothing has to be built.
+
+Beside Docker the install needs `python3`, `uv` and the Claude Code CLI signed in as the user who installs
+(`claude auth login`): it starts the host processes behind AI chat, workspace tasks and the knowledge review.
+Without any of them it stops before deploying and names what is missing; `--no-host-workers` installs the stack
+alone.
 
 **From the published images** — one command, nothing to clone and no flag to fill in:
 
@@ -67,8 +72,7 @@ A clone's first run names the registry and the release; later runs read them bac
 `infrastructure/.env`, so `git pull` and `scripts/quickstart.sh` update the installation. `--from-source` is
 the developer's road: it builds every image of the stack from this tree and needs no registry.
 
-The install needs Docker with Compose v2.24+, `python3`, `uv` and the Claude Code CLI signed in as the user
-who installs; building the images from a clone also needs the toolchain of §3. The
+Building the images from a clone also needs the toolchain of §3. The
 [Quick start](docs/setup-guide.md#quick-start-from-one-command-to-an-analysed-project) section of the setup
 guide takes you from either command to an analysed project, GitHub and the AI chat. Hardware requirements are
 in [§1 of the setup guide](docs/setup-guide.md#1-system-requirements).
