@@ -42,6 +42,17 @@ the data. `--tag release-YYYY-MM-DD-HHMM` pins a release instead of the recommen
 another registry. If no release has been published yet, `install.sh` stops and says so, naming the way to pin
 one.
 
+The first run prints the administrator's sign-in when it finishes — the e-mail it asked for and a
+password it generated:
+
+```
+Administrator: admin@ai-council.local / <the generated password>
+```
+
+Sign in with them, then create an API key for your coding agent — *Connect your coding agent* below. The
+same password is `AI_COUNCIL_SEED_ADMIN_PASSWORD` in `~/ai-council/infrastructure/.env`, and a later run
+keeps it.
+
 **From a clone of this repository** — the same stack, from this tree:
 
 ```bash

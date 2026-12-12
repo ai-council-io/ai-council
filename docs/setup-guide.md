@@ -16,7 +16,9 @@ user who installs (`claude auth login`, §2.2) — see §1 for memory and disk. 
    `~/ai-council/infrastructure/.env` with every secret, deploys the stack from prebuilt images, waits until
    every service behind the gateway accepts connections, starts the host processes of step 7, and prints the
    address and the administrator's sign-in.
-2. **Sign in** at the printed address with the printed e-mail and password (§6.1).
+2. **Sign in** at the printed address with the printed e-mail and password (§6.1). Step 1 prints them as
+   `Administrator: <e-mail> / <password>`; the password is `AI_COUNCIL_SEED_ADMIN_PASSWORD` in
+   `~/ai-council/infrastructure/.env`, and a later run keeps it.
 3. **Add a project from a directory.** Put its code into the projects directory the first run asked for
    (`AI_COUNCIL_PROJECTS_DIR` in `infrastructure/.env`, by default `~/ai-council/projects`), for example
    `git clone https://github.com/pallets/flask ~/ai-council/projects/flask`. Then Dashboard → **Create Project** with
