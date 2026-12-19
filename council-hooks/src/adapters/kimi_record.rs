@@ -31,6 +31,7 @@ pub static KIMI_CODE: Form = Form {
     kb_calls,
     kb_inputs,
     result,
+    any_result: None,
     located: Some(located),
     started: None,
     own_words: Some(own_words),

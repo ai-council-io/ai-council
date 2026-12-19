@@ -40,6 +40,7 @@ class BranchSpec:
     #: How the tip moved since the graph's last one (`TIP_MOVE_*`); empty when not judged. Only
     #: ``rewritten`` opens a new epoch of the line's journal (see ``UPSERT_BRANCHES``).
     tip_move: str = ""
+    parent_unknown: str = ""
 
 
 @dataclass

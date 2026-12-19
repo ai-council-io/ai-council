@@ -95,7 +95,7 @@ async def test_get_problems_of_kind_asks_for_the_page_it_was_given() -> None:
         )
 
     client.get_problems_by_kind.assert_awaited_once_with(
-        "pid", "python:S7503", branch="", page=(200, 20),
+        "pid", "python:S7503", branch=None, page=(200, 20),
     )
     assert 'total="2220"' in result
 

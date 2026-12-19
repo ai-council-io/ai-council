@@ -102,7 +102,7 @@ MATCH (r:ClaimReviewRequest {fqn: row.fqn})
 WHERE r.project_id = $pid AND r.status = $pending AND r.git_judged_at IS NULL
 SET r.git_judged_at = $now, r.git_verdict = row.verdict, r.git_settled = row.settled
 FOREACH (_ IN CASE WHEN row.close THEN [1] ELSE [] END |
-  SET r.status = $obsolete, r.cause = row.cause, r.cause_at = $now, r.obsoleted_at = $now)
+  SET r.status = $obsolete, r.waiting_for = null, r.cause = row.cause, r.cause_at = $now, r.obsoleted_at = $now)
 RETURN count(CASE WHEN row.verdict = $confirmed THEN 1 END) AS confirmed,
        count(CASE WHEN row.verdict <> $confirmed THEN 1 END) AS unconfirmed,
        count(CASE WHEN row.close THEN 1 END) AS closed

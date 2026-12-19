@@ -203,7 +203,7 @@ _DETAIL_TEMPLATE = (
     "MATCH (t:Ticket) WHERE t.project_id = $pid AND t.external_id = $external_id "
     "OPTIONAL MATCH (k:KnowledgeEntry {project_id: $pid})-[:DISTILLED_FROM]->(t) "
     f"WHERE {_NOTE_WHERE_SLOT} "
-    "WITH t, k ORDER BY k.updated_at DESC "
+    "WITH t, k ORDER BY CASE WHEN k.fqn = t.knowledge_fqn THEN 0 ELSE 1 END, k.updated_at DESC, k.fqn "
     "WITH t, head(collect(k)) AS note "
     "RETURN t.fqn AS fqn, t.external_id AS external_id, t.source_id AS source_id, "
     "t.tracker AS tracker, t.subject AS subject, t.description AS description, "

@@ -32,6 +32,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from ai_council_shared.knowledge_review import confirmation_models
 from ai_council_shared.work_budget import (
@@ -43,6 +44,9 @@ from ai_council_shared.work_budget import (
 )
 
 from review_service.domain.review_settings import ReviewerOffer, UnusableReviewSettingsError
+
+if TYPE_CHECKING:
+    from ai_council_proto.ai_council.common.v1 import KnowledgeReviewQueueDiagnostics
 
 #: The key of the project settings blob this module reads and writes — beside the code review's.
 SETTINGS_SECTION = "knowledge_review"
@@ -140,6 +144,7 @@ class KnowledgeQueue:
     waiting_pairs: int | None = None
     taken_today_code: int | None = None
     taken_today_pairs: int | None = None
+    diagnostics: KnowledgeReviewQueueDiagnostics | None = None
 
 
 def ranked_models(offer: ReviewerOffer, measurements: Measurements) -> tuple[str, ...]:

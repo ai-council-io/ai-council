@@ -8,12 +8,12 @@
   "main": "src/server.mjs",
   "scripts": {
     "start": "node src/server.mjs",
-    "test": "node --test test/",
+    "test": "node --test",
     "bundle": "esbuild src/server.mjs --bundle --platform=node --format=esm --external:jsdom --outfile=dist/server.mjs"
   },
   "dependencies": {
     "jsdom": "28.1.0",
-    "mermaid": "12.0.0"
+    "mermaid": "12.4.1"
   },
   "devDependencies": {
     "esbuild": "0.25.0"

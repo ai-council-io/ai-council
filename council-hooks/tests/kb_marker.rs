@@ -80,9 +80,9 @@ fn marker(window: &Path, territory: &str) -> PathBuf {
 #[test]
 fn a_knowledge_call_opens_the_window_the_refused_territory_and_ends_the_refusals() {
     let stand = stand();
-    let dir = agent_dir(&stand, "s-1", "");
+    let dir = window_of(&stand, "s-1", "");
     fs::write(dir.join(format!("kb-pending-{PROJECT}")), "council-hooks\n").unwrap();
-    fs::write(dir.join(format!("kb-denials-{PROJECT}")), "2\n").unwrap();
+    fs::create_dir_all(dir.join(format!("kb-denials-{PROJECT}/owed/call"))).unwrap();
     run(
         &stand,
         "claude-code",
@@ -94,6 +94,38 @@ fn a_knowledge_call_opens_the_window_the_refused_territory_and_ends_the_refusals
     assert!(marker(&window, "council-hooks").is_file());
     assert!(!dir.join(format!("kb-pending-{PROJECT}")).exists());
     assert!(!dir.join(format!("kb-denials-{PROJECT}")).exists());
+}
+
+#[test]
+fn a_council_write_answer_resets_the_budget_without_opening_a_place() {
+    let stand = stand();
+    let window = window_of(&stand, "s-write", "");
+    let budget = window.join(format!("kb-denials-{PROJECT}"));
+    for kind in ["confirmed", "unconfirmed", "owed"] {
+        fs::create_dir_all(budget.join(kind).join("call")).unwrap();
+    }
+    let table: Value = serde_json::from_str(include_str!("../hook-registrations.json")).unwrap();
+    let rows = table["claude-code"].as_array().unwrap();
+    let row = rows.iter().find(|row| row["hook"] == "kb-marker").unwrap();
+    let matcher = regex_lite::Regex::new(row["matcher"].as_str().unwrap()).unwrap();
+    for tool in ["store_knowledge", "update_knowledge", "list_projects"] {
+        assert!(matcher.is_match(&format!("mcp__ai-council__{tool}")));
+    }
+    let write = "store_knowledge";
+    let failed = payload(
+        &stand,
+        "s-write",
+        None,
+        write,
+        "Error executing tool store_knowledge",
+    );
+    run(&stand, "claude-code", "kb-marker", &failed);
+    assert!(budget.is_dir());
+
+    let saved = payload(&stand, "s-write", None, write, "<knowledge_stored/>");
+    run(&stand, "claude-code", "kb-marker", &saved);
+    assert!(!budget.exists());
+    assert!(!marker(&window, "").exists());
 }
 
 fn brief(file: &str) -> String {

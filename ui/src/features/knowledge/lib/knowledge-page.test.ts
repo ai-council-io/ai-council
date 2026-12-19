@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { emptyListDescription, listingFigures, paneClasses, rejectionBrief, selectAllLabel } from './knowledge-page'
+import { emptyListDescription, listingFigures, rejectionBrief, selectAllLabel } from './knowledge-page'
 
 describe('knowledge-page — what the page decides', () => {
   it('the empty list does not repeat advice the search note already gave', () => {
-    expect(emptyListDescription('kr-43', 1)).toBe('The note above says where this word does live.')
-    expect(emptyListDescription('kr-43', 0)).toBe('Try a different search term.')
-    expect(emptyListDescription('', 0)).toMatch(/^Knowledge entries capture/)
+    expect(emptyListDescription('kr-43', [{ kind: 'in-bodies', text: 'Entry uses the word in its body' }], 100, true)).toBeUndefined()
+    expect(emptyListDescription('kr-43', [{ kind: 'out-of-script', text: 'Titles use other alphabets' }], 100, true)).toBe('Try a different search term.')
+    expect(emptyListDescription('', [], 100, true)).toBe('Change the filters to see more entries.')
+    expect(emptyListDescription('', [], 0, true)).toContain('Create one')
+    expect(emptyListDescription('', [], 0, false)).toBe('Knowledge entries capture architectural decisions, diagrams, and notes.')
   })
 
   it('an older server without base_total counts the filter as the base', () => {
@@ -22,11 +24,6 @@ describe('knowledge-page — what the page decides', () => {
     expect(selectAllLabel(true, 2, 9, false)).toBe('Select all loaded (2 of 9)')
     expect(selectAllLabel(false, 2, 2, true)).toBe('Select all (filtered)')
     expect(selectAllLabel(false, 2, 2, false)).toBe('Select all')
-  })
-
-  it('an open entry hides the header and the list below lg only', () => {
-    expect(paneClasses(true)).toEqual({ header: 'hidden lg:flex', list: 'hidden shrink-0 lg:block lg:w-2/5 xl:w-[34%]' })
-    expect(paneClasses(false)).toEqual({ header: '', list: 'flex-1' })
   })
 
   it('a toast names a rejection in brief: the form shows it whole, and a long toast covers Save', () => {

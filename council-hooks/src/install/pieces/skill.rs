@@ -10,16 +10,81 @@
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::env::Env;
 use crate::install::files::link_dir;
 use crate::install::links;
+use crate::places::Places;
 
 /// Marks a directory as Council's copy of its skill: such a directory is replaced and taken out
 /// like a link; one without it is a person's.
 pub const COPY_MARK: &str = ".ai-council-copy";
+
+/// Where Council's skills live in the hooks root — in a checkout's install, a link into it.
+pub fn source(env: &Env) -> PathBuf {
+    Places::resolve(env)
+        .hooks_root
+        .join("ai-council-conventions")
+        .join("skills")
+}
+
+/// The skill directories Council's tree holds, by name in sorted order.
+fn names(root: &Path) -> Vec<String> {
+    let Ok(read) = fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = read
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| !name.starts_with('.'))
+        .collect();
+    names.sort();
+    names
+}
+
+/// Each destination link for the skills in Council's tree, under the agent's skills place.
+pub fn destinations(place: Option<&PathBuf>, env: &Env) -> Vec<PathBuf> {
+    let Some(place) = place else {
+        return Vec::new();
+    };
+    names(&source(env))
+        .into_iter()
+        .map(|name| place.join(name))
+        .collect()
+}
+
+/// Every skill in Council's tree into the agent's skills directory, linked or copied.
+pub fn put_all(place: &Path, env: &Env, copy: bool) -> Result<String, String> {
+    let root = source(env);
+    let names = names(&root);
+    if names.is_empty() {
+        return Err(format!(
+            "Council's tree holds no skills at {}",
+            root.display()
+        ));
+    }
+    let (mut said, mut errors) = (Vec::new(), Vec::new());
+    for name in names {
+        let (link, skill) = (place.join(&name), root.join(&name));
+        match if copy {
+            put_copy(&link, &skill)
+        } else {
+            put(&link, &skill)
+        } {
+            Ok(line) => said.push(line),
+            Err(why) => errors.push(why),
+        }
+    }
+    if errors.is_empty() {
+        Ok(said.join("; "))
+    } else {
+        Err(errors.join("; "))
+    }
+}
 
 /// Whether the registry gives this agent a copy of the skill on Windows, where Council's links are
 /// junctions: an agent measured not to list a junction in its skills directory.
@@ -67,6 +132,27 @@ pub fn put_copy(dir: &Path, skill: &Path) -> Result<String, String> {
         })
         .map_err(|error| format!("could not copy the skill to {}: {error}", dir.display()))?;
     Ok(format!("{}: the skill copied", dir.display()))
+}
+
+/// Every skill of Council's under `place` taken out; a person's skill there stays.
+pub fn drop_all(place: &Path, hooks_root: &Path) -> Result<String, String> {
+    let Ok(read) = fs::read_dir(place) else {
+        return Ok(format!("{}: no Council skill", place.display()));
+    };
+    let mut paths: Vec<PathBuf> = read.flatten().map(|entry| entry.path()).collect();
+    paths.sort();
+    let mut said = Vec::new();
+    for path in paths {
+        let line = drop(&path, hooks_root)?;
+        if !line.ends_with(": no Council skill") {
+            said.push(line);
+        }
+    }
+    if said.is_empty() {
+        Ok(format!("{}: no Council skill", place.display()))
+    } else {
+        Ok(said.join("; "))
+    }
 }
 
 pub fn drop(link: &Path, hooks_root: &Path) -> Result<String, String> {

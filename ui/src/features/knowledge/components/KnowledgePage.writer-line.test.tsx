@@ -76,6 +76,8 @@ vi.mock('../api/use-knowledge', () => {
 })
 
 vi.mock('@/lib/diagram/engine', () => ({ preloadDiagramEngine: vi.fn() }))
+vi.mock('@/features/projects/api/use-project', () => ({ useProject: () => ({ data: { id: 'p1' } }) }))
+vi.mock('@/features/projects/lib/use-can-manage-project', () => ({ useCanOnProject: () => () => true }))
 
 vi.mock('./KnowledgeCard', () => ({
   KnowledgeCard: (p: { entry: KnowledgeItem; onEdit: (f: string) => void }) => (

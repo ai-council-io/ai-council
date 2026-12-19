@@ -131,7 +131,7 @@ function TicketPlaceholder({
     <div className="flex h-full flex-col overflow-hidden rounded-lg border bg-card" role="status">
       <div className="flex items-start justify-between gap-3 border-b px-4 py-3">
         <span className="font-mono text-xs text-muted-foreground">{ticketRef(externalId)}</span>
-        <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close ticket detail">
+        <Button variant="ghost" size="icon" className="hidden lg:inline-flex" onClick={onClose} aria-label="Close ticket detail">
           <X className="h-4 w-4" />
         </Button>
       </div>
@@ -195,7 +195,7 @@ export function TicketDetailPanel({
   const doneRatio = detail ? doneRatioPercent(detail.done_ratio) : 0
 
   return (
-    <div className="flex h-full flex-col overflow-hidden rounded-lg border bg-card">
+    <div className="h-full min-w-0 overflow-y-auto rounded-lg border bg-card [overflow-wrap:anywhere]">
       <div className="flex items-start justify-between gap-3 border-b px-4 py-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -206,12 +206,12 @@ export function TicketDetailPanel({
             {t.subject || '(no subject)'}
           </h2>
         </div>
-        <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close ticket detail">
+        <Button variant="ghost" size="icon" className="hidden lg:inline-flex" onClick={onClose} aria-label="Close ticket detail">
           <X className="h-4 w-4" />
         </Button>
       </div>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
+      <div className="min-w-0 space-y-4 px-4 py-4">
         <div className="flex flex-wrap items-center gap-2">
           {t.status && (
             <StatusPill
@@ -394,6 +394,11 @@ function DistilledKnowledge({ projectId, detail }: { projectId: string; detail: 
 function DistilledNote({ projectId, detail }: { projectId: string; detail: TicketDetail }) {
   return (
     <>
+      {detail.status && (
+        <p className="mt-1 text-sm text-muted-foreground [overflow-wrap:anywhere]">
+          Tracker status is {detail.status}. This note may describe an earlier status.
+        </p>
+      )}
       {detail.knowledge_title && (
         <p className="mt-2 text-sm font-medium text-foreground/90 [overflow-wrap:anywhere]">
           {detail.knowledge_title}

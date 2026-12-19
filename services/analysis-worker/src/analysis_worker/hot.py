@@ -31,6 +31,7 @@ from temporalio import activity
 
 from analysis_worker.contract import require_contract
 from analysis_worker.core import run_layered_analysis
+from analysis_worker.layer_delta import reuse_unchanged_rows
 
 logger = logging.getLogger(__name__)
 
@@ -57,12 +58,13 @@ async def run_hot_analysis(job: LayeredAnalysisInput) -> dict[str, Any]:
     shape across modes.
     """
     require_contract(job.contract_version, activity="run_hot_analysis")
-    return await run_layered_analysis(
-        project_path=job.project_path,
-        project_id=job.project_id,
-        languages=job.languages,
-        layers=HOT_LAYERS,
-        job_id=job.job_id,
-        changed_files=job.changed_files,
-        vectorize=job.vectorize,
-    )
+    with reuse_unchanged_rows():
+        return await run_layered_analysis(
+            project_path=job.project_path,
+            project_id=job.project_id,
+            languages=job.languages,
+            layers=HOT_LAYERS,
+            job_id=job.job_id,
+            changed_files=job.changed_files,
+            vectorize=job.vectorize,
+        )

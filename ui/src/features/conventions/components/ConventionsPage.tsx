@@ -1,6 +1,9 @@
-import { useState, useMemo, useCallback } from 'react'
-import { useParams } from 'react-router'
-import { Badge } from '@/components/ui/badge'
+import { useState, useMemo, useCallback, type ReactNode } from 'react'
+import { useNavigate, useParams } from 'react-router'
+import { ListPane } from '@/components/common/ListPane'
+import { SplitView, WorkPage, WorkPageHeader } from '@/components/common/WorkPage'
+import { useListReturn } from '@/components/common/use-list-return'
+import { useMediaQuery } from '@/lib/use-media-query'
 import { Button } from '@/components/ui/button'
 import { SearchInput } from '@/components/common/SearchInput'
 import { LoadingSpinner } from '@/components/common/LoadingSpinner'
@@ -38,6 +41,7 @@ import type {
 } from '../api/use-conventions'
 import { extractApiError } from '@/lib/api-errors'
 import { createdMessage, savedMessage } from '../lib/created-message'
+import { conventionHref } from '../lib/convention-link'
 import type { SendResult } from '@/lib/send-result'
 
 
@@ -79,9 +83,29 @@ function emptyListCopy(
   }
 }
 
+function useConventionSelection() {
+  const { id: projectId, conventionSlug } = useParams<{ id: string; conventionSlug: string }>()
+  const navigate = useNavigate()
+  const selectedFqn = conventionSlug ? `${projectId}::convention/${conventionSlug}` : null
+  const setSelectedFqn = useCallback((fqn: string | null) => {
+    if (!projectId || fqn === selectedFqn) return
+    const slug = fqn?.slice(`${projectId}::convention/`.length)
+    void navigate(conventionHref(projectId, slug), { replace: true })
+  }, [navigate, projectId, selectedFqn])
+  return { projectId, selectedFqn, setSelectedFqn }
+}
+
+function useSuccessorName(conventions: ConventionItem[], fqn?: string | null) {
+  return useMemo(() => {
+    if (!fqn) return undefined
+    return conventions.find((convention) => convention.fqn === fqn)?.name
+  }, [conventions, fqn])
+}
+
 export function ConventionsPage() {
-  const { id: projectId } = useParams<{ id: string }>()
-  const { data, isLoading } = useConventions(projectId)
+  const { projectId, selectedFqn, setSelectedFqn } = useConventionSelection()
+  const listing = useConventions(projectId)
+  const { data, isLoading, isFetching } = listing
   const createMutation = useCreateConvention(projectId)
   const updateMutation = useUpdateConvention(projectId)
   const deleteMutation = useDeleteConvention(projectId)
@@ -93,31 +117,26 @@ export function ConventionsPage() {
 
   const [severityFilter, setSeverityFilter] = useState<SeverityFilter>('all')
   const [view, setView] = useState<ConventionView>('current')
-  // The viewer's own drafts (ADR-167): the server lists a draft to its author alone.
   const [draftsOnly, setDraftsOnly] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
-  const [selectedFqn, setSelectedFqn] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<
-    { fqn: string; name: string; boundCount: number } | null
+    Pick<ConventionItem, 'fqn' | 'name' | 'is_draft'> | null
   >(null)
   // Multi-select "copy to project" mode.
   const [selectionMode, setSelectionMode] = useState(false)
   const [selectedForCopy, setSelectedForCopy] = useState<Set<string>>(new Set())
   const [copyDialogOpen, setCopyDialogOpen] = useState(false)
 
-  const { data: selectedDetail, isLoading: detailLoading } = useConventionDetail(
+  const openId = selectionMode ? null : selectedFqn
+  const wide = useMediaQuery('(min-width: 64rem)', true)
+  const { viewportRef, headingRef, detailRef } = useListReturn(openId, wide, isFetching)
+  const { data: selectedDetail, isLoading: detailLoading, error: detailError, refetch: refetchDetail } = useConventionDetail(
     projectId,
     selectedFqn,
   )
 
-  // A retired convention names its successor by FQN; the list already holds every
-  // convention, so resolve the display name here rather than fetching it again.
-  const successorName = useMemo(() => {
-    const fqn = selectedDetail?.superseded_by_fqn
-    if (!fqn) return undefined
-    return conventions.find((c) => c.fqn === fqn)?.name
-  }, [selectedDetail, conventions])
+  const successorName = useSuccessorName(conventions, selectedDetail?.superseded_by_fqn)
 
   const filtered = useMemo(
     () =>
@@ -153,12 +172,8 @@ export function ConventionsPage() {
 
   const handleDelete = useCallback(
     (fqn: string) => {
-      const c = conventions.find((x) => x.fqn === fqn)
-      setPendingDelete({
-        fqn,
-        name: c?.name ?? fqn,
-        boundCount: c?.bound_count ?? 0,
-      })
+      const convention = conventions.find((item) => item.fqn === fqn)
+      if (convention) setPendingDelete(convention)
     },
     [conventions],
   )
@@ -196,12 +211,12 @@ export function ConventionsPage() {
         setPendingDelete(null)
       },
     })
-  }, [pendingDelete, deleteMutation, selectedFqn])
+  }, [pendingDelete, deleteMutation, selectedFqn, setSelectedFqn])
 
   const handleSelect = useCallback((fqn: string) => {
     setSelectedFqn(fqn)
     setEditing(false)
-  }, [])
+  }, [setSelectedFqn])
 
   const toggleCopy = useCallback((fqn: string) => {
     setSelectedForCopy((prev) => {
@@ -217,12 +232,12 @@ export function ConventionsPage() {
     setSelectedForCopy(new Set())
     setSelectedFqn(null)
     setEditing(false)
-  }, [])
+  }, [setSelectedFqn])
 
   const handleEdit = useCallback((fqn: string) => {
     setSelectedFqn(fqn)
     setEditing(true)
-  }, [])
+  }, [setSelectedFqn])
 
   const handleSave = useCallback(
     async (fqn: string, payload: ConventionUpdateInput): Promise<SaveOutcome> => {
@@ -269,21 +284,12 @@ export function ConventionsPage() {
     [createMutation],
   )
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <LoadingSpinner />
-      </div>
-    )
-  }
-
   const totalCount = data?.total ?? 0
   // The payload carries deletions the current view hides, so "is this list
   // narrowed?" has to be asked against the view's own population — otherwise the
   // header reads "59 of 59 conventions" the moment a single rule is deleted.
   const viewTotal = view === 'deleted' ? deletedCount : totalCount
   const showingFiltered = filtered.length !== viewTotal
-  const hasDetail = selectedFqn !== null
   const emptyCopy = emptyListCopy(
     view,
     Boolean(searchQuery) || severityFilter !== 'all' || draftsOnly,
@@ -295,60 +301,52 @@ export function ConventionsPage() {
     setDraftsOnly(false)
   }
 
-  return (
-    <div className="flex h-full flex-col overflow-hidden">
-      {/* Fixed top zone — header + toolbar stay pinned while the list + detail
-          region below scroll independently. */}
-      <div className="shrink-0 space-y-4 px-6 pt-6 pb-4">
-        {/* Header — on a phone the filter takes its own full-width line and the actions wrap
-            under it; in one row they ran past the right edge, out of reach. */}
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-        <div className="flex items-center gap-2">
-          <ScrollText className="h-5 w-5" />
-          <h1 className="text-2xl font-bold">Conventions</h1>
-        </div>
-        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-          <SearchInput
-            size="sm"
-            placeholder="Filter by name, category or text..."
-            value={searchQuery}
-            onValueChange={setSearchQuery}
-            className="w-full sm:w-64"
-          />
-          <Button
-            variant={selectionMode ? 'secondary' : 'outline'}
-            size="sm"
-            onClick={toggleSelectionMode}
-            className="gap-1"
-          >
-            <CheckSquare className="h-3.5 w-3.5" />
-            {selectionMode ? 'Cancel' : 'Select'}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() =>
-              rebindMutation.mutate(undefined, {
-                onSuccess: (result) => {
-                  toast.success(
-                    `Rebound ${result.conventions_processed} conventions (${result.total_bindings} bindings)`,
-                  )
-                },
-                onError: (err) =>
-                  toast.error(extractApiError(err, 'Failed to rebind conventions')),
-              })
-            }
-            disabled={rebindMutation.isPending}
-            className="gap-1"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${rebindMutation.isPending ? 'animate-spin' : ''}`}
-            />
-            Rebind
-          </Button>
-          <CreateConventionDialog onSubmit={handleCreate} isPending={createMutation.isPending} />
-        </div>
-      </div>
+  const tools = (
+    <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+      <SearchInput
+        size="sm"
+        placeholder="Filter by name, category or text..."
+        value={searchQuery}
+        onValueChange={setSearchQuery}
+        className="w-full sm:w-64"
+      />
+      <Button
+        variant={selectionMode ? 'secondary' : 'outline'}
+        size="sm"
+        onClick={toggleSelectionMode}
+        className="gap-1"
+      >
+        <CheckSquare className="h-3.5 w-3.5" />
+        {selectionMode ? 'Cancel' : 'Select'}
+      </Button>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() =>
+          rebindMutation.mutate(undefined, {
+            onSuccess: (result) => {
+              toast.success(
+                `Rebound ${result.conventions_processed} conventions (${result.total_bindings} bindings)`,
+              )
+            },
+            onError: (err) =>
+              toast.error(extractApiError(err, 'Failed to rebind conventions')),
+          })
+        }
+        disabled={rebindMutation.isPending}
+        className="gap-1"
+      >
+        <RefreshCw
+          className={`h-3.5 w-3.5 ${rebindMutation.isPending ? 'animate-spin' : ''}`}
+        />
+        Rebind
+      </Button>
+      <CreateConventionDialog onSubmit={handleCreate} isPending={createMutation.isPending} />
+    </div>
+  )
+  const header = (
+    <WorkPageHeader title="Conventions" icon={<ScrollText className="h-5 w-5 shrink-0" />}
+      detailOpen={!!openId} focusRef={headingRef} tools={tools}>
 
       {/* Toolbar. Gated on either population: if every rule were deleted the
           rulebook count would be 0, and gating on it alone would hide the only
@@ -368,35 +366,39 @@ export function ConventionsPage() {
               views clears it. */}
           {view === 'current' && (
             <>
-              <Badge
+              <Button
+                size="sm"
+                aria-pressed={severityFilter === 'all'}
                 variant={severityFilter === 'all' ? 'default' : 'outline'}
-                className="cursor-pointer text-xs"
+                className="h-7 px-2 text-xs"
                 onClick={() => setSeverityFilter('all')}
               >
                 All
-              </Badge>
+              </Button>
               {sevFacets.map(({ severity: sev, count }) => (
-                <Badge
+                <Button
                   key={sev}
+                  size="sm"
+                  aria-pressed={severityFilter === sev}
                   variant={severityFilter === sev ? 'default' : 'outline'}
-                  className="cursor-pointer text-xs"
+                  className="h-7 px-2 text-xs"
                   onClick={() =>
                     setSeverityFilter(severityFilter === sev ? 'all' : sev)
                   }
                 >
                   {count} {sev}
-                </Badge>
+                </Button>
               ))}
               {/* Shown while the rulebook holds a draft, and while pressed even after the last
                   one is approved: an active filter never disappears from under its list. */}
               {(draftsInRulebook > 0 || draftsOnly) && (
-                <Badge
-                  role="button"
+                <Button
+                  size="sm"
                   aria-pressed={draftsOnly}
                   variant="outline"
                   title="Rules you wrote in draft mode. Only you see them until you approve them."
                   className={cn(
-                    'cursor-pointer text-xs',
+                    'h-7 px-2 text-xs',
                     draftsOnly
                       ? 'border-transparent bg-amber-500 text-amber-950 hover:bg-amber-500/90'
                       : 'border-amber-500/40 text-amber-600 dark:text-amber-400',
@@ -404,7 +406,7 @@ export function ConventionsPage() {
                   onClick={() => setDraftsOnly(!draftsOnly)}
                 >
                   {draftsInScope} {draftsInScope === 1 ? 'draft' : 'drafts'}
-                </Badge>
+                </Button>
               )}
             </>
           )}
@@ -471,101 +473,52 @@ export function ConventionsPage() {
           </Button>
         </div>
       )}
-      </div>
+    </WorkPageHeader>
+  )
 
-      {/* Content region — fills the remaining height. The list and the detail
-          panel each own an independent scroll area, so opening a convention no
-          longer scrolls the page (the old whole-page scroll forced a jump back
-          to the top to read a selected entry). */}
-      <div className="min-h-0 flex-1">
-        {filtered.length === 0 ? (
-          <div className="h-full overflow-y-auto px-6 py-6">
-            <EmptyState
-              icon={<ScrollText className="h-12 w-12" />}
-              title={emptyCopy.title}
-              description={emptyCopy.description}
-              action={
-                emptyCopy.clearLabel && (
-                  <Button variant="outline" size="sm" onClick={clearFilters}>
-                    {emptyCopy.clearLabel}
-                  </Button>
-                )
-              }
-            />
-          </div>
-        ) : hasDetail && !selectionMode ? (
-          /* Master-detail: list (own scroll) + detail (own scroll). On narrow
-             screens the list hides while a detail is open — the panel's ✕
-             returns to the list. */
-          <div className="flex h-full gap-4 overflow-hidden px-6 py-6">
-            {/* `p-1` on the inner list insets the cards so a selected card's
-                `ring-2` and the card shadow aren't clipped by the scroll
-                container's overflow (the outer px-6/py-6 doesn't reach here). */}
-            <div className="hidden min-h-0 shrink-0 overflow-y-auto lg:block lg:w-2/5 xl:w-[34%]">
-              <div className="space-y-2 p-1 pr-3">
-                {filtered.map((c) => (
-                  <ConventionCard
-                    key={c.fqn}
-                    convention={c}
-                    selected={c.fqn === selectedFqn}
-                    compact
-                    onSelect={handleSelect}
-                    onEdit={handleEdit}
-                    onDelete={handleDelete}
-                    onApprove={handleApprove}
-                  />
-                ))}
-              </div>
-            </div>
+  const list = (
+    <ListPane label="Conventions list" viewportRef={viewportRef} busy={isLoading}>
+      <ConventionListContents listing={listing} empty={filtered.length === 0} copy={emptyCopy} onClear={clearFilters}>
+        <div className={openId ? 'space-y-2' : 'space-y-3'}>
+          {filtered.map((convention) => (
+            <ConventionCard key={convention.fqn} convention={convention} selected={convention.fqn === openId}
+              compact={!!openId} onSelect={handleSelect} onEdit={handleEdit} onDelete={handleDelete}
+              onApprove={handleApprove} selectable={selectionMode} checked={selectedForCopy.has(convention.fqn)}
+              onToggleCheck={toggleCopy} />
+          ))}
+        </div>
+      </ConventionListContents>
+    </ListPane>
+  )
 
-            <div className="min-h-0 flex-1 overflow-hidden p-1">
-              <ConventionDetailPanel
-                detail={selectedDetail}
-                isLoading={detailLoading}
-                editing={editing}
-                isSaving={updateMutation.isPending}
-                onClose={() => {
-                  setSelectedFqn(null)
-                  setEditing(false)
-                }}
-                onStartEdit={() => setEditing(true)}
-                onCancelEdit={() => setEditing(false)}
-                onSave={handleSave}
-                onRestore={
-                  selectedDetail?.deleted_at
-                    ? () => handleRestore(selectedDetail.fqn)
-                    : undefined
-                }
-                successorName={successorName}
-                onOpenSuccessor={handleSelect}
-                onDelete={() => {
-                  if (selectedFqn) handleDelete(selectedFqn)
-                }}
-              />
-            </div>
-          </div>
-        ) : (
-          /* Full-width list (own scroll) when no entry is selected. */
-          <div className="h-full overflow-y-auto px-6 py-6">
-            <div className="space-y-3">
-              {filtered.map((c) => (
-                <ConventionCard
-                  key={c.fqn}
-                  convention={c}
-                  onSelect={handleSelect}
-                  onEdit={handleEdit}
-                  onDelete={handleDelete}
-                  onApprove={handleApprove}
-                  selectable={selectionMode}
-                  checked={selectedForCopy.has(c.fqn)}
-                  onToggleCheck={toggleCopy}
-                />
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
+  const detail = openId && (
+    <ConventionDetailPanel
+      detail={selectedDetail}
+      isLoading={detailLoading}
+      error={detailError}
+      onRetry={() => void refetchDetail()}
+      focusRef={detailRef}
+      editing={editing}
+      isSaving={updateMutation.isPending}
+      onClose={() => {
+        setSelectedFqn(null)
+        setEditing(false)
+      }}
+      onStartEdit={() => setEditing(true)}
+      onCancelEdit={() => setEditing(false)}
+      onSave={handleSave}
+      onRestore={selectedDetail?.deleted_at ? () => handleRestore(selectedDetail.fqn) : undefined}
+      successorName={successorName}
+      onOpenSuccessor={handleSelect}
+      onDelete={() => {
+        if (selectedDetail) setPendingDelete(selectedDetail)
+      }}
+    />
+  )
 
+  return (
+    <WorkPage header={header}>
+      <SplitView list={list} detail={detail} />
       <ConfirmDialog
         open={pendingDelete !== null}
         onOpenChange={(open) => {
@@ -573,23 +526,14 @@ export function ConventionsPage() {
         }}
         title="Delete this convention?"
         description={
-          pendingDelete && pendingDelete.boundCount > 0 ? (
-            <>
-              It will be unbound from{' '}
-              <span className="font-medium text-foreground">
-                {pendingDelete.boundCount}{' '}
-                {pendingDelete.boundCount === 1 ? 'entity' : 'entities'}
-              </span>{' '}
-              and removed from the project.
-            </>
-          ) : (
-            <>The convention will be permanently removed from the project.</>
-          )
+          pendingDelete?.is_draft
+            ? 'The draft will be permanently removed from the project.'
+            : 'The convention will stop reaching agents. You can restore it from the deleted list.'
         }
         itemHint="Convention"
         itemName={pendingDelete?.name}
         confirmLabel="Delete convention"
-        reversibilityNote="This cannot be undone."
+        reversibilityNote={pendingDelete?.is_draft ? 'This cannot be undone.' : undefined}
         isPending={deleteMutation.isPending}
         onConfirm={confirmDelete}
       />
@@ -605,7 +549,31 @@ export function ConventionsPage() {
           setSelectionMode(false)
         }}
       />
-    </div>
+    </WorkPage>
+  )
+}
+
+function ConventionListContents({ listing, empty, copy, onClear, children }: Readonly<{
+  listing: ReturnType<typeof useConventions>
+  empty: boolean
+  copy: ReturnType<typeof emptyListCopy>
+  onClear: () => void
+  children: ReactNode
+}>) {
+  if (listing.isLoading) return <LoadingSpinner />
+  if (listing.isError && !listing.data) {
+    return (
+      <EmptyState icon={<ScrollText />} title="Conventions could not be loaded"
+        description={extractApiError(listing.error, 'Try again.')}
+        action={<Button variant="outline" onClick={() => void listing.refetch()}>Retry</Button>} />
+    )
+  }
+  if (!empty) return children
+  return (
+    <EmptyState icon={<ScrollText className="h-12 w-12" />} title={copy.title}
+      description={copy.description} action={copy.clearLabel && (
+        <Button variant="outline" size="sm" onClick={onClear}>{copy.clearLabel}</Button>
+      )} />
   )
 }
 

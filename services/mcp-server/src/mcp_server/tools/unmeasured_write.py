@@ -140,6 +140,14 @@ def derived_line(resolution: AnchorResolution) -> str:
     # knows whether they have switched branches since without editing anything.
     age = resolution.derived_age_seconds
     when = f' observed="{age}s ago"' if isinstance(age, int) else ""
+    if resolution.derived_source == "bridge":
+        # Measured for THIS call in the checkout the bridge names, before any hook of the session had
+        # reported one (defect 09173aad) — said as what it is, so the reader can check it with git.
+        return (
+            f'  <branch_derived branch="{xml_attr(resolution.derived_branch)}"{when}{found_by} '
+            'source="git in the working tree your client was started in, measured by the Council bridge for '
+            'this call — no hook of this session had reported a branch yet"/>'
+        )
     return (
         f'  <branch_derived branch="{xml_attr(resolution.derived_branch)}"{when}{found_by} source="git in your '
         'working tree — you were not asked, and cannot be: a branch stated from memory was wrong nine times in ten"/>'

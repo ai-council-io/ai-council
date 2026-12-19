@@ -64,6 +64,16 @@ Install it (https://docs.claude.com/en/docs/claude-code/setup), sign in with: cl
 Install it: https://docs.astral.sh/uv/getting-started/installation/"
         return 1
     fi
+    if ! command -v node >/dev/null; then
+        HOST_WORKERS_PROBLEM="node (Node.js) not found on PATH — the local workspace agent installs its browser tool (Playwright MCP) with it.
+Install Node.js (https://nodejs.org/en/download), or your distribution's nodejs package"
+        return 1
+    fi
+    if ! command -v npm >/dev/null; then
+        HOST_WORKERS_PROBLEM="npm not found on PATH — the local workspace agent installs its browser tool (Playwright MCP) with it.
+Install it with Node.js (https://nodejs.org/en/download), or your distribution's npm package"
+        return 1
+    fi
     if ! systemctl --user show-environment >/dev/null 2>&1; then
         HOST_WORKERS_PROBLEM="systemctl --user does not answer — the host processes run as units of your user.
 Run this command from your own login session, not through sudo or su."

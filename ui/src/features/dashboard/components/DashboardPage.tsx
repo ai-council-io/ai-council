@@ -188,7 +188,7 @@ export default function DashboardPage() {
             placeholder="Search projects..."
             value={searchQuery}
             onValueChange={setSearchQuery}
-            className="flex-1 max-w-sm"
+            className="min-w-0 flex-1 max-w-sm"
           />
           <Button
             variant="outline"
@@ -248,7 +248,7 @@ export default function DashboardPage() {
                   {projects.length}
                 </span>
               </header>
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {projects.map((project) => (
                   <ProjectCard key={project.id} project={project} />
                 ))}
@@ -257,7 +257,7 @@ export default function DashboardPage() {
           ))}
         </div>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {filteredProjects.map((project) => (
             <ProjectCard key={project.id} project={project} />
           ))}

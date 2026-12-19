@@ -54,6 +54,7 @@ class _Credentials:
         return GetForgeCredentialResponse(
             found=True,
             entry=ForgeCredentialEntry(
+                forge_revision="fixture-version",
                 user_id=req.user_id, provider=req.provider, client_id="cid", has_secret=True,
                 base_url="https://gitlab.example.test", auth_method="oauth_app",
             ),
@@ -112,8 +113,9 @@ def _edition_asking(scope: str, seen: list[str]) -> ForgeEdition:
 
 
 @pytest.mark.asyncio
-async def test_the_scopes_shown_are_the_scope_of_the_authorize_link() -> None:
+async def test_the_scopes_shown_are_the_scope_of_the_authorize_link(monkeypatch: pytest.MonkeyPatch) -> None:
     """The same door: the card's answer equals the ``scope=`` the forge is sent."""
+    monkeypatch.setattr("ai_council_shared.outbound_url._default_resolver", lambda _host: ["93.184.216.34"])
     servicer, flows = _servicer()
     try:
         flow = await flows.get_code_flow("gitlab", "u-1")

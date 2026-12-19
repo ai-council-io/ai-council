@@ -14,6 +14,8 @@ keeps what a reading found.
 """
 from __future__ import annotations
 
+import importlib.util
+import sys
 from pathlib import Path
 
 from tests.council_hooks_program import program
@@ -22,17 +24,30 @@ from tests.hook_parity.coverage import Probe, input_writers, uncovered
 from tests.hook_table import Registration, registrations
 
 
+def _council_tool_names() -> tuple[str, ...]:
+    """The MCP tool names a regex matcher over the Council server can match."""
+    root = Path(__file__).resolve().parents[3]
+    generator = root / "scripts" / "gen_skill_sections.py"
+    spec = importlib.util.spec_from_file_location("gen_skill_sections_for_hook_log_gate", generator)
+    assert spec is not None and spec.loader is not None, f"cannot load {generator}"
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return tuple(f"mcp__ai-council__{tool.name}" for tool in module.load_registry().tools)
+
+
 def test_every_event_and_tool_a_hook_takes_is_logged_by_some_hook(tmp_path: Path) -> None:
     root = trees.with_program(trees.tree_copy(tmp_path / "tree"), program())
     table = registrations(root)
-    writers = input_writers(root, table, tmp_path / "work")
+    known = _council_tool_names()
+    writers = input_writers(root, table, tmp_path / "work", known)
     assert "council-hooks context" in writers[Probe("PreToolUse", "Read")], (
         "control: the context hook logs the Read it is handed"
     )
     assert "council-hooks update-notice" not in writers.get(Probe("UserPromptSubmit", ""), set()), (
         "control: update-notice logs its input only while a notice waits"
     )
-    missing = uncovered(table, writers)
+    missing = uncovered(table, writers, known)
     assert not missing, (
         "no hook writes these payloads into the hook log, so the parity corpus can never hold one "
         "(event, tool -> the hooks that take it). Log the input in one of them (`HookLog::input` right "

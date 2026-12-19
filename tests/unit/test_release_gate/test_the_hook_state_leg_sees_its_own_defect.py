@@ -105,6 +105,9 @@ class _Stand:
                     body = json.loads(self.rfile.read(length) or b"{}")
                 except ValueError:
                     body = {}
+                if self.headers.get("Authorization") == "Bearer expired-token":
+                    self._json(401, {"detail": "Token has expired"})
+                    return
                 if path == f"/api/v1/projects/{stand.project_id}/reanalyze-file":
                     # Since 2026-10-30 the switch covers the per-file road too (routes/reanalyze.py).
                     self._json(202, {"status": "accepted"} if stand.auto_reanalysis else _SWITCHED_OFF)
@@ -153,7 +156,7 @@ def _defective_program(tmp_path: Path, after: str = "", *, before: str = "") -> 
 
 
 def _run(tmp_path: Path, mutate: Mutation | None = None, *, auto_reanalysis: bool = True,
-         hook_program: Path | None = None) -> tuple[str, _Stand]:
+         hook_program: Path | None = None, initial_token: str = "stub-token") -> tuple[str, _Stand]:
     """Source the real leg over a copy of the hooks and a stub stand; return what it printed."""
     hooks = tmp_path / "hooks"
     shutil.copytree(HOOKS, hooks)
@@ -180,8 +183,14 @@ def _run(tmp_path: Path, mutate: Mutation | None = None, *, auto_reanalysis: boo
         c() {{ shift; echo "$*"; }}
         warn() {{ echo "WARN: $*"; }}
         smoke_curl() {{ curl -H "Authorization: Bearer $TOKEN" "$@"; }}
+        smoke_reauth() {{
+          TOKEN="stub-token"
+          printf '%s' "$TOKEN" > "$SMOKE_TOKEN_FILE"
+        }}
         BASE="{base}"
-        TOKEN="stub-token"
+        TOKEN="{initial_token}"
+        SMOKE_TOKEN_FILE="{tmp_path / 'token'}"
+        printf '%s' "$TOKEN" > "$SMOKE_TOKEN_FILE"
         export SMOKE_HOOK_STATE_HOOKS="{hooks}"
         export SMOKE_HOOK_STATE_PROGRAM="{hook_program or program()}"
         export SMOKE_HOOK_STATE_OUTSIDE="{outside}"
@@ -275,6 +284,12 @@ class TestTheStubIsTheGateway:
 
 
 class TestTheLegPassesOnTheProductAsItIs:
+    def test_a_long_smoke_run_hands_the_hook_a_fresh_token(self, tmp_path: Path) -> None:
+        out, stand = _run(tmp_path, initial_token="expired-token")
+
+        _assert_only(out)
+        assert _named_files(stand) == [["inventory/models.py"]], out
+
     def test_every_marker_passes_on_a_stand_that_runs_hook_batches(self, tmp_path: Path) -> None:
         """The anti-vacuum control: the reds below mean nothing unless green is reachable."""
         out, stand = _run(tmp_path)

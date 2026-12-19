@@ -70,6 +70,28 @@ function renderPanel(d: KnowledgeDetail) {
 }
 
 describe('a ticket entry in the listing', () => {
+  it('shows the tracker outcome and a stale note warning in the list and above the note', () => {
+    const history = {
+      ...ONE,
+      tickets: [{
+        ...ONE.tickets[0]!, status: 'Closed as not planned', ticket_newer: true,
+        secondary: true, closed_with_proposed_tag: true,
+      }],
+    }
+    const row = render(
+      <TooltipProvider>
+        <KnowledgeCard entry={item(history)} onDelete={() => {}} onEdit={() => {}} />
+      </TooltipProvider>,
+    )
+    for (const text of ['Closed as not planned', 'ticket updated after note', 'not the primary note']) {
+      expect(row.container.textContent).toContain(text)
+    }
+    row.unmount()
+    const { container } = renderPanel(detail(history))
+    expect(container.textContent).toContain('closed ticket still tagged proposed')
+    expect(container.textContent).toMatch(/Closed as not planned.*ticket updated after note.*not the primary note.*BODY/)
+  })
+
   it('carries its ticket as history', () => {
     render(
       <TooltipProvider>

@@ -20,8 +20,8 @@ Observation vs. baseline
 ``GitLab adapter poll semantics`` knowledge note). First-time baseline
 advances the watermark WITHOUT triggering analysis — batch analysis (ADR-027
 nightly) owns the initial indexing. Subsequent sweeps with a non-empty
-watermark trigger ``AnalyzeProjectWorkflow`` via child-workflow when the
-branch actually moved.
+watermark enqueue hot analysis when the branch moves or the latest poll
+analysis fails.
 
 Error isolation
 ---------------
@@ -41,7 +41,11 @@ from temporalio import workflow
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
-    from orchestrator_service.activities.analysis_queue import enqueue_analysis
+    from orchestrator_service.activities.analysis_queue import (
+        MAIN_POLL_RETRY_QUERY_TIMEOUT,
+        enqueue_analysis,
+        read_main_poll_retry_sha,
+    )
     from orchestrator_service.activities.project_poll import (
         ForgeProjectToPoll,
         PollResult,
@@ -89,7 +93,7 @@ class ProjectMainPollSweepOutput:
     projects_with_new_commits: int = 0
     # Projects where we advanced the watermark (baselines + new commits).
     watermarks_advanced: int = 0
-    # Projects where we started an ``AnalyzeProjectWorkflow`` child.
+    # Projects for which we submitted an analysis request to the queue.
     analyses_triggered: int = 0
     # Project IDs whose poll or watermark write failed this sweep. The
     # sweep-level output ignores them for retry but records the IDs so
@@ -192,7 +196,8 @@ class ProjectMainPollSweepWorkflow:
         watermarks advance per-repo AFTER the trigger so a crash between
         poll and trigger retries on the next sweep. Baseline repos (empty
         watermark) advance without triggering — nightly batch owns the
-        initial indexing (ADR-027).
+        initial indexing (ADR-027). The queue's outcome can require a retry
+        even when the observation watermark already matches the forge.
         """
         moved: list[tuple[RepoToPoll, str]] = []
         baselines: list[tuple[RepoToPoll, str]] = []
@@ -228,46 +233,10 @@ class ProjectMainPollSweepWorkflow:
             # Preserve the historical counter semantics: any repo returning
             # commits (baseline tip included) marks the project as "moved".
             output.projects_with_new_commits += 1
-        if moved:
-            first_repo, first_sha = moved[0]
-            try:
-                # The job id lands in this workflow's history, so an activity
-                # retry re-uses it rather than creating a second job.
-                job_id = await workflow.execute_activity(
-                    create_analysis_job,
-                    project.project_id,
-                    start_to_close_timeout=timedelta(seconds=30),
-                    retry_policy=_POLL_RETRY,
-                )
-                # Fire-and-forget: the sweep is short-lived, the analysis can
-                # take many minutes. The project's queue serialises it against
-                # any other analysis of the same project.
-                await workflow.execute_activity(
-                    enqueue_analysis,
-                    AnalysisRequestSpec(
-                        project_id=project.project_id,
-                        job_id=job_id,
-                        # Stable key: re-observing the same head is the same
-                        # trigger, not a new request — it collapses, exactly as
-                        # the old ``poll-reanalyze-<sha8>`` workflow id did.
-                        request_key=f"poll-{first_sha[:8]}",
-                        # ADR-027 / T11.2: push-to-main triggers the HOT
-                        # pipeline; the nightly batch refreshes quality layers.
-                        mode="hot",
-                        commit_sha=first_sha,
-                    ),
-                    start_to_close_timeout=timedelta(seconds=30),
-                    retry_policy=_POLL_RETRY,
-                )
-                output.analyses_triggered += 1
-            except Exception as exc:  # noqa: BLE001 — per-project isolation
-                workflow.logger.error(
-                    "Sweep: failed to enqueue analysis for %s: %s",
-                    project.project_id,
-                    exc,
-                )
-                output.failed_project_ids.append(project.project_id)
-                return
+        sha = await _analysis_sha(project, moved, unreachable)
+        if sha:
+            await _enqueue_poll_analysis(project.project_id, sha)
+            output.analyses_triggered += 1
 
         # Advance watermarks AFTER the trigger (moved repos) and for
         # baselines unconditionally. The legacy project-level watermark
@@ -295,3 +264,43 @@ class ProjectMainPollSweepWorkflow:
                     start_to_close_timeout=timedelta(seconds=15),
                     retry_policy=_STATE_RETRY,
                 )
+
+
+async def _analysis_sha(
+    project: ForgeProjectToPoll,
+    moved: list[tuple[RepoToPoll, str]],
+    unreachable: list[str],
+) -> str:
+    if moved:
+        return moved[0][1]
+    if len(unreachable) == len(project.repos_to_poll):
+        return ""
+    if not workflow.patched("project-main-poll-retry-failed-analysis"):
+        return ""
+    return await workflow.execute_activity(
+        read_main_poll_retry_sha,
+        project.project_id,
+        start_to_close_timeout=MAIN_POLL_RETRY_QUERY_TIMEOUT,
+        retry_policy=_STATE_RETRY,
+    )
+
+
+async def _enqueue_poll_analysis(project_id: str, observed_sha: str) -> None:
+    job_id = await workflow.execute_activity(
+        create_analysis_job,
+        project_id,
+        start_to_close_timeout=timedelta(seconds=30),
+        retry_policy=_POLL_RETRY,
+    )
+    await workflow.execute_activity(
+        enqueue_analysis,
+        AnalysisRequestSpec(
+            project_id=project_id,
+            job_id=job_id,
+            request_key=f"poll-{observed_sha[:8]}",
+            mode="hot",
+            commit_sha=observed_sha,
+        ),
+        start_to_close_timeout=timedelta(seconds=30),
+        retry_policy=_POLL_RETRY,
+    )

@@ -168,7 +168,7 @@ export function SearchBar({ projectId }: SearchBarProps) {
           onFocus={() => setFocused(true)}
           onKeyDown={handleKeyDown}
           disabled={!hasProject}
-          className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
+          className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
         />
         {isLoading && focused && <LoadingSpinner size={14} />}
         {query ? (

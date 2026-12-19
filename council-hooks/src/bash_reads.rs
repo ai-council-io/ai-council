@@ -1,5 +1,4 @@
-//! Does a shell command read the PROJECT's content? `kb-gate.sh`'s `_bash_reads` (HEAD, its
-//! embedded Python) ported rule for rule (HK-3.2): split the command at its real separators
+//! Does a shell command read the PROJECT's content? Split the command at its real separators
 //! outside quotes, unwrap the prefixes in front of the real command, and ask of each segment
 //! whether it reads something inside the project — the grep family, sed and awk, the printers,
 //! the tree walkers, and the `git` subcommands that print files. A segment after a pipe with no
@@ -9,6 +8,8 @@
 //! (unknowable here, so not the project's) unless a `for … in <project glob>` in the same command
 //! binds it; see `python3 -c "print(open(...).read())"`; expand anything. The cases each rule
 //! closes are in the bash hook's comments and in `knowledge/changelog/4e9e589a51a24b88869cee0d9143ddf2`.
+
+mod git;
 
 const GREPS: [&str; 6] = ["grep", "egrep", "fgrep", "rg", "ag", "ack"];
 const SCRIPTED: [&str; 2] = ["sed", "awk"];
@@ -25,28 +26,26 @@ const SEPARATORS: [&str; 6] = ["&&", "||", ";", "|", "\n", "\r"];
 /// What a command reads of the project: `None` when it reads nothing; else, in command order,
 /// `+<operand>` per project operand or `*` for a read that names none (the project itself).
 pub fn reads(command: &str, project: &str) -> Option<Vec<String>> {
+    reads_from(command, project, project)
+}
+
+/// Like `reads`, with the shell's working directory for resolving Git operands.
+/// Git operands are absolute because Git can change its own working directory.
+pub fn reads_from(command: &str, project: &str, directory: &str) -> Option<Vec<String>> {
     let judge = Judge {
         project: project.trim_end_matches('/'),
         loop_vars: loop_vars(command, project),
     };
     let parts = segments_of(command);
-    let (mut piped, mut found, mut any) = (false, Vec::new(), false);
+    let (mut piped, mut found) = (false, Vec::new());
     for (index, part) in parts.iter().enumerate() {
         if index % 2 == 1 {
             piped = part == "|";
             continue;
         }
-        if part.trim().is_empty() || !judge.reads_project(part, piped) {
-            continue;
-        }
-        any = true;
-        let named = judge.project_operands(part);
-        if named.is_empty() {
-            found.push("*".to_owned());
-        }
-        found.extend(named.into_iter().map(|arg| format!("+{arg}")));
+        found.extend(judge.segment_reads(part, piped, directory));
     }
-    any.then_some(found)
+    (!found.is_empty()).then_some(found)
 }
 
 struct Judge<'a> {
@@ -60,23 +59,37 @@ impl Judge<'_> {
         inside(arg, self.project, &self.loop_vars)
     }
 
-    fn reads_project(&self, segment: &str, piped: bool) -> bool {
+    fn segment_reads(&self, segment: &str, piped: bool, directory: &str) -> Vec<String> {
         let (Some(head), args) = head_and_args(words_of(segment)) else {
-            return false;
+            return Vec::new();
         };
-        let bare: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
         if head == "git" {
-            return git_prints(&bare, &args);
+            return git::paths(&args, self.project, directory)
+                .into_iter()
+                .map(|path| format!("+{path}"))
+                .collect();
         }
-        if WALKERS.contains(&head.as_str()) {
+        let bare: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
+        if !self.reads_project(&head, &bare, piped) {
+            return Vec::new();
+        }
+        let named = self.project_operands(&head, bare);
+        if named.is_empty() {
+            return vec!["*".to_owned()];
+        }
+        named.into_iter().map(|arg| format!("+{arg}")).collect()
+    }
+
+    fn reads_project(&self, head: &str, bare: &[&String], piped: bool) -> bool {
+        if WALKERS.contains(&head) {
             let paths: Vec<&&String> = bare
                 .iter()
                 .filter(|a| a.starts_with('.') || a.starts_with('/') || a.contains('/'))
                 .collect();
             return paths.is_empty() || paths.iter().any(|p| self.inside_project(p));
         }
-        let greps = GREPS.contains(&head.as_str()) || SCRIPTED.contains(&head.as_str());
-        if !greps && !PRINTERS.contains(&head.as_str()) {
+        let greps = GREPS.contains(&head) || SCRIPTED.contains(&head);
+        if !greps && !PRINTERS.contains(&head) {
             return false;
         }
         let files: Vec<&&String> = if greps {
@@ -85,25 +98,19 @@ impl Judge<'_> {
             bare.iter().filter(|a| !is_digits(a)).collect()
         };
         if files.is_empty() {
-            return !piped && GREPS.contains(&head.as_str());
+            return !piped && GREPS.contains(&head);
         }
         files.iter().any(|f| self.inside_project(f))
     }
 
     /// Every operand of the segment that could be a project path, in order (it over-reports).
-    fn project_operands(&self, segment: &str) -> Vec<String> {
-        let (head, args) = head_and_args(words_of(segment));
-        let bare: Vec<String> = args
-            .into_iter()
-            .filter(|a| !a.starts_with('-') && !is_digits(a))
-            .collect();
-        let skip = usize::from(
-            head.as_deref()
-                .is_some_and(|h| GREPS.contains(&h) || SCRIPTED.contains(&h)),
-        );
+    fn project_operands(&self, head: &str, bare: Vec<&String>) -> Vec<String> {
+        let skip = usize::from(GREPS.contains(&head) || SCRIPTED.contains(&head));
         bare.into_iter()
+            .filter(|a| !is_digits(a))
             .skip(skip)
             .filter(|arg| self.inside_project(arg))
+            .cloned()
             .collect()
     }
 }
@@ -122,16 +129,6 @@ fn inside(arg: &str, project: &str, loop_vars: &[String]) -> bool {
         return !project.is_empty() && (arg == project || arg.starts_with(&format!("{project}/")));
     }
     true
-}
-
-/// `git grep`, `git blame`, `git show <ref>:<path>`, `git log -p` print files; the rest is history.
-fn git_prints(bare: &[&String], args: &[String]) -> bool {
-    match bare.first().map(|s| s.as_str()) {
-        Some("grep" | "blame") => true,
-        Some("show") => bare[1..].iter().any(|a| a.contains(':')),
-        Some("log") => args.iter().any(|a| a == "-p" || a == "--patch"),
-        _ => false,
-    }
 }
 
 /// Python's `str.isdigit` on the words a command holds.
@@ -336,7 +333,7 @@ mod tests {
         assert_eq!(reads("grep -rn foo", p), Some(vec!["*".to_owned()]));
         assert_eq!(
             reads("git show HEAD:a.py", p),
-            Some(vec!["+show".to_owned(), "+HEAD:a.py".to_owned()])
+            Some(vec!["+/w/proj/a.py".to_owned()])
         );
     }
 }

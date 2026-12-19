@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { PasswordInput } from '@/components/ui/password-input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -35,8 +36,6 @@ import {
   Copy,
   Check,
   ShieldCheck,
-  Eye,
-  EyeOff,
   FileEdit,
   Terminal,
 } from 'lucide-react'
@@ -150,8 +149,6 @@ function PasswordSection() {
   const [oldPassword, setOldPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
-  const [showOld, setShowOld] = useState(false)
-  const [showNew, setShowNew] = useState(false)
 
   const mismatch = confirmPassword.length > 0 && newPassword !== confirmPassword
   const tooShort = newPassword.length > 0 && newPassword.length < 8
@@ -189,43 +186,23 @@ function PasswordSection() {
         <form onSubmit={handleSubmit} className="space-y-4 max-w-md">
           <div className="space-y-2">
             <Label htmlFor="old-pw">Current Password</Label>
-            <div className="relative">
-              <Input
-                id="old-pw"
-                type={showOld ? 'text' : 'password'}
-                value={oldPassword}
-                onChange={(e) => setOldPassword(e.target.value)}
-                autoComplete="current-password"
-              />
-              <button
-                type="button"
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                onClick={() => setShowOld(!showOld)}
-                tabIndex={-1}
-              >
-                {showOld ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              </button>
-            </div>
+            <PasswordInput
+              id="old-pw"
+              fieldName="current password"
+              value={oldPassword}
+              onChange={(e) => setOldPassword(e.target.value)}
+              autoComplete="current-password"
+            />
           </div>
           <div className="space-y-2">
             <Label htmlFor="new-pw">New Password</Label>
-            <div className="relative">
-              <Input
-                id="new-pw"
-                type={showNew ? 'text' : 'password'}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                autoComplete="new-password"
-              />
-              <button
-                type="button"
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                onClick={() => setShowNew(!showNew)}
-                tabIndex={-1}
-              >
-                {showNew ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              </button>
-            </div>
+            <PasswordInput
+              id="new-pw"
+              fieldName="new password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              autoComplete="new-password"
+            />
             {tooShort && (
               <p className="text-xs text-destructive">Must be at least 8 characters</p>
             )}
@@ -431,7 +408,7 @@ function ApiKeysSection({ canSee, canManage }: Readonly<{ canSee: boolean; canMa
   return (
     <Card>
       <CardHeader>
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <KeyRound className="h-5 w-5 text-muted-foreground" />
             <div>
@@ -442,7 +419,7 @@ function ApiKeysSection({ canSee, canManage }: Readonly<{ canSee: boolean; canMa
             </div>
           </div>
           {canManage && (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button
               variant="outline"
               size="sm"

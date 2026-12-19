@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 from graph_service.domain import provisional
 from graph_service.domain.knowledge import entries as knowledge_entries
+from graph_service.domain.knowledge import promotion
 from graph_service.domain.knowledge.rows import TitleRoad, _TitleLookup
 
 _STORED = "c" * 64
@@ -108,7 +109,7 @@ async def test_a_refused_rewrite_never_promotes_the_draft_it_would_have_overwrit
         promoted.append(1)
         return True
 
-    monkeypatch.setattr(knowledge_entries, "_promote_if_provisional", _promote)
+    monkeypatch.setattr(promotion, "_promote_if_provisional", _promote)
 
     result = await knowledge_entries.create_knowledge(
         repo,  # type: ignore[arg-type]

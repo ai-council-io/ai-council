@@ -14,7 +14,7 @@ longer emits goes a moment later. What these tests pin, against a double of grap
 records every call in order:
 
 * the sweep comes after the last edge batch, and it deletes only edges without THIS store's stamp;
-* every edge row carries the same stamp;
+* every edge row carries a live stamp of its writer;
 * a store whose edges could not be written sweeps nothing — the previous run's edges stay rather
   than a half-written layer losing the rest;
 * an incremental store (a hook's file set) sweeps nothing, as before: it does not own the layer;
@@ -24,6 +24,7 @@ records every call in order:
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from typing import Any
@@ -130,13 +131,10 @@ async def test_the_layer_s_edges_are_swept_only_after_every_edge_is_written(
         "graph without them until the write catches up"
     )
     stamps = {edge.properties.get(LAYER_STORE_PROPERTY) for _, rows in batches for edge in rows}
-    assert len(stamps) == 1 and "" not in stamps and None not in stamps, (
-        f"every edge row carries the same stamp of this store: {stamps}"
-    )
-    [stamp] = stamps
+    assert stamps and all(stamp and stamp.startswith("L3_metrics:") for stamp in stamps)
     for _, request in sweeps:
         assert LAYER_STORE_PROPERTY in request.cypher, "the sweep deletes only what this store did not write"
-        assert stamp in request.parameters.values(), "…and it is told which store that is"
+        assert stamps <= set(json.loads(request.parameters["live_stamps"]))
 
 
 @pytest.mark.asyncio

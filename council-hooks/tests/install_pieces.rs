@@ -361,6 +361,44 @@ fn a_skill_of_the_same_name_that_is_not_council_s_is_left_as_it_is() {
 
 #[cfg(unix)]
 #[test]
+fn every_skill_in_council_s_tree_is_linked_described_and_taken_out() {
+    let world = World::new();
+    world.put_program();
+    let extra = world
+        .root()
+        .join("ai-council-conventions/skills/another-skill");
+    fs::create_dir_all(&extra).unwrap();
+    fs::write(extra.join("SKILL.md"), "another skill of Council's\n").unwrap();
+    let person = world.plant(".config/kilo/skills/my-skill/SKILL.md", "mine\n");
+
+    let said = world.ok("kilo-code", "install");
+    let place = world.home().join(".config/kilo/skills");
+    assert_eq!(
+        fs::read_link(place.join("ai-council")).unwrap(),
+        world
+            .root()
+            .join("ai-council-conventions/skills/ai-council")
+    );
+    assert_eq!(fs::read_link(place.join("another-skill")).unwrap(), extra);
+    assert!(said.contains("the skill linked"), "{said}");
+
+    let described = world.ok("kilo-code", "describe");
+    assert!(
+        described.contains(&format!(
+            "      skill     {}",
+            place.join("another-skill").display()
+        )),
+        "{described}"
+    );
+
+    world.ok("kilo-code", "uninstall");
+    assert!(!place.join("ai-council").is_symlink());
+    assert!(!place.join("another-skill").is_symlink());
+    assert_eq!(fs::read_to_string(&person).unwrap(), "mine\n");
+}
+
+#[cfg(unix)]
+#[test]
 fn the_uninstall_takes_out_only_a_link_into_council_s_tree() {
     let world = World::new();
     world.put_program();

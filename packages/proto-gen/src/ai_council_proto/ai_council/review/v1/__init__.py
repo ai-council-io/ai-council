@@ -21,6 +21,8 @@ import grpclib
 from betterproto.grpc.grpclib_server import ServiceBase
 from pydantic.dataclasses import rebuild_dataclass
 
+from ...common import v1 as __common_v1__
+
 
 class CommentForm(betterproto.Enum):
     """Which of the forge's two comment shapes a finding is published as."""
@@ -955,6 +957,12 @@ class ReviewActivity(betterproto.Message):
      asked", which the page must not show as the absence of one.
     """
 
+    incomplete_run_id: Optional[str] = betterproto.string_field(6, optional=True)
+    """
+    The latest attempt if it ended without a result. Empty if the latest attempt
+     completed or is active. Absent if the journal has no attempt for this line.
+    """
+
 
 @dataclass(eq=False, repr=False)
 class ListReviewActivityRequest(betterproto.Message):
@@ -1396,6 +1404,7 @@ class TicketDistillSettingsResponse(betterproto.Message):
 @dataclass(eq=False, repr=False)
 class GetKnowledgeReviewSettingsRequest(betterproto.Message):
     project_id: str = betterproto.string_field(1)
+    include_queue_diagnostics: bool = betterproto.bool_field(2)
 
 
 @dataclass(eq=False, repr=False)
@@ -1430,6 +1439,8 @@ class SetKnowledgeReviewSettingsRequest(betterproto.Message):
      `daily_budget` of 1 or more it is INVALID_ARGUMENT, and nothing is written: the two name
      different budgets, and guessing which one a person meant is the one thing a setting may not do.
     """
+
+    include_queue_diagnostics: bool = betterproto.bool_field(7)
 
 
 @dataclass(eq=False, repr=False)
@@ -1616,6 +1627,9 @@ class AgentWorkQueue(betterproto.Message):
     waiting_pairs: Optional[int] = betterproto.int32_field(12, optional=True)
     taken_today_code: Optional[int] = betterproto.int32_field(13, optional=True)
     taken_today_pairs: Optional[int] = betterproto.int32_field(14, optional=True)
+    diagnostics: Optional["__common_v1__.KnowledgeReviewQueueDiagnostics"] = (
+        betterproto.message_field(15, optional=True)
+    )
 
 
 @dataclass(eq=False, repr=False)
@@ -2496,6 +2510,7 @@ rebuild_dataclass(ReviewRunHandle)  # type: ignore
 rebuild_dataclass(GetReviewRunResponse)  # type: ignore
 rebuild_dataclass(TicketDistillSettingsResponse)  # type: ignore
 rebuild_dataclass(KnowledgeReviewSettingsResponse)  # type: ignore
+rebuild_dataclass(AgentWorkQueue)  # type: ignore
 rebuild_dataclass(ReviewSettingsResponse)  # type: ignore
 rebuild_dataclass(DismissFindingResponse)  # type: ignore
 rebuild_dataclass(ListPublishedFindingsRequest)  # type: ignore

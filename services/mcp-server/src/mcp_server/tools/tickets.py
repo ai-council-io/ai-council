@@ -37,8 +37,9 @@ from ai_council_shared.knowledge_source_key import (
 )
 from ai_council_shared.ticket_providers import TICKET_PROVIDER_KEYS
 
-from mcp_server.client import get_client, resolve_project
+from mcp_server.client import get_client, resolve_project, resolve_repo
 from mcp_server.server import mcp
+from mcp_server.tools.branch_anchors import read_line
 from mcp_server.tools.formatters import assembled_badge, clean_fqn, fmt_degraded
 from mcp_server.tools.response_budget import (
     SEARCH_RESPONSE_BUDGET_CHARS,
@@ -172,6 +173,55 @@ def _ticket_id_from_tags(tags: list[Any]) -> str:
     return ""
 
 
+def _search_notes(
+    tickets: list[dict[str, Any]],
+    entries: list[dict[str, Any]],
+    source_id: str,
+) -> list[str]:
+    """The note beside a thin answer — saying WHICH emptiness this is (defect a8601490).
+
+    With no tickets scanned the answer must not name distillation: nothing exists for the
+    distiller to work on, and that sentence sent the reader to a worker with nothing to do
+    instead of to the absent ticket source. With tickets scanned but none distilled, the
+    distillation note is exactly right.
+    """
+    if not tickets:
+        return [f"  <note>{_no_tickets_sentence(source_id)}</note>"]
+    if not entries:
+        return [
+            f"  <note>None of the {len(tickets)} tickets scanned has a distilled note yet — "
+            "distillation (agent-job-worker, ADR-056 phase 5) has not run. Results are "
+            "limited to matches against raw ticket SUBJECTS; full ticket "
+            "descriptions become searchable once tickets are distilled into "
+            "knowledge notes.</note>"
+        ]
+    return []
+
+
+def _no_tickets_sentence(source_id: str) -> str:
+    """Why an empty answer has no tickets to show — and why distillation is NOT the reason.
+
+    A project whose graph holds no ticket has nothing for the distiller to work on, so
+    naming distillation as the cause sends the reader to a worker with nothing to do and
+    away from the ticket source that is actually absent (defect a8601490, measured
+    2026-11-16: ``find_tickets_for`` answered a project with no ticket source with
+    "distillation … has not run"). ONE sentence for both ticket tools, so the two answers
+    cannot drift apart.
+    """
+    if source_id:
+        return (
+            f'No tickets from source_id="{xml_text(source_id)}" are in this project\'s graph, '
+            "so no ticket subject can match: either no source for that tracker is bound, or "
+            "it has not been synced, or the tracker holds no tickets. Distillation is not the "
+            "reason — it only runs on tickets a synced source brings in (ADR-056)."
+        )
+    return (
+        "This project has no tickets in the graph, so no ticket subject can match: no ticket "
+        "source is bound and synced yet (Settings → Ticket Sources). Distillation is not the "
+        "reason — it only runs on tickets a synced source brings in (ADR-056)."
+    )
+
+
 @mcp.tool()
 async def list_tickets(
     project: str | None = None,
@@ -204,11 +254,7 @@ async def list_tickets(
 
     if not tickets:
         scope = f' source_id="{xml_attr(source_id)}"' if source_id else ""
-        return (
-            f'<tickets count="0"{scope}>No tickets found. '
-            "Either no ticket source is configured/synced for this project, "
-            "or the filter matched nothing.</tickets>"
-        )
+        return f'<tickets count="0"{scope}>{_no_tickets_sentence(source_id)}</tickets>'
 
     src_attr = f' source_id="{xml_attr(source_id)}"' if source_id else ""
     lines = [f'<tickets count="{len(tickets)}"{src_attr}>']
@@ -370,6 +416,7 @@ async def get_ticket(
     external_id: str,
     project: str | None = None,
     offset: int = 0,
+    repo: str | None = None,
 ) -> str:
     """Call to read ONE external ticket in full — its description, status, and metadata — when the list summary is not
     enough.
@@ -390,10 +437,13 @@ async def get_ticket(
         project: Project UUID or name. Omit to see available projects.
         offset: How many of the NEWEST journals to skip. Omit for the newest; pass the
             ``next_offset`` the previous call printed to read further back.
+        repo: Repository name or UUID when the reader's branch belongs to one repository.
     """
     project_id = await resolve_project(project)
     client = get_client()
-    ticket = await client.get_ticket(project_id, external_id)
+    ticket = await client.get_ticket(
+        project_id, external_id, line=await read_line(client, project_id, await resolve_repo(project_id, repo)),
+    )
 
     if ticket.get("status") == "not_found":
         return (
@@ -404,6 +454,13 @@ async def get_ticket(
         )
 
     return "\n".join(_render_ticket_detail(ticket, offset))
+
+
+def _is_primary_match(entry: dict[str, Any]) -> bool:
+    """Keep the search join from replacing a primary note with an older duplicate."""
+    number = _ticket_id_from_tags(entry.get("tags") or [])
+    tickets = (entry.get("history") or {}).get("tickets") or []
+    return not any(t.get("number") == number and t.get("secondary") for t in tickets)
 
 
 @mcp.tool()
@@ -425,9 +482,10 @@ async def find_tickets_for(
          (written by the distillation agent) matched by title.
 
     A ticket found in more than one layer is merged and its match label lists each.
-    If no distilled notes exist yet (distillation has not run), layers 0 and 2 are both
-    empty and the response says so — full ticket descriptions and code links only exist
-    once tickets are distilled.
+    When the answer is thin, the note beside it says WHICH emptiness it is: a project
+    with no tickets at all, and so no ticket source bound and synced (distillation is
+    not the reason), or tickets that have not been distilled yet — layers 0 and 2 are
+    empty then, and full descriptions and code links exist only once they are.
 
         Response size: `limit` rows on each of the two sections, bodies excluded — the
         surface answers WHICH tickets, not what they say (audit AF-107).
@@ -503,7 +561,7 @@ async def find_tickets_for(
             "assembled_from_count": 0,
         }
 
-    for e in entries:
+    for e in filter(_is_primary_match, entries):
         title = str(e.get("title") or "")
         score = _relevance(query, query_tokens, title)
         if score <= 0:
@@ -600,16 +658,10 @@ async def find_tickets_for(
         f'scanned_tickets="{len(tickets)}" distilled_notes="{len(entries)}">',
         *fmt_degraded({"degraded": unread}),
     ]
-    if not entries:
-        lines.append(
-            "  <note>No distilled ticket notes exist for this source yet — "
-            "distillation (agent-job-worker, ADR-056 phase 5) has not run. Results are "
-            "limited to matches against raw ticket SUBJECTS; full ticket "
-            "descriptions become searchable once tickets are distilled into "
-            "knowledge notes.</note>"
-        )
+    # The note explains a thin answer — and the two emptinesses are not the same cause.
+    lines.extend(_search_notes(tickets, entries, source_id))
 
-    if not ranked and not standalone_knowledge:
+    if not ranked and not standalone_knowledge and tickets:
         lines.append("  <no_matches>No tickets or notes matched the query.</no_matches>")
     for rank, r in enumerate(ranked, 1):
         layers = []

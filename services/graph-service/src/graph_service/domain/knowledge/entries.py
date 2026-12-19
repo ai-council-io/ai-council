@@ -56,6 +56,7 @@ from graph_service.domain.decision_options import (
 from graph_service.domain.fqn import qualify_fqn
 from graph_service.domain.hash_guard import HashGuard, content_hash_guard
 from graph_service.domain.held import TRUSTED, EntryLayer, line_established, settled_hold, tied_to_code
+from graph_service.domain.knowledge.project_scope import PlacementEvidence
 from graph_service.domain.knowledge.write_scope import SeenFrom, unseen_report
 from graph_service.domain.pattern_bindings import (
     PATTERN_BINDINGS,
@@ -68,6 +69,7 @@ from graph_service.domain.provenance import (
     Citation,
 )
 from graph_service.domain.provisional import (
+    PROVISIONAL_UNTIL,
     review_replaces_the_draft,
 )
 from graph_service.rows import integer, text
@@ -105,10 +107,8 @@ from graph_service.domain.knowledge.node_props import (
     body_params,
 )
 from graph_service.domain.knowledge.prior_state import WRITTEN_OVER, prior_state
-from graph_service.domain.knowledge.promotion import (
-    _find_provisional_by_work_ref,
-    _promote_if_provisional,
-)
+from graph_service.domain.knowledge.promotion import _find_provisional_by_work_ref
+from graph_service.domain.knowledge.promotion_head import _STILL_AS_READ, _write_promoted_head
 from graph_service.domain.knowledge.provenance_links import (
     link_touched_files,
     record_knowledge_provenance,
@@ -239,10 +239,8 @@ async def create_knowledge(
     """Create a knowledge entry and link to affected entities.
 
     ``anchors`` binds the entry to the (repository, branch) pairs it belongs to
-    (ADR-061 §1). Left ``None`` it falls back to the project's default branches —
-    exactly where an entry is visible today, so a caller that knows nothing about
-    branches keeps behaving as it always has. The branch-aware callers arrive with
-    the MCP contract (B2.4).
+    (ADR-061 §1). Left ``None`` it falls back to the project's default anchors.
+    HK-D25 project knowledge is visible from any branch regardless of those anchors.
 
     An entry that ends up with no anchor at all is not lost: the branch sweep's
     migration pass binds anything unanchored on its next run. That convergence is
@@ -264,7 +262,8 @@ async def create_knowledge(
 
     Raises ``InvalidDiagramError`` when the body is a diagram that will not parse.
     """
-    uid = draft_owner_id or (author_ids[0] if author_ids else "")
+    if is_draft and not draft_owner_id:
+        return {"error": "A knowledge draft requires a non-empty draft_owner_id", "invalid": True}
 
     # AF-147. A title that names a ticket is that ticket's upsert key, and the rule
     # "use your own number" lived only in the distillation prompt. When the structured
@@ -308,7 +307,7 @@ async def create_knowledge(
             return captured
 
     refusal = await _requirement_number_refusal(
-        repo, project_id, fqn="", title=title, tags=tags or [], caller_user_id=uid,
+        repo, project_id, fqn="", title=title, tags=tags or [], caller_user_id=ask.writer_uid,
     )
     if refusal is not None:
         return refusal
@@ -329,7 +328,7 @@ async def create_knowledge(
     )
     # AM-6.1 / HK-D25: a write into a layer outside trusted knowledge (a machine draft; an entry whose line is not
     # established) is stamped HERE rather than by the caller, so a writer cannot forget.
-    props.update(layer.stamp(now))
+    props.update(project_knowledge=False, **layer.stamp(now))
     await repo.upsert_node("KnowledgeEntry", fqn, props)
     logger.info("Created knowledge entry: %s (fqn=%s, draft=%s)", title, fqn, is_draft)
     prepared = _Prepared(fqn, props, outcome, inferred_anchors, inferred_patterns)
@@ -346,8 +345,8 @@ async def create_knowledge(
     created = _Created(ask, prepared, link, dropped_guesses, linked_patterns, anchoring, write_fixes)
     result = await _created_answer(repo, project_id, created)
     result.update(await _created_extras(repo, created, found, incoming_source))
-    bound = tied_to_code(link.linked, citation)
-    result.update(await settled_hold(repo, prepared.fqn, layer, prepared.props, bound=bound))
+    evidence = PlacementEvidence(tied_to_code(link.linked, citation), bool(anchors), link)
+    result.update(await settled_hold(repo, prepared.fqn, layer, prepared.props, evidence=evidence))
     return result
 
 
@@ -362,21 +361,12 @@ async def _write_over_found(
     existing_fqn = found.fqn
     before = await prior_state(repo, project_id, existing_fqn, ask.writer_uid, line=found.writer)
     stale = moved_since_the_caller_read(before, existing_fqn, found.expected)
-    if stale is not None:  # judged before the promotion below, which writes (defect ae957b1f)
+    if stale is not None:
         return stale
     releasing = bool(found.held) and line_established(ask.layer, ask.anchors)
     placement = await _place_over_found(repo, project_id, found, ask, releasing=releasing)
-    # AM-6.2: writing over a provisional entry promotes it. Done BEFORE the body is
-    # overwritten so the draft's own hash is what gets recorded as the origin.
-    promoted = await _promote_if_provisional(
-        repo, existing_fqn,
-        head_takes_it=await line_edits.head_takes_the_write(repo, project_id, existing_fqn, found.writer),
-    )
     result = await _upsert_and_cite(repo, project_id, found, ask, placement)
     await settle_placement(repo, result, placement, releasing=releasing, held_reason=found.held)
-    if promoted:
-        # Reported, not silent: the writer needs to know their entry left the provisional layer.
-        result["promoted_from_provisional"] = True
     if write_fixes:
         result["fixes"] = [*write_fixes, *(result.get("fixes") or [])]
     if "error" not in result:
@@ -760,7 +750,10 @@ class _Applied:
     row: dict[str, Any]
     link: LinkOutcome
     stored_patterns: list[str]
-    promoted: bool
+
+
+class _TitleOverwrite(PriorRead):
+    """An explicit overwrite by title promotes under AM-6.2, including writes without a hash."""
 
 
 async def update_knowledge(
@@ -810,21 +803,20 @@ async def update_knowledge(
     if refusal is not None:
         return refusal
 
-    promoted = await _promote_a_reviewed_draft(repo, fqn, basis, read_by_the_caller, content)
     checked = await _checked_edit(
         _Edit(title, content, fmt, tags, line_edits.kept_patterns(basis, affected_patterns), author_ids, applies_when),
         existing, validator,
     )
-    row = await _write_edit(repo, basis, _update_assignments(project_id, fqn, existing, checked), checked, guard)
+    set_parts, params = _update_assignments(project_id, fqn, existing, checked)
+    params["promote_draft"] = _wants_to_promote(basis, prior, read_by_the_caller, checked.edit.content)
+    row = await _write_edit(repo, basis, (set_parts, params), checked, guard)
     if row is None:
         now = await _read_basis(repo, project_id, fqn, uid, writer)
         return nothing_written(fqn, now.stored if now else None, prior.expected or prior.composed)
     logger.info("Updated knowledge entry: %s", fqn)
 
     link, stored_patterns = await _relinked(repo, project_id, fqn, checked.edit, existing)
-    return await _update_answer(
-        repo, project_id, _Applied(existing, checked, row, link, stored_patterns, promoted),
-    )
+    return await _update_answer(repo, project_id, _Applied(existing, checked, row, link, stored_patterns))
 
 
 async def _read_basis(
@@ -835,51 +827,15 @@ async def _read_basis(
     return await line_edits.edit_basis(repo, project_id, fqn, rows[0], writer) if rows else None
 
 
-async def _promote_a_reviewed_draft(
-    repo: Neo4jRepository, fqn: str, basis: line_edits.EditBasis, guard: HashGuard,
-    content: str | None,
+def _wants_to_promote(
+    basis: line_edits.EditBasis, prior: PriorRead, caller_read: HashGuard, content: str | None,
 ) -> bool:
-    """Promote a provisional draft this update proves it read and replaces, when the head takes it; whether it did."""
-    # AF-111, second half — and the half that can actually move `promoted_at`.
-    #
-    # Promotion had exactly ONE call site: the upsert-by-title branch of `create_knowledge`.
-    # So an agent who FOUND a draft (`include_drafts=true`) and deliberately rewrote it got
-    # no promotion, and the only road was to guess a machine title letter for letter. Measured
-    # on the live base 2026-08-27: 390 provisional entries, 0 promoted ever, and 0 of them
-    # carry a title any non-draft entry also carries — so loosening the title guard alone
-    # promotes nothing. This is the road with candidates on it.
-    #
-    # WHAT DECIDES, and why it is not "did the caller declare a source slot".
-    #
-    # A slot is a property of the CALL; what AM-6.2 asks about is a property of the caller's
-    # KNOWLEDGE — that they saw this was a draft and chose to stand behind it. The two are
-    # linked only by convention, and the convention is enforced nowhere: `ticket_id` is
-    # optional, so a distillation omitting it would read as a human, and a caller handed an
-    # FQN by a hook or a colleague can call `update_knowledge` having never seen the entry is
-    # provisional at all. Both would promote on a slot test. (`47` supplied this axis.)
-    #
-    # `expected_content_hash` cannot be produced without reading the body. It is evidence of
-    # knowledge rather than of call shape, and omitting it fails CLOSED — the entry keeps its
-    # stamp. So promotion is exactly compare-and-set, which is also why it costs nothing to
-    # ask for: the same parameter that proves the read protects the review from a concurrent
-    # write, on the one path AF-82 deliberately left unguarded.
-    #
-    # Done BEFORE the body is overwritten, same reason as the create path: the hash recorded
-    # as the origin must be the DRAFT's, not the reviewed text's.
-    # TWO conditions, because the hash alone has a door beside it (`47`, hours after the
-    # first half shipped). On the append path `_compose_append` reads the body and hands its
-    # OWN hash back, so the guard verifies for a caller who never saw the draft — and the
-    # discriminator slides back onto the FORM of the call, which is what it was built to
-    # avoid. `review_replaces_the_draft` carries the other half and says why.
-    #
-    # HK-7.31: the hash this proves with is the CALLER's alone (`read_by_the_caller`). The version a tool's
-    # own read composed the body over travels separately (`composed_over_hash`) and never promotes.
-    promoted = False
-    if guard.verified and review_replaces_the_draft(
-        stored=str(basis.stored.get("content") or ""), incoming=content,
-    ):
-        promoted = await _promote_if_provisional(repo, fqn, head_takes_it=basis.head_takes_it)
-    return promoted
+    """A title overwrite promotes; an edit by FQN needs the caller's own read and replacement (AF-111)."""
+    if not basis.head_takes_it or not basis.head.get(PROVISIONAL_UNTIL):
+        return False
+    return isinstance(prior, _TitleOverwrite) or (caller_read.verified and review_replaces_the_draft(
+        stored=text(basis.stored, "content"), incoming=content,
+    ))
 
 
 async def _checked_edit(
@@ -947,8 +903,7 @@ async def _validated_body(
 #: The head takes a guarded edit only while it still holds the hash read before the edit (``$read_hash``). The entry's
 #: write lock is taken before the hash is compared — Neo4j's lost-update idiom, as ``revisions._LOCK_ENTRY`` — so
 #: writers released together compare against the last committed edit, not the text each statement began with.
-_STILL_AS_READ = "SET k._LOCK_ = true REMOVE k._LOCK_ WITH k WHERE k.content_hash = $read_hash "
-
+#: `_STILL_AS_READ` lives with the promotion-path statement in `promotion_head`.
 
 async def _write_edit(
     repo: Neo4jRepository, basis: line_edits.EditBasis, assignments: tuple[list[str], dict[str, Any]],
@@ -960,12 +915,17 @@ async def _write_edit(
     set_parts, params = assignments
     if basis.view is not None:
         return await line_edits.write_edit(repo, basis, assignments=assignments, author_ids=checked.edit.author_ids)
+    params = {**params, "read_hash": text(basis.stored, "content_hash")}
+    if params["promote_draft"]:
+        return await _write_promoted_head(
+            repo, params, line_edits._assigned(set_parts, params), verified=guard.verified,
+        )
     still = _STILL_AS_READ if guard.verified else ""
     cypher = (
         f"MATCH (k:KnowledgeEntry {{fqn: $fqn, project_id: $pid}}) {still}"
         f"SET {', '.join(set_parts)} RETURN {line_edits.EDITED_HEAD_ROW}"
     )
-    result_rows = await repo.query(cypher, **params, read_hash=text(basis.stored, "content_hash"))
+    result_rows = await repo.query(cypher, **params)
     return result_rows[0] if result_rows else None
 
 
@@ -1134,7 +1094,7 @@ async def _update_answer(
         # Same key the create path sets, so one renderer serves both roads. Only present
         # when it happened: a `False` on every ordinary edit would train the reader to
         # skip the line, and this is the one thing about the write they cannot infer.
-        **({"promoted_from_provisional": True} if applied.promoted else {}),
+        **({"promoted_from_provisional": True} if r.get("promoted_from_provisional") else {}),
         # Where the edit was recorded when it is not the head (BR-4.3): the revision of the writer's line.
         **({"revision": text(r, "revision")} if r.get("revision") else {}),
         # The body as STORED (see create_knowledge) — post-repair, so the caller
@@ -1226,7 +1186,7 @@ async def _branch_names_of(repo: Neo4jRepository, project_id: str, fqn: str) -> 
 #: a correction gets written, since `store_knowledge` upserts by (title, type); and the revision of the writer's
 #: branch the edit was recorded as (BR-4.3) — the writer's hook names that text in its reading of the tree, so a key
 #: dropped here sends the reading to the head.
-_CARRIED_FROM_THE_EDIT = ("delivery_crossing", "correction_placement", "revision")
+_CARRIED_FROM_THE_EDIT = ("delivery_crossing", "correction_placement", "revision", "promoted_from_provisional")
 
 
 async def _upsert_existing_entry(
@@ -1274,7 +1234,7 @@ async def _upsert_existing_entry(
         validator=validator,
         applies_when=applies_when,
         writer=found.writer,
-        expected_content_hash=found.expected,  # HK-7.31: a title match is an edit (defect 58ef0c67)
+        expected_content_hash=_TitleOverwrite(found.expected),
     )
     if upd.get("error"):
         return upd

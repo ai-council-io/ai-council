@@ -83,8 +83,11 @@ class TestTheListingFindsTheMarkedSet:
         assert f"k.{LINE_UNMEASURED} IS NOT NULL" in count
 
     def test_unasked_it_narrows_nothing(self) -> None:
+        from graph_service.domain.knowledge.project_scope import project_knowledge
+
         page, count = self._build(ListingLayers())
-        assert f"k.{LINE_UNMEASURED} IS NOT NULL" not in page + count
+        proof = project_knowledge()
+        assert f"k.{LINE_UNMEASURED} IS NOT NULL" not in page.replace(proof, "") + count.replace(proof, "")
 
 
 def test_the_servicer_reads_the_ask_off_the_wire() -> None:

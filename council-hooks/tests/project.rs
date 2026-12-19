@@ -184,6 +184,7 @@ fn a_fresh_cache_is_the_answer_and_a_stale_one_is_asked_again() {
 fn a_refusal_or_an_answer_without_an_id_is_no_project_for_both() {
     for (status, body) in [
         (404, r#"{"error": "no project"}"#),
+        (401, r#"{"code": "no_visible_project_match"}"#),
         (200, r#"{"project_id": "bad id!"}"#),
     ] {
         let server = lookup(status, body);
@@ -199,6 +200,8 @@ fn a_refusal_or_an_answer_without_an_id_is_no_project_for_both() {
             !cache_of(&sandbox, &dir, "nowhere").exists(),
             "a refusal was cached"
         );
+        assert_eq!(spelt(program(&sandbox, &dir)), "|");
+        assert_eq!(server.asked.lock().unwrap().len(), 3, "the program retries");
     }
 }
 

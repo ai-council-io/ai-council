@@ -18,9 +18,12 @@ spelled without the label ``KnowledgeEntry``.
 
 from __future__ import annotations
 
+import ast
 import importlib
+import inspect
 import pkgutil
 import re
+from pathlib import Path
 
 import graph_service
 import pytest
@@ -38,16 +41,34 @@ EXEMPT: dict[str, str] = {
         "the head's own anchors after an edit on its line (BR-D3): the text before went to a revision with its "
         "anchors in the same transaction"
     ),
+    "graph_service.domain.knowledge.project_scope.RESTRICT_TO_BRANCHES": (
+        "narrows one entry, found by its FQN, from project knowledge to branch scope: it changes only the "
+        "standing flag, and ANCHORED_IN appears inside project_knowledge()'s predicate, not as a write"
+    ),
 }
 
 _WRITE = re.compile(r"\b(SET|DELETE|MERGE|CREATE|REMOVE)\b")
+
+
+def _module_level_names(module: object) -> set[str]:
+    """Names the module itself assigns at top level; imported constants belong to their own module."""
+    source = inspect.getsourcefile(module)  # type: ignore[arg-type]
+    tree = ast.parse(Path(source).read_text(encoding="utf-8")) if source else ast.Module(body=[], type_ignores=[])
+    names: set[str] = set()
+    for statement in tree.body:
+        targets = statement.targets if isinstance(statement, ast.Assign) else (
+            [statement.target] if isinstance(statement, ast.AnnAssign) else []
+        )
+        names.update(t.id for t in targets if isinstance(t, ast.Name))
+    return names
 
 
 def _statements() -> dict[str, str]:
     found: dict[str, str] = {}
     for info in pkgutil.walk_packages(graph_service.__path__, "graph_service."):
         module = importlib.import_module(info.name)
-        for name, value in vars(module).items():
+        for name in _module_level_names(module):
+            value = vars(module).get(name)
             if name.startswith("__") or not isinstance(value, str) or "KnowledgeEntry" not in value:
                 continue
             by_anchors = "ANCHORED_IN" in value and _WRITE.search(value) is not None

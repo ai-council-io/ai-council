@@ -49,6 +49,7 @@ measurement anybody aggregates.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -157,7 +158,7 @@ def _session_tree_key(session_id: str, project_id: str, user_id: str) -> str:
 
 
 def _projects_by_session_key(session_id: str, user_id: str) -> str:
-    """Which projects a session's hooks have reported readings for — see `recall_session_projects`."""
+    """Projects reported by the session's prompt and file hooks."""
     return f"projects_by_session:{user_id}:{session_id}"
 
 
@@ -197,6 +198,23 @@ def _tree_field(tree_id: str, session_id: str) -> str:
     `remember` refuses a call carrying neither.
     """
     return tree_id or session_id
+
+
+async def remember_prompt_project(session_id: str, project_id: str, *, user_id: str) -> None:
+    """Finish before the first tool call. A prompt measures neither a branch nor a tree."""
+    if not session_id or not project_id or not user_id:
+        return
+    key = _projects_by_session_key(session_id, user_id)
+    try:
+        # A slow cache must not hold up the prompt. Commit membership and expiry together.
+        async with asyncio.timeout(1):
+            client = await _get_redis()
+            pipe = client.pipeline(transaction=True)
+            pipe.sadd(key, project_id)
+            pipe.expire(key, BRANCH_MEMO_TTL_SECONDS)
+            await pipe.execute()
+    except Exception:  # noqa: BLE001 — project discovery is optional, rule delivery is not
+        logger.warning("could not cache the prompt project for session %r", session_id, exc_info=True)
 
 
 async def remember(
@@ -336,7 +354,7 @@ async def recall(
 async def recall_session_projects(
     session_id: str, tree_id: str, *, user_id: str,
 ) -> tuple[list[str], str]:
-    """The projects this caller's session — else its tree — reported readings for, and which key answered.
+    """The projects this caller's session — else its tree — reported, and which key answered.
 
     The session first: it is the finer answer, and a session that edits one project while its
     client started in the checkout of another is working in the first. The tree answers only when

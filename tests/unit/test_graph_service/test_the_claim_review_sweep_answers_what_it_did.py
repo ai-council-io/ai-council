@@ -27,14 +27,17 @@ from graph_service.domain import (
     claim_author_lines,
     claim_pairs,
     claim_review_calibration,
+    claim_review_diagnostics,
     claim_review_queue,
     claim_reviews,
+    ticket_links,
 )
 from graph_service.domain import repo_roots as repository_roots
 from graph_service.domain.claim_application import ApplicationReport
 from graph_service.servicer import GraphServiceImpl
 from grpclib import GRPCError
 from grpclib.const import Status as GRPCStatus
+from neo4j.exceptions import DriverError
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.requirement("R-KR-04")]
 
@@ -82,11 +85,13 @@ def swept(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
         return ("ai-council",) if project_id == "p" else ()
 
     monkeypatch.setattr(claim_reviews, "sweep_claim_reviews", sweep)
+    monkeypatch.setattr(ticket_links, "stamp_ticket_history", nothing)
     monkeypatch.setattr(repository_roots, "repo_roots", roots)
     monkeypatch.setattr(claim_review_calibration, "ensure_calibrations", nothing)
     monkeypatch.setattr(claim_review_calibration, "settle_calibrations", nothing)
     monkeypatch.setattr(claim_application, "apply_answered_reviews", apply)
     monkeypatch.setattr(claim_review_queue, "reopen_instrument_failures", reopen)
+    monkeypatch.setattr(claim_review_diagnostics, "observe_review_queue", nothing)
     return calls
 
 
@@ -117,6 +122,38 @@ async def test_every_count_the_sweep_reports_reaches_the_caller(swept: list[dict
     }], "the sweep reads a writer's paths under the project's repository directories (R-KR-55)"
     assert response.applications == {"applied": 1, "held": 2}
     assert response.instrument_failures_reopened == REOPENED, "the requests the pass asked again are not said"
+
+
+async def test_the_sweep_observes_stock_even_while_paused(
+    swept: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[str] = []
+
+    async def observe(_repo: object, *, project_id: str) -> bool:
+        seen.append(project_id)
+        return True
+
+    monkeypatch.setattr(claim_review_diagnostics, "observe_review_queue", observe)
+    await GraphServiceImpl(repository=object()).sweep_claim_reviews(  # type: ignore[arg-type]
+        SweepClaimReviewsRequest(project_id="p", paused=True),
+    )
+    assert swept[0]["serving"].paused
+    assert seen == ["p"]
+
+
+async def test_a_missing_daily_observation_preserves_the_sweep_report(
+    swept: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def unavailable(_repo: object, *, project_id: str) -> bool:
+        raise DriverError(f"database unavailable for {project_id}")
+
+    monkeypatch.setattr(claim_review_diagnostics, "observe_review_queue", unavailable)
+    response = await GraphServiceImpl(repository=object()).sweep_claim_reviews(  # type: ignore[arg-type]
+        SweepClaimReviewsRequest(project_id="p"),
+    )
+    assert swept
+    assert response.instrument_failures_reopened == REOPENED
+    assert any(record.exc_info and "observe knowledge-review stock" in record.message for record in caplog.records)
 
 
 async def test_the_author_line_step_runs_over_the_sweep_s_report(

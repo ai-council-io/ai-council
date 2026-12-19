@@ -1149,6 +1149,8 @@ services:
       AI_COUNCIL_NATS_URL: nats://nats:4222
       AI_COUNCIL_OTEL_ENDPOINT: http://jaeger:4317
       AI_COUNCIL_LOG_LEVEL: ${AI_COUNCIL_LOG_LEVEL:-info}
+    volumes:
+      - review-run-data:/var/lib/review-service
     depends_on:
       graph-service:
         condition: service_started
@@ -1698,6 +1700,7 @@ networks:
 
 volumes:
   neo4j-data:
+  review-run-data:
   # Paths the images themselves declare as VOLUMEs. Each used to get an anonymous
   # volume, orphaned whenever its container was removed (`down`, `rm`) instead of
   # recreated; named, one volume per service lives as long as the stack does.

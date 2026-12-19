@@ -5,7 +5,8 @@
 //! stays where the person left it. A string is a TOML basic string, a list of strings (the bridge's
 //! `args`) a TOML array, a table of strings (headers, the bridge's `env`) an inline table.
 //!
-//! What it does not do: keep anything a person wrote inside Council's own table.
+//! Codex also gets a marked default for MCP catalog refresh if the user has not set it.
+//! What it does not do: keep anything a person wrote inside Council's own server table.
 
 use serde_json::{Map, Value};
 
@@ -21,7 +22,12 @@ pub fn put(server: &Server, env: &Env, url: &str, token: &str) -> Result<String,
     let ours = toml_table::read_table(&text, &path).map(Value::Object);
     let entry = server.entry(env, url, token, ours.as_ref())?;
     let refused = |why: String| format!("{config} was not changed: {why}");
-    let after = toml_table::put_table(&text, &path, &body(&entry)?).map_err(refused)?;
+    let prepared = if server.codex {
+        toml_table::enable_codex_mcp_refresh(&text).map_err(refused)?
+    } else {
+        text.clone()
+    };
+    let after = toml_table::put_table(&prepared, &path, &body(&entry)?).map_err(refused)?;
     let problem = toml_table::reads_back(&after, &path, &entry);
     if !problem.is_empty() {
         return Err(refused(problem));
@@ -42,10 +48,15 @@ pub fn drop(server: &Server) -> Result<String, String> {
     let config = server.config.display();
     let text = read(&server.config)?;
     let (after, removed) = toml_table::drop_table(&text, &server.table_path());
-    if !removed {
+    let clean = if server.codex {
+        toml_table::drop_codex_mcp_refresh(&after)
+    } else {
+        after.clone()
+    };
+    if !removed && clean == text {
         return Ok(format!("{config}: no {} server", super::server::SERVER));
     }
-    let gone = write_or_take_out(&server.config, &after, true)?;
+    let gone = write_or_take_out(&server.config, &clean, true)?;
     Ok(format!(
         "{config}: the {} server taken out{}",
         super::server::SERVER,

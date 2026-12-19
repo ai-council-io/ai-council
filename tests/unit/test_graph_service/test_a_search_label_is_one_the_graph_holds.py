@@ -35,7 +35,7 @@ _CATALOG = ["Entity", "Class", "Function", "Table", "DataSource", "Label", "Know
 
 
 class _Graph:
-    """Answers the label catalog; records every other query and answers it with no rows."""
+    """Answers the label catalog and records searches, returning an empty page."""
 
     def __init__(self, catalog: list[str] | None = None) -> None:
         self.catalog = list(_CATALOG if catalog is None else catalog)
@@ -47,7 +47,7 @@ class _Graph:
         if cypher == search.REPO_SEGMENTS_CYPHER:
             return []
         self.searches.append(cypher)
-        return []
+        return [{"results": [], "total": 0}]
 
 
 async def _search(graph: _Graph, *, label: str = "", query: str = "", filters: dict[str, str] | None = None) -> None:

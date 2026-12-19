@@ -161,7 +161,7 @@ class TestListAllProjectIds:
         import ai_council_shared.grpc_client as grpc_client
 
         fake_channel = MagicMock()
-        monkeypatch.setattr(grpc_client, "create_channel", lambda _host: fake_channel)
+        monkeypatch.setattr(grpc_client, "create_channel", lambda _host, *, peer_wait_s: fake_channel)
 
         page_size = main_mod._BACKFILL_PAGE_SIZE
 

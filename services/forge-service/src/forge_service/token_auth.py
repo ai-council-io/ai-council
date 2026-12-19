@@ -41,8 +41,8 @@ class TokenProvider(Protocol):
         """Return the cached access token; propagate a storage failure."""
         ...
 
-    async def refresh_access_token(self) -> str:
-        """Rotate the token and return the new access token."""
+    async def refresh_access_token(self, rejected_token: str | None = None, /) -> str:
+        """Return a fresh token, exchanging it if the stored one was rejected or expires soon."""
         ...
 
     async def mint_push_token(self) -> PushToken:
@@ -131,6 +131,6 @@ class BearerRefreshAuth(httpx.Auth):
         if not self._is_stale(response):
             return
 
-        refreshed = await self._token_provider.refresh_access_token()
+        refreshed = await self._token_provider.refresh_access_token(token)
         request.headers["Authorization"] = f"Bearer {refreshed}"
         yield request

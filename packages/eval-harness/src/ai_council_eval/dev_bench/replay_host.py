@@ -32,8 +32,8 @@ outside any client (`systemd-run --user`).
 
 A fire-and-forget hook hands its work to a process it leaves running: `knowledge-tree` reads `git status` in one,
 `agent-telemetry` posts its events from one. Each run of the hooks carries a mark in its
-environment, which those processes inherit, and `HookRunner.run` returns only when no process carrying it is left —
-so the tree does not move under a reading, and an event is filed before the next write asks for its window.
+environment, which those processes inherit. `HookRunner.run` waits for marked processes before the tree moves
+or the next write asks for its window.
 """
 
 from __future__ import annotations
@@ -227,7 +227,8 @@ def _carrying(needle: bytes) -> list[int]:
 
 async def _left_behind_done(mark: str, wait_s: float = DETACHED_WAIT_S) -> None:
     needle, deadline = f"{_RUN_MARK}={mark}".encode(), time.monotonic() + wait_s
-    while left := _carrying(needle):
+    # An exec between open and read can leave /proc/<pid>/environ empty for one scan.
+    while left := _carrying(needle) or _carrying(needle):
         if time.monotonic() > deadline:
             msg = f"processes {left} the hooks left behind still run after {wait_s:g} s"
             raise ReplayStoppedError(msg)
@@ -262,11 +263,16 @@ class HookRunner:
         return self.home.env({_RUN_MARK: mark, "CLAUDE_PROJECT_DIR": str(self.tree), **session})
 
     async def run(self, event: str, payload: dict[str, Any]) -> list[dict[str, Any]]:
-        """What refused or failed; returns once the work the hooks left behind is done too."""
-        mark, subject = uuid.uuid4().hex, str(payload.get("tool_name", payload.get("source", "")))
+        """Return hook failures after waiting for marked processes. A child invisible to two consecutive
+        scans of /proc can still be running when this returns."""
+        subject = str(payload.get("tool_name", payload.get("source", "")))
+        hooks = self.hooks(event, subject)
+        if not hooks:
+            return []
+        mark = uuid.uuid4().hex
         env = self._env(mark, payload)
         body = json.dumps(payload | {"hook_event_name": event}).encode()
-        failed = [said for hook in self.hooks(event, subject) if (said := await self._one(hook, body, env))]
+        failed = [said for hook in hooks if (said := await self._one(hook, body, env))]
         await _left_behind_done(mark)
         return [said | {"event": event, "subject": subject} for said in failed]
 

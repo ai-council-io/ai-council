@@ -22,6 +22,7 @@ from graph_service.domain.fqn import qualify_fqn
 from graph_service.domain.held import RELEASE_HELD_CYPHER, held_lines
 from graph_service.domain.knowledge import line_edits
 from graph_service.domain.knowledge.anchoring import _anchor_failures
+from graph_service.domain.knowledge.project_scope import RESTRICT_TO_BRANCHES
 from graph_service.domain.knowledge.queries import RESTORE_KNOWLEDGE_CYPHER, SOFT_DELETE_KNOWLEDGE_CYPHER
 from graph_service.domain.knowledge.revision_select import text_of
 from graph_service.domain.knowledge.rows import _parse_tags
@@ -281,7 +282,8 @@ _MOVE_SUBJECT_CYPHER = (
     "MATCH (k:KnowledgeEntry {fqn: $fqn, project_id: $pid}) "
     "RETURN k.title AS title, k.deleted_at AS deleted_at, k.author_ids AS author_ids, "
     "k.is_draft AS is_draft, k.draft_owner_id AS draft_owner_id, "
-    "k.held_reason AS held_reason, k.held_lines AS held_lines"
+    "k.held_reason AS held_reason, k.held_lines AS held_lines, "
+    "k.line_unmeasured IS NOT NULL AND k.held_reason IS NULL AS may_have_project_scope"
 )
 
 
@@ -355,12 +357,15 @@ async def move_knowledge(repo: Neo4jRepository, project_id: str, fqn: str, ask: 
     released = bool(ask.chosen_line) and moved.complete
     if released:
         await repo.query(RELEASE_HELD_CYPHER, fqn=fqn)
+    scope_changed = await repo.query(RESTRICT_TO_BRANCHES, fqn=fqn) if (
+        moved.complete and row.get("may_have_project_scope")
+    ) else []
     _log_move(fqn, moved)
     return {
         "fqn": fqn,
         "title": row.get("title", ""),
-        "moved": moved.complete and not moved.unchanged,
-        "unchanged": moved.unchanged,
+        "moved": moved.complete and (not moved.unchanged or bool(scope_changed)),
+        "unchanged": moved.unchanged and not scope_changed,
         "anchored_before": moved.before,
         "anchored_branches": moved.after,
         "detached_branches": moved.detached,

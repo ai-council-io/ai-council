@@ -1,3 +1,4 @@
+import type { FocusEvent } from 'react'
 import { NavLink, Outlet, useLocation, useParams, Link } from 'react-router'
 import { ArrowLeft } from 'lucide-react'
 import { LoadingSpinner } from '@/components/common/LoadingSpinner'
@@ -10,6 +11,25 @@ import { useUiExtension } from '@/app/extension'
 import { SETTINGS_GROUPS, settingsSections, type SettingsNavSection } from './sections'
 import { ProjectUnavailable } from '../components/ProjectUnavailable'
 
+function revealFocusedSection({ currentTarget: nav, target }: FocusEvent<HTMLElement>) {
+  if (!(target instanceof HTMLAnchorElement) || !target.matches(':focus-visible')) return
+  if (nav.scrollWidth <= nav.clientWidth) return
+
+  const link = target.getBoundingClientRect()
+  const style = getComputedStyle(target)
+  const outlineOutset = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset)
+  const left = nav.getBoundingClientRect().left + nav.clientLeft
+  const right = left + nav.clientWidth
+  const leftClipping = link.left - outlineOutset - left
+  const rightClipping = link.right + outlineOutset - right
+
+  if (leftClipping < 0) {
+    nav.scrollLeft += Math.floor(leftClipping)
+  } else if (rightClipping > 0) {
+    nav.scrollLeft += Math.ceil(rightClipping)
+  }
+}
+
 function SectionLink({ section, active }: { section: SettingsNavSection; active: boolean }) {
   return (
     <NavLink
@@ -18,6 +38,7 @@ function SectionLink({ section, active }: { section: SettingsNavSection; active:
       className={cn(
         'flex items-center gap-2.5 whitespace-nowrap rounded-md px-3 py-2 text-sm transition-colors',
         'border-l-2 md:w-full',
+        'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
         active
           ? 'border-primary bg-accent font-medium text-accent-foreground'
           : 'border-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground',
@@ -38,9 +59,10 @@ function SettingsSectionNav({ activeId }: { activeId: string }) {
   return (
     <nav
       aria-label="Settings sections"
+      onFocus={revealFocusedSection}
       className={cn(
-        'flex shrink-0 gap-1 overflow-x-auto pb-1',
-        'md:w-52 md:flex-col md:overflow-visible md:pb-0',
+        'flex shrink-0 gap-1 overflow-x-auto p-1.5',
+        'md:w-52 md:flex-col md:overflow-visible md:p-0',
       )}
     >
       {SETTINGS_GROUPS.map((group) => {

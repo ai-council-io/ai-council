@@ -22,8 +22,8 @@
  *
  * It judges TOKENS. It does not judge Tailwind PALETTE classes (`text-amber-600`,
  * `text-emerald-400`), non-text elements at their lower 3:1 threshold, or text sitting
- * on an alpha fill where the background is composite. That was decided rather than
- * skipped, and the decision rests on three measurements, not on effort:
+ * on an alpha fill where the background is composite. The focus ring has a separate
+ * token check below. Three measurements explain the limits of the text checks:
  *
  *     883   palette text usages, 79 distinct classes  (the population)
  *     454   below 4.5:1 against `background`/`card`
@@ -160,6 +160,12 @@ describe('theme tokens used as text', () => {
       }
     }
   }
+})
+
+describe.each([['light', light], ['dark', dark]] as const)('%s focus ring', (_, tokens) => {
+  it.each(['background', 'card', 'accent'] as const)('has at least 3:1 contrast on %s', (surface) => {
+    expect(contrast(tokens.ring, tokens[surface])).toBeGreaterThanOrEqual(3)
+  })
 })
 
 describe('native controls follow the theme', () => {

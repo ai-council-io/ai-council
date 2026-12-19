@@ -103,12 +103,7 @@ export function useSaveDeploymentManifest(projectId: string) {
 }
 
 /**
- * How this project is checked — the only source the end-of-turn checklist may take a command
- * from. Until something is recorded here, that checklist asks for the project's tests and
- * linters without naming a command: knowing a project uses Maven does not say which command
- * runs its tests, and a guessed command is an instruction nobody verified.
- *
- * The two keys are the ones the server reads in
+ * The reference checks read by `how_to_run_this_project` in
  * `services/mcp-server/src/mcp_server/project_checks.py`. The settings PATCH merges at the top
  * level, so saving these leaves the deployment recipe alone and vice versa.
  */

@@ -31,6 +31,7 @@ pub static CLAUDE_CODE: Form = Form {
     kb_calls: claude_code_kb_calls,
     kb_inputs: claude_code_kb_inputs,
     result: claude_code_result,
+    any_result: Some(claude_code_any_result),
     located: None,
     started: None,
     own_words: Some(own_words),
@@ -42,6 +43,7 @@ pub static CODEX: Form = Form {
     kb_calls: codex_kb_calls,
     kb_inputs: codex_kb_inputs,
     result: codex_result,
+    any_result: Some(codex_any_result),
     located: None,
     started: None,
     own_words: Some(codex_own_words),
@@ -53,6 +55,7 @@ pub static QWEN_CODE: Form = Form {
     kb_calls: qwen_kb_calls,
     kb_inputs: qwen_kb_inputs,
     result: qwen_result,
+    any_result: Some(qwen_any_result),
     located: None,
     started: None,
     own_words: Some(qwen_own_words),
@@ -188,6 +191,24 @@ fn claude_code_result(record: &Value, call: &str) -> Option<Outcome> {
     })
 }
 
+/// The text of any `tool_result` the record carries, without asking whose call it answers: a receipt
+/// may be recorded under a later call than the one refused (`refusal::words_witness`).
+fn claude_code_any_result(record: &Value) -> Option<Outcome> {
+    if record.get("type")?.as_str()? != "user" {
+        return None;
+    }
+    let block = record
+        .get("message")?
+        .get("content")?
+        .as_array()?
+        .iter()
+        .find(|block| block.get("type").and_then(Value::as_str) == Some("tool_result"))?;
+    Some(Outcome {
+        refused: block.get("is_error") == Some(&Value::Bool(true)),
+        text: crate::refusal::text_of(block),
+    })
+}
+
 /// The `text` of each non-empty part of a JSON array of parts; `[]` for anything else.
 fn texts(parts: &Value) -> Vec<&str> {
     parts
@@ -262,12 +283,24 @@ const CODEX_REFUSED: &str = "Command blocked by PreToolUse hook: ";
 /// The output item for `call`: a function's (the shell, an MCP tool) or a custom tool's (`apply_patch`).
 fn codex_result(record: &Value, call: &str) -> Option<Outcome> {
     let item = record.get("payload")?;
+    if item.get("call_id")?.as_str()? != call {
+        return None;
+    }
+    codex_outcome(record)
+}
+
+/// The same output item, whichever call it names — Codex 0.177.1 hands a refusal back under the
+/// cell's later `wait` call, not the refused one (`refusal::words_witness`).
+fn codex_any_result(record: &Value) -> Option<Outcome> {
+    codex_outcome(record)
+}
+
+/// What an output item of a Codex rollout says, or `None` for a record that is not one.
+fn codex_outcome(record: &Value) -> Option<Outcome> {
+    let item = record.get("payload")?;
     let kind = item.get("type")?.as_str()?;
     let output_item = matches!(kind, "function_call_output" | "custom_tool_call_output");
     if record.get("type")?.as_str()? != "response_item" || !output_item {
-        return None;
-    }
-    if item.get("call_id")?.as_str()? != call {
         return None;
     }
     let text = match item.get("output") {
@@ -351,6 +384,22 @@ fn qwen_result(record: &Value, call: &str) -> Option<Outcome> {
     let response = parts(record)
         .filter_map(|part| part.get("functionResponse"))
         .find(|response| response["id"].as_str() == Some(call))?;
+    Some(qwen_outcome(record, response))
+}
+
+/// The text of any result the record carries, without asking whose call it answers (`words_witness`).
+fn qwen_any_result(record: &Value) -> Option<Outcome> {
+    if record.get("type")?.as_str()? != "tool_result" {
+        return None;
+    }
+    let response = parts(record)
+        .filter_map(|part| part.get("functionResponse"))
+        .next()?;
+    Some(qwen_outcome(record, response))
+}
+
+/// What one `functionResponse` of a Qwen `tool_result` says.
+fn qwen_outcome(record: &Value, response: &Value) -> Outcome {
     let refused = record["toolCallResult"]["errorType"].as_str() == Some("execution_denied");
     let answer = &response["response"];
     let text = answer["error"]
@@ -358,5 +407,5 @@ fn qwen_result(record: &Value, call: &str) -> Option<Outcome> {
         .or_else(|| answer["output"].as_str())
         .unwrap_or("")
         .to_owned();
-    Some(Outcome { refused, text })
+    Outcome { refused, text }
 }

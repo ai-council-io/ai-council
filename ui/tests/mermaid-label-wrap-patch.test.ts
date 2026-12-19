@@ -1,5 +1,5 @@
 /**
- * `patches/mermaid@12.0.0.patch` is load-bearing (ADR-176), and this is what holds it.
+ * The versioned Mermaid patch in `patches/` keeps HTML labels wrapping (ADR-176).
  *
  * mermaid decides whether an HTML label wraps by comparing its measured width with the wrapping
  * width EXACTLY. At a fractional device pixel ratio — browser zoom 110%, OS scaling 125% — the

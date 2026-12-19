@@ -9,9 +9,9 @@ its :class:`~forge_service.oauth_dialect.OAuthDialect`.
 
 * ``get_access_token`` — reads state-service once and returns the decrypted cached token
   if still valid; otherwise refreshes.
-* ``refresh_access_token`` — takes the per-user lock, re-reads the row (another coroutine
-  may have refreshed while this one waited), exchanges the refresh token, upserts the
-  rotated pair.
+* ``refresh_access_token`` — re-reads the bound row under the per-user lock. A token
+  rejected by the API needs rotation even before expiry. Concurrent callers can reuse
+  a fresh replacement already written by the first one.
 * ``mint_push_token`` — reuses the stored token while it has ``_PUSH_TOKEN_MIN_TTL`` of
   life left, and otherwise refreshes under the same lock. It must NOT force an exchange: a
   forge that revokes the previous access token on every rotation would have concurrent
@@ -35,16 +35,19 @@ from ai_council_proto.ai_council.state.v1 import (
     UpsertUserOAuthTokenRequest,
     UpsertUserOAuthTokenResponse,
 )
+from ai_council_shared.forge_errors import ForgeFailure
 from ai_council_shared.forge_providers import AuthMethod
 
 from forge_service.adapter import PushToken
+from forge_service.connection_diagnostics import connection_diagnostic, oauth_token_refusal
 from forge_service.crypto import TokenCipher
 from forge_service.errors import ForgeReauthRequiredError
+from forge_service.forge_http import ForgeHTTP
 from forge_service.oauth_dialect import (
     AppCredentials,
     OAuthDialect,
-    parse_token_response,
     post_token_request,
+    token_exchange,
 )
 from forge_service.token_auth import PresentedToken
 
@@ -91,7 +94,23 @@ class TokenStore:
 
     state_client: _StateTokensClient
     cipher: TokenCipher
-    http_client: httpx.AsyncClient
+    http_client: ForgeHTTP | httpx.AsyncClient
+    revision: str = ""
+    identity: str = ""
+
+    async def read(self, user_id: str, provider: str) -> ProtoUserOAuthToken | None:
+        if self.identity and not self.revision:
+            raise ForgeReauthRequiredError(provider=provider, message="Missing forge revision — reconnect")
+        response = await self.state_client.get_user_o_auth_token(
+            GetUserOAuthTokenRequest(user_id=user_id, provider=provider, expected_forge_revision=self.revision),
+        )
+        if not response.found:
+            return None
+        row = response.token
+        audited = provider == "gitlab" and row.forge_binding == "legacy-audited"
+        if self.identity and row.forge_binding != self.identity and not audited:
+            raise ForgeReauthRequiredError(provider=provider, message="Forge connection changed — reconnect")
+        return row
 
 
 class RefreshingOAuthTokenProvider:
@@ -149,9 +168,9 @@ class RefreshingOAuthTokenProvider:
             return self._store.cipher.decrypt(row.access_token_enc)
         return await self.refresh_access_token()
 
-    async def refresh_access_token(self) -> str:
-        """Rotate the pair through the forge's token endpoint and persist it."""
-        token_bundle = await self._refresh_under_lock()
+    async def refresh_access_token(self, rejected_token: str | None = None, /) -> str:
+        """Reuse a fresh replacement or exchange and persist the pair."""
+        token_bundle = await self._refresh_under_lock(rejected_token=rejected_token)
         return token_bundle.access_token
 
     async def mint_push_token(self) -> PushToken:
@@ -180,12 +199,8 @@ class RefreshingOAuthTokenProvider:
         return self._dialect.display_name
 
     async def _fetch_row_or_raise(self) -> ProtoUserOAuthToken:
-        response = await self._store.state_client.get_user_o_auth_token(
-            GetUserOAuthTokenRequest(user_id=self._user_id, provider=self._dialect.provider),
-        )
-        if not response.found:
-            # No connection at all — only the interactive Connect fixes this, so it is a
-            # re-auth condition (the UI shows "connect"), not a generic error.
+        row = await self._store.read(self._user_id, self._dialect.provider)
+        if row is None:
             raise ForgeReauthRequiredError(
                 provider=self._dialect.provider,
                 message=(
@@ -193,23 +208,17 @@ class RefreshingOAuthTokenProvider:
                     "account in Settings → Git Forges"
                 ),
             )
-        return response.token
+        return row
 
     async def _refresh_under_lock(
-        self, *, min_ttl: timedelta = _REFRESH_BUFFER,
+        self, *, min_ttl: timedelta = _REFRESH_BUFFER, rejected_token: str | None = None,
     ) -> _RefreshResult:
-        """Take the lock, re-check freshness against ``min_ttl``, exchange if still needed.
-
-        Callers pass their own threshold so that coroutines queued on the lock collapse
-        onto the winner's token instead of each burning a rotation.
-        """
         async with self._lock:
             row = await self._fetch_row_or_raise()
             if _is_token_fresh(row.expires_at, buffer=min_ttl):
-                return _RefreshResult(
-                    access_token=self._store.cipher.decrypt(row.access_token_enc),
-                    expires_at=_timestamp_to_datetime(row.expires_at),
-                )
+                access_token = self._store.cipher.decrypt(row.access_token_enc)
+                if access_token != rejected_token:
+                    return _RefreshResult(access_token=access_token, expires_at=_timestamp_to_datetime(row.expires_at))
             if not row.refresh_token_enc:
                 raise ForgeReauthRequiredError(
                     provider=self._dialect.provider,
@@ -220,7 +229,7 @@ class RefreshingOAuthTokenProvider:
                 )
             refresh_plain = self._store.cipher.decrypt(row.refresh_token_enc)
             exchange = await self._exchange_refresh_token(refresh_plain)
-            await self._persist_new_tokens(exchange, row.scopes)
+            await self._persist_new_tokens(exchange, row)
             return exchange
 
     async def _exchange_refresh_token(self, refresh_token: str) -> _RefreshResult:
@@ -229,47 +238,23 @@ class RefreshingOAuthTokenProvider:
             self._store.http_client, self._dialect, self._app,
             {"grant_type": "refresh_token", "refresh_token": refresh_token},
         )
-        if response.status_code >= 400:  # noqa: PLR2004
-            raise self._refusal(response)
-        exchange = parse_token_response(response.json())
+        if not response.is_success:
+            error = oauth_token_refusal(response)
+            if error.reason is ForgeFailure.REAUTH:
+                connection_diagnostic(error, operation=f"{self._dialect.provider} token refresh")
+                raise self._reconnect("The refresh token expired or was revoked. " + ForgeFailure.REAUTH.guidance)
+            raise error
+        exchange = token_exchange(response)
         return _RefreshResult(
             access_token=exchange.access_token,
             refresh_token=exchange.refresh_token,
             expires_at=exchange.expires_at,
         )
 
-    def _refusal(self, response: httpx.Response) -> Exception:
-        """What a refused refresh means for the person.
-
-        ``invalid_grant`` — the refresh token expired, was revoked or was rotated away — is
-        NOT self-recoverable: only an interactive Connect mints a new one, so it is
-        re-auth-required and the UI shows "reconnect". ``invalid_client`` — the application's
-        secret was regenerated or expired — needs the person too: the current pair saved,
-        then a Connect; the dialect names where the forge shows it. Anything else is an
-        upstream or operator error and keeps the forge's words.
-        """
-        body = response.text[:200]
-        refused = response.status_code in (400, 401)
-        if refused and "invalid_grant" in body:
-            return self._reconnect(
-                f"{self._forge} refresh token expired or was revoked — "
-                f"reconnect your {self._forge} account in Settings → Git Forges",
-            )
-        if refused and "invalid_client" in body:
-            hint = f" {self._dialect.client_refused_hint}" if self._dialect.client_refused_hint else ""
-            return self._reconnect(
-                f"{self._forge} refused this OAuth application's client id or secret.{hint} "
-                "Save the current pair in Settings → Git Forges and connect again",
-            )
-        return RuntimeError(
-            f"{self._forge} {self._dialect.token_path} refresh failed "
-            f"(HTTP {response.status_code}): {body}",
-        )
-
     def _reconnect(self, message: str) -> ForgeReauthRequiredError:
         return ForgeReauthRequiredError(provider=self._dialect.provider, message=message)
 
-    async def _persist_new_tokens(self, refresh: _RefreshResult, scopes: list[str]) -> None:
+    async def _persist_new_tokens(self, refresh: _RefreshResult, row: ProtoUserOAuthToken) -> None:
         """Encrypt and upsert the rotated token pair."""
         if refresh.refresh_token is None:
             raise RuntimeError(
@@ -282,7 +267,8 @@ class RefreshingOAuthTokenProvider:
                 access_token_enc=self._store.cipher.encrypt(refresh.access_token),
                 refresh_token_enc=self._store.cipher.encrypt(refresh.refresh_token),
                 expires_at=Timestamp(seconds=int(refresh.expires_at.timestamp())),
-                scopes=list(scopes),
+                scopes=list(row.scopes), forge_binding=self._store.identity,
+                expected_forge_revision=self._store.revision, expected_access_token_enc=row.access_token_enc,
             ),
         )
 

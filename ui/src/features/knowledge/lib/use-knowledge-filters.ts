@@ -99,20 +99,20 @@ export function writerLine(filters: Pick<KnowledgeFilters, 'branch'>): WriterLin
 }
 
 /**
- * How many narrowings stand behind the folded "Filters" button on a phone (KR-48): a filter that is
+ * How many narrowings stand behind the folded "Filters" button: a filter that is
  * on but out of sight leaves a short or empty list with nothing on the screen to explain it.
  *
  * A branch counts when one is named instead of "Default branch" — the page knows that much without
  * asking the server, not whether the named branch happens to be the default. While "my drafts" is
  * on, the branch is not read (every branch is) and is not counted.
  */
-export function narrowingCount(filters: KnowledgeFilters): number {
+export function narrowingCount(filters: KnowledgeFilters, branchHidden = true): number {
   return [
     filters.typeFilter !== null,
     filters.showDrafts,
     filters.showMyDrafts,
     filters.showDeleted,
     filters.showUnmeasured,
-    filters.branch !== '' && !filters.showMyDrafts,
+    branchHidden && filters.branch !== '' && !filters.showMyDrafts,
   ].filter(Boolean).length
 }

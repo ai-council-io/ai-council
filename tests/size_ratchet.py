@@ -63,6 +63,7 @@ from ai_council_shared.testness import is_test_path
 
 REPO = Path(__file__).resolve().parent.parent
 BASELINE = Path(__file__).with_name("size_ratchet_baseline.json")
+PAID_BASELINE = REPO / "ee" / BASELINE.name
 LANGUAGES = ["python", "typescript"]
 
 #: For each node label, the size properties L8 judges it by and the threshold key for each.
@@ -272,13 +273,35 @@ def initial_kind(current: Mapping[str, Measured], lim: Limits, baseline: Baselin
     return dict(sorted({**baseline, **fresh}.items()))
 
 
-def load_baseline(path: Path = BASELINE) -> Baseline:
+def _read_baseline(path: Path) -> Baseline:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
-def save_baseline(baseline: Baseline, path: Path = BASELINE) -> None:
+def load_baseline(path: Path | None = None) -> Baseline:
+    """Load both roots together so records can follow code that moves across them."""
+    if path is not None:
+        return _read_baseline(path)
+    return dict(sorted({**_read_baseline(BASELINE), **_read_baseline(PAID_BASELINE)}.items()))
+
+
+def _write_baseline(baseline: Baseline, path: Path) -> None:
     lines = [f"  {json.dumps(k)}: {json.dumps(v, sort_keys=True)}" for k, v in baseline.items()]
     path.write_text("{\n" + ",\n".join(lines) + "\n}\n", encoding="utf-8")
+
+
+def save_baseline(baseline: Baseline, path: Path | None = None) -> None:
+    """Store paid records under their own root, outside the exported tree."""
+    if path is not None:
+        _write_baseline(baseline, path)
+        return
+    open_records: Baseline = {}
+    paid_records: Baseline = {}
+    for key, entry in baseline.items():
+        records = paid_records if key.startswith("ee:") else open_records
+        records[key] = entry
+    if paid_records or PAID_BASELINE.exists():
+        _write_baseline(paid_records, PAID_BASELINE)
+    _write_baseline(open_records, BASELINE)
 
 
 def main() -> None:

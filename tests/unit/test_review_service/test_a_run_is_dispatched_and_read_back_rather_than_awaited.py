@@ -36,15 +36,18 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Coroutine, Sequence
+from pathlib import Path
 
 import pytest
 from ai_council_proto.ai_council.review.v1 import (
     GetReviewRunRequest,
+    ReviewActivity,
     ReviewBranchRequest,
     ReviewDiffFile,
     ReviewDiffHunk,
     ReviewRunState,
     RunReviewRequest,
+    RunReviewResponse,
 )
 from ai_council_shared.agent_job_contract import (
     REVIEW_FINDINGS_KEY,
@@ -61,6 +64,7 @@ from review_service.domain.unit_identity import ReviewerIdentity, RuleIdentity
 from review_service.graph_reader import LineIdentity
 from review_service.graph_writer import StoreOutcome
 from review_service.rules_reader import DeliveredRule, RuleSet
+from review_service.run_journal import branch_review_journal
 from review_service.run_registry import ReviewRunRegistry
 from review_service.runner import ReviewRunner
 from review_service.servicer import ReviewServicer
@@ -499,6 +503,76 @@ async def test_the_branch_road_dispatches_through_the_same_registry() -> None:
     assert read.state == ReviewRunState.RUNNING
 
     judge.released.set()
+
+
+def _journal_registry(path: Path) -> ReviewRunRegistry[RunReviewResponse]:
+    return ReviewRunRegistry(journal=branch_review_journal(path))
+
+
+@pytest.mark.asyncio
+async def test_an_interrupted_branch_run_keeps_its_id_and_reason_across_restart(tmp_path: Path) -> None:
+    path = tmp_path / "runs.sqlite3"
+    first_registry = _journal_registry(path)
+    held = _HeldJudge()
+    before = _servicer(judge=held, registry=first_registry)
+    branch = ReviewBranchRequest(project_id="pid", repo_id="repo", branch="feat/x")
+    first, joined = await asyncio.gather(before.review_branch(branch), before.review_branch(branch))
+    await asyncio.wait_for(held.entered.wait(), timeout=2)
+    assert first.state == ReviewRunState.RUNNING
+    assert first.run_id == joined.run_id and held.calls == 1
+
+    try:
+        # A fresh registry opens the real database while the old receipt is still RUNNING.
+        journal = _journal_registry(path)
+        judge = _HeldJudge()
+        judge.released.set()
+        after = _servicer(judge=judge, registry=journal)
+        original = GetReviewRunRequest(project_id="pid", run_id=first.run_id)
+        interrupted = await after.get_review_run(original)
+        assert interrupted.state == ReviewRunState.UNDETERMINED
+        assert "restarted" in interrupted.failure_reason
+        assert interrupted.result is None
+        assert (await after.get_review_run(GetReviewRunRequest(
+            project_id="other-project", run_id=first.run_id,
+        ))).state == ReviewRunState.UNKNOWN
+        activity = await after._activity_of(project_id="pid", repo_id="repo", branch="feat/x")
+        assert activity.run_id == "" and activity.incomplete_run_id == first.run_id
+
+        second = await after.review_branch(branch)
+        assert second.run_id != first.run_id
+        await after.wait_for_run(second.run_id)
+        new_poll = GetReviewRunRequest(project_id="pid", run_id=second.run_id)
+        completed = await after.get_review_run(new_poll)
+        assert completed.state == ReviewRunState.COMPLETED
+        assert judge.calls == 1
+        reread = _servicer(judge=judge, registry=_journal_registry(path))
+        assert await reread.get_review_run(new_poll) == completed
+        assert await reread.get_review_run(original) == interrupted
+        activity = await reread._activity_of(project_id="pid", repo_id="repo", branch="feat/x")
+        assert ReviewActivity().parse(bytes(activity)).incomplete_run_id == ""
+    finally:
+        held.released.set()
+        await before.wait_for_run(first.run_id)
+        await before.get_review_run(GetReviewRunRequest(project_id="pid", run_id=first.run_id))
+
+
+@pytest.mark.asyncio
+async def test_a_failed_branch_run_still_has_its_original_cause_after_restart(tmp_path: Path) -> None:
+    path = tmp_path / "runs.sqlite3"
+    before = _servicer(judge=_RaisingJudge(), registry=_journal_registry(path))
+    handle = await before.review_branch(ReviewBranchRequest(
+        project_id="pid", repo_id="repo", branch="feat/x",
+    ))
+    await before.wait_for_run(handle.run_id)
+    poll = GetReviewRunRequest(project_id="pid", run_id=handle.run_id)
+    failure = await before.get_review_run(poll)
+    assert failure.state == ReviewRunState.FAILED
+    assert "temporal refused the dispatch" in failure.failure_reason
+
+    after = _servicer(judge=_RaisingJudge(), registry=_journal_registry(path))
+    assert await after.get_review_run(poll) == failure
+    activity = await after._activity_of(project_id="pid", repo_id="repo", branch="feat/x")
+    assert activity.incomplete_run_id == handle.run_id
 
 
 @pytest.mark.asyncio

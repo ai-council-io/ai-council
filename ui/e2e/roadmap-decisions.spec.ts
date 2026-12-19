@@ -2,10 +2,11 @@ import { test, expect, type Page } from '@playwright/test';
 import fs from 'node:fs';
 
 /**
- * The questions waiting for an answer (RM-7.3, RM-7.13, RM-7.17): a queue a person chooses from,
- * one question per row, the chosen one at a path of its own, the options the record itself lists as
- * choices, an answer typed in place, and the one rule the form exists for — a refused write never
- * eats what a person typed.
+ * The questions waiting for an answer (RM-7.3, RM-7.13, RM-7.17, RM-7.18): a queue a person
+ * chooses from, one question per row, the chosen one at a path of its own, the options the record
+ * itself lists as choices with the words it put beside them, an answer recorded in one action, and
+ * the rules the form exists for — nothing is chosen for the person, a refused write never eats what
+ * they typed, a draft stays with its own record, and the whole original is one click away.
  *
  * The API answers are STUBBED, as the program leg's are: what this leg judges is the page, its route
  * and its geometry, not graph-service. The live promise — a waiting question stops holding its item
@@ -74,6 +75,7 @@ const HELD = {
 function summary(program: string, name: string, status: string, openQuestions: unknown[]) {
   return {
     program,
+    archived: false,
     index_fqn: `probe::knowledge/decision/${program}-index`,
     index_title: `${name} tracker`,
     index_name: name,
@@ -102,7 +104,7 @@ const BODY = [
   '**Вопрос.** Куда положить привычки владельца?',
   '',
   '**Варианты.**',
-  '- **A.** В правила проекта.',
+  '- **A (предложение исполнителя).** В правила проекта.',
   '- B. В память клиента.',
   '',
   '**Почему ждёт.** Владелец не решал.',
@@ -128,12 +130,12 @@ function detail(fqn: string, title: string) {
 }
 
 /** The overview, the two programs and the questions' text; a write answers as `refusal` says. */
-async function serveQuestions(page: Page, refusal: { status: number; detail: string } | null): Promise<void> {
+async function serveQuestions(page: Page, refusal: { status: number; detail: string } | null, programs = [RM_SUMMARY, CE_SUMMARY]): Promise<void> {
   await page.route('**/api/v1/projects/*/roadmap', (route) =>
-    route.fulfill({ json: { programs: [RM_SUMMARY, CE_SUMMARY], read_at: READ_AT } }),
+    route.fulfill({ json: { programs, read_at: READ_AT } }),
   );
   await page.route('**/api/v1/projects/*/roadmap/rm', (route) =>
-    route.fulfill({ json: { summary: RM_SUMMARY, entries: [RM_QUESTION, HELD], read_at: READ_AT } }),
+    route.fulfill({ json: { summary: programs.find(({ program }) => program === 'rm') ?? RM_SUMMARY, entries: [RM_QUESTION, HELD], read_at: READ_AT } }),
   );
   await page.route('**/api/v1/projects/*/roadmap/ce', (route) =>
     route.fulfill({ json: { summary: CE_SUMMARY, entries: [CE_QUESTION], read_at: READ_AT } }),
@@ -150,13 +152,78 @@ async function serveQuestions(page: Page, refusal: { status: number; detail: str
 test.describe('The questions waiting for an answer on a phone', () => {
   test.use({ viewport: { width: 375, height: 667 } });
 
+  test('archive and restore move only that program’s question and keep old decision links', async ({ page }) => {
+    const projectId = await firstProjectId(page);
+    test.skip(!projectId, 'no project on this stand to open the stub against');
+    const root = `/projects/${projectId}`;
+    const rm = { ...RM_SUMMARY };
+    const ce = { ...CE_SUMMARY, open_questions: [{ question: CE_QUESTION, holds: [{ ...HELD, id: 'CE-5.3' }] }] };
+    await serveQuestions(page, null, [rm, ce]);
+    const archiveChanges: boolean[] = [];
+    await page.route('**/api/v1/projects/*/roadmap/rm/archive', async (route) => {
+      expect(route.request().method()).toBe('PUT');
+      rm.archived = route.request().postDataJSON().archived;
+      archiveChanges.push(rm.archived);
+      await route.fulfill({ json: { program: 'rm', archived: rm.archived } });
+    });
+
+    await page.goto(`${root}/roadmap`);
+    await expect(page.getByRole('link', { name: 'Decisions · 2 waiting' })).toBeVisible();
+    await changeArchive(page, 'Archive');
+    await page.getByRole('link', { name: 'Decisions · 1 waiting' }).click();
+    const rows = page.getByTestId('waiting-question');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('CE-D9');
+    await expect(rows.first()).toContainText('Holds 1 item');
+
+    await page.getByRole('link', { name: 'Archived programs (1)' }).click();
+    await expect(page).toHaveURL(/\/decisions\?archive=1$/);
+    await expect(rows.first()).toContainText('RM-D7');
+    await expect(rows.first()).toContainText('Holds 1 item');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    await page.screenshot({ path: test.info().outputPath('archived-queue-phone.png') });
+    await rows.first().getByRole('link').click();
+    await expect(page).toHaveURL(/\/decisions\/RM-D7\?archive=1$/);
+    await page.reload();
+    await expect(page.getByText('Archived program', { exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: /RM-5\.3/ })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    await page.screenshot({ path: test.info().outputPath('archived-question-phone.png') });
+
+    await page.goto(`${root}/decisions/~rm-d7?program=ce`);
+    const archivedBack = page.getByRole('link', { name: 'Back to archived decisions' });
+    await expect(archivedBack).toHaveAttribute('href', `${root}/decisions?archive=1`);
+    await archivedBack.click();
+    await page.getByRole('link', { name: 'Back to Programs' }).click();
+    await expect(page).toHaveURL(/\/roadmap\?archive=1$/);
+    await expect(page.getByRole('link', { name: 'Archived decisions · 1 waiting' })).toBeVisible();
+    await page.getByRole('link', { name: 'Roadmaps and programs', exact: true }).click();
+    await page.getByRole('link', { name: '1 decision waiting', exact: true }).click();
+    await expect(page).toHaveURL(/\/decisions\?archive=1&program=rm$/);
+    await expect(rows).toHaveCount(1);
+    await page.getByRole('link', { name: 'Back to Programs' }).click();
+    await changeArchive(page, 'Restore');
+    await expect(page.getByRole('link', { name: 'Archived decisions · 0 waiting' })).toBeVisible();
+
+    await page.goto(`${root}/decisions/RM-D7?archive=1&program=rm`);
+    await page.reload();
+    await expect(page.getByRole('link', { name: 'Back to decisions', exact: true })).toHaveAttribute('href', `${root}/decisions?program=rm`);
+    await expect(page.getByText('Archived program', { exact: true })).toHaveCount(0);
+    await page.goto(`${root}/decisions`);
+    await expect(rows).toHaveCount(2);
+    await expect(rows.filter({ hasText: 'RM-D7' })).toHaveCount(1);
+    expect(archiveChanges).toEqual([true, false]);
+  });
+
   // The complaint this item was opened for: the first question opened itself and the second was
   // below the fold. The first screen is the queue, both programs on it, and choosing one is a path.
   test('the queue shows both questions, and choosing one opens its own address', async ({ page }) => {
     const projectId = await firstProjectId(page);
     test.skip(!projectId, 'no project on this stand to open the stub against');
     await serveQuestions(page, null);
-    await page.goto(`/projects/${projectId}/decisions`);
+    await page.goto(`/projects/${projectId}/roadmap`);
+    await page.getByRole('link', { name: 'Decisions · 2 waiting' }).click();
+    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/decisions$`));
 
     const rows = page.getByTestId('waiting-question');
     await expect(rows).toHaveCount(2);
@@ -175,6 +242,8 @@ test.describe('The questions waiting for an answer on a phone', () => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow, 'a long question does not widen the page').toBeLessThanOrEqual(0);
     await page.screenshot({ path: 'test-results/roadmap-decisions-phone.png', fullPage: true });
+    await page.getByRole('link', { name: 'Back to Programs' }).click();
+    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/roadmap$`));
   });
 
   test('the question, its options, what it holds and the answer box fit a phone', async ({ page }) => {
@@ -188,21 +257,29 @@ test.describe('The questions waiting for an answer on a phone', () => {
     await expect(panel.getByText('Holds back 1 item')).toBeVisible();
     await expect(panel.getByText('waited 5 days')).toBeVisible();
 
-    // The option the record numbers is a choice on a phone too, not a sentence to retype.
+    // Nothing is chosen for the person (RM-7.18): the row is the choice, the keyboard chooses it,
+    // and the record's own note about the option stays beside it.
     const option = panel.getByRole('radio', { name: /В правила проекта/ });
     await expect(option).toBeVisible();
-    await option.check();
+    await expect(option).not.toBeChecked();
+    await expect(panel.getByText('предложение исполнителя')).toBeVisible();
+    await expect(panel.getByText(/Author.s suggestion/)).toBeVisible();
+    const answer = panel.getByRole('button', { name: 'Record decision' });
+    await expect(answer).toBeDisabled();
+    await option.focus();
+    await page.keyboard.press('Space');
+    await expect(option).toBeChecked();
+    await expect(answer).toBeEnabled();
 
     // The form is one column under the question; the button is reachable without a horizontal
     // detour, and the page does not widen (the overflow check names the phone's own complaint).
-    const answer = panel.getByRole('button', { name: 'Answer' });
     await answer.scrollIntoViewIfNeeded();
     await expect(answer).toBeVisible();
     const box = await answer.boundingBox();
     expect(box && box.x + box.width, 'the answer button does not overflow the phone').toBeLessThanOrEqual(375);
   });
 
-  test('the rest of the record stays behind one disclosure', async ({ page }) => {
+  test('the whole record stays behind one disclosure, its options included', async ({ page }) => {
     const projectId = await firstProjectId(page);
     test.skip(!projectId, 'no project on this stand to open the stub against');
     await serveQuestions(page, null);
@@ -210,8 +287,10 @@ test.describe('The questions waiting for an answer on a phone', () => {
 
     const panel = page.getByTestId('question-panel');
     await expect(panel.getByText('служебная строка')).toHaveCount(0);
-    await panel.getByRole('button', { name: 'The rest of the record' }).click();
-    await expect(page.getByTestId('question-record').getByText('служебная строка')).toBeVisible();
+    await panel.getByRole('button', { name: /The record in full/ }).click();
+    const record = page.getByTestId('question-record');
+    await expect(record.getByText('служебная строка')).toBeVisible();
+    await expect(record.getByText('В память клиента.')).toBeVisible();
   });
 
   // A question is read only once it is opened: the queue costs one summary read and nothing else.
@@ -227,10 +306,17 @@ test.describe('The questions waiting for an answer on a phone', () => {
     await expect(page.getByTestId('waiting-question')).toHaveCount(2);
     expect(reads).toEqual([]);
     await page.getByTestId('waiting-question').nth(0).getByRole('link').click();
-    await expect(page.getByTestId('question-panel')).toBeVisible();
+    await expect(page.getByTestId('question-panel').getByRole('radio').first()).toBeVisible();
     expect(reads).toHaveLength(1);
   });
 });
+
+async function changeArchive(page: Page, action: 'Archive' | 'Restore') {
+  await page.getByRole('button', { name: `${action} RM` }).click();
+  const dialog = page.getByRole('dialog', { name: `${action} RM?` });
+  await dialog.getByRole('button', { name: action, exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+}
 
 test.describe('The questions waiting for an answer on a desktop', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
@@ -241,10 +327,14 @@ test.describe('The questions waiting for an answer on a desktop', () => {
     await serveQuestions(page, null);
     await page.goto(`/projects/${projectId}/decisions`);
 
-    await page.getByLabel('Program').selectOption('ce');
+    const filter = page.getByLabel('Program', { exact: true });
+    await filter.selectOption('ce');
     await expect(page).toHaveURL(/program=ce/);
     await expect(page.getByTestId('waiting-question')).toHaveCount(1);
     await expect(page.getByTestId('waiting-question')).toContainText('CE-D9');
+    await page.reload();
+    await expect(filter).toHaveValue('ce');
+    await expect(page.getByTestId('waiting-question')).toHaveCount(1);
     await page.screenshot({ path: 'test-results/roadmap-decisions-desktop.png' });
   });
 
@@ -256,27 +346,52 @@ test.describe('The questions waiting for an answer on a desktop', () => {
 
     const panel = page.getByTestId('question-panel');
     await expect(panel.getByText(/RM-5\.3/)).toBeVisible();
+    await panel.getByRole('radio', { name: 'My own answer' }).check();
 
     const box = panel.getByLabel('Your answer');
     await box.fill('My answer, still here.');
-    await panel.getByRole('button', { name: 'Answer' }).click();
+    await panel.getByRole('button', { name: 'Record decision' }).click();
 
     await expect(panel.getByText(/the entry moved since it was read/)).toBeVisible();
     await expect(box).toHaveValue('My answer, still here.');
     await page.screenshot({ path: 'test-results/roadmap-decisions-refusal.png' });
   });
 
-  test('an answer that lands says so and clears the box', async ({ page }) => {
+  test('an answer that lands says what it recorded and what it freed', async ({ page }) => {
     const projectId = await firstProjectId(page);
     test.skip(!projectId, 'no project on this stand to open the stub against');
     await serveQuestions(page, null);
     await page.goto(`/projects/${projectId}/decisions/RM-D7`);
 
-    const box = page.getByTestId('question-panel').getByLabel('Your answer');
-    await box.fill('Into the project rules.');
-    await page.getByRole('button', { name: 'Answer' }).click();
-    await expect(page.getByText('Answer recorded.')).toBeVisible();
-    await expect(box).toHaveValue('');
+    await page.getByTestId('question-panel').getByRole('radio', { name: 'My own answer' }).check();
+    await page.getByLabel('Your answer').fill('Into the project rules.');
+    await page.getByRole('button', { name: 'Record decision' }).click();
+
+    const recorded = page.getByTestId('recorded-decision');
+    await expect(recorded).toContainText('The answer is on record');
+    await expect(recorded).toContainText('RM-D7');
+    await expect(recorded).toContainText('RM-5.3');
+    await expect(page.getByRole('button', { name: 'Record decision' })).toHaveCount(0);
+  });
+
+  // A draft belongs to the record it was typed for (RM-7.18): opening another question never shows
+  // it, and coming back returns it — the page stays mounted as the address changes.
+  test('a draft comes back with its own question and never follows another', async ({ page }) => {
+    const projectId = await firstProjectId(page);
+    test.skip(!projectId, 'no project on this stand to open the stub against');
+    await serveQuestions(page, null);
+    await page.goto(`/projects/${projectId}/decisions/RM-D7`);
+
+    await page.getByTestId('question-panel').getByRole('radio', { name: 'My own answer' }).check();
+    await page.getByLabel('Your answer').fill('Unsaved words for RM.');
+
+    await page.getByTestId('waiting-question').filter({ hasText: 'CE-D9' }).getByRole('link').click();
+    await expect(page.getByTestId('question-panel')).toContainText('CE-D9');
+    await expect(page.getByLabel('Your answer')).toHaveCount(0);
+    await expect(page.getByText('Unsaved words for RM.')).toHaveCount(0);
+
+    await page.getByTestId('waiting-question').filter({ hasText: 'RM-D7' }).getByRole('link').click();
+    await expect(page.getByLabel('Your answer')).toHaveValue('Unsaved words for RM.');
   });
 
   // A link to a question that was answered after the link was made names the situation, not an
@@ -290,17 +405,34 @@ test.describe('The questions waiting for an answer on a desktop', () => {
     await expect(page.getByText('No question is waiting at this address.')).toBeVisible();
   });
 
-  // The nav item is how a person reaches the page at all; a page reachable only by typing its
-  // address is the defect the master–detail rule names.
-  test('the project navigation carries the page', async ({ page }) => {
+  test('Programs is the sidebar entry and opens the queue even when it is empty', async ({ page }) => {
     const projectId = await firstProjectId(page);
     test.skip(!projectId, 'no project on this stand to open the stub against');
-    await serveQuestions(page, null);
+    await serveQuestions(page, null, [summary('rm', 'Roadmaps and programs', 'open', [])]);
     await page.goto(`/projects/${projectId}/roadmap`);
-    const item = page.getByRole('link', { name: 'Decisions' });
-    await expect(item).toBeVisible();
-    await item.click();
+    const sidebar = page.getByRole('complementary');
+    await expect(sidebar.getByRole('link', { name: 'Decisions', exact: true })).toHaveCount(0);
+    await page.getByRole('link', { name: 'Decisions · 0 waiting' }).click();
     await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/decisions$`));
     await expect(page.getByRole('heading', { level: 1, name: 'Waiting for decisions' })).toBeVisible();
+    await expect(page.getByTestId('waiting-question')).toHaveCount(0);
+    await expect(sidebar.getByRole('link', { name: 'Programs', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('navigation', { name: 'breadcrumb' })).toContainText('Decisions');
+    await page.reload();
+    await expect(page.getByRole('heading', { level: 1, name: 'Waiting for decisions' })).toBeVisible();
+    await page.screenshot({ path: 'test-results/roadmap-decisions-empty.png' });
+  });
+
+  test('a program with the code decisions opens its own Work page', async ({ page }) => {
+    const projectId = await firstProjectId(page);
+    test.skip(!projectId, 'no project on this stand to open the stub against');
+    const program = summary('decisions', 'Decision handbook', 'open', []);
+    await serveQuestions(page, null, [program]);
+    await page.route('**/api/v1/projects/*/roadmap/decisions', (route) =>
+      route.fulfill({ json: { summary: program, entries: [], read_at: READ_AT } }),
+    );
+    await page.goto(`/projects/${projectId}/roadmap/decisions`);
+    await expect(page.getByRole('heading', { level: 1, name: 'Decision handbook' })).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/roadmap/decisions$`));
   });
 });

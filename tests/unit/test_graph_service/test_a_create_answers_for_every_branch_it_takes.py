@@ -47,7 +47,6 @@ async def _upsert_over(
             return_value=_TitleLookup(fqn=FOUND, was_deleted=placement is not None))),
         patch.object(knowledge_entries, "_clear_deleted_at", AsyncMock()),
         patch.object(knowledge_entries, "_place_revived_entry", AsyncMock(return_value=placement)),
-        patch.object(knowledge_entries, "_promote_if_provisional", AsyncMock(return_value=False)),
         patch.object(knowledge_entries, "_upsert_existing_entry",
                      AsyncMock(side_effect=lambda *a, **k: dict(upserted))),
     ):

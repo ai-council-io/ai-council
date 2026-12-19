@@ -38,6 +38,15 @@ def _tickets() -> list[dict[str, Any]]:
     ]
 
 
+def test_redistillation_finds_history_and_distinguishes_rejection_from_open_work() -> None:
+    prompt = mod.build_ticket_distill_prompt("project", "github", _tickets())
+    lookup = prompt.split("  2.")[1].split("  3.")[0]
+    assert "include_history=true" in lookup and "ticket_id=<id>" in lookup
+    assert "state=rejected" in prompt and "state=proposed" in prompt and "state=done" in prompt
+    assert "Closed as not planned" in prompt and "Closed as duplicate" in prompt
+    assert "open / in-progress / rejected" not in prompt
+
+
 def _stream(text: str) -> str:
     """One stream-json assistant line carrying arbitrary text."""
     event = {

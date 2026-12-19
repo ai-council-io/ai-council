@@ -71,9 +71,8 @@ def moved_since_the_caller_read(
     """The refusal of a title-matched write whose caller read an older body, or None — HK-7.31.
 
     The same refusal the edit road gives, built from the entry as the caller's line reads it: one shape for
-    "somebody wrote since you read", whichever road met it. Judged BEFORE the promotion that the write over
-    a draft would perform — a refused write that has already promoted leaves a trusted entry holding text
-    its reviewer never wrote (defect ae957b1f).
+    "somebody wrote since you read", whichever road met it. Check before the title path attempts placement;
+    the body write checks again under the lock it shares with promotion.
     """
     if not expected_content_hash or before is None:
         return None

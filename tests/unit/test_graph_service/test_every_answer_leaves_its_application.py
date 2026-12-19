@@ -37,7 +37,7 @@ def _statements() -> Iterator[tuple[str, str]]:
     for info in pkgutil.walk_packages(graph_service.__path__, prefix="graph_service."):
         module = importlib.import_module(info.name)
         for name, value in vars(module).items():
-            if isinstance(value, str) and re.search(r"\b(?:MATCH|MERGE|CREATE)\b", value) and "SET" in value:
+            if isinstance(value, str) and re.search(r":\s*ClaimReview(?:Request|Probe)\b", value) and "SET" in value:
                 yield f"{info.name}.{name}", value
 
 

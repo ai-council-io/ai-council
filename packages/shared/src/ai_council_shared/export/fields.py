@@ -423,6 +423,14 @@ KNOWLEDGE_FIELDS: tuple[NodeField, ...] = (
         ),
     ),
     NodeField(
+        "project_knowledge", Verdict.RECOMPUTED,
+        reason=(
+            "HK-D25: whether the entry is knowledge of the whole project rather than one line. The target "
+            "derives it from the anchors and import placement it writes; carrying the source project's "
+            "answer would label a branch-bound copy as project-wide."
+        ),
+    ),
+    NodeField(
         "archived_at", Verdict.CARRIED, Kind.TIMESTAMP, omit_when_empty=True,
         reason="Otherwise an archived entry comes back unarchived.",
     ),

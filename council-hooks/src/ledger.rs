@@ -15,7 +15,9 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
 
-use crate::render::Rendered;
+use crate::{queue, render::Rendered};
+
+pub(crate) const PLACE_PREFIX: &str = ".place-";
 
 /// `hook_commit_convention_ledger`: each rule key the render delivered, `<key> <now>`, appended to
 /// the window's `conventions-delivered`.
@@ -71,27 +73,30 @@ pub fn file_render_report(report: &str, dest: &Path, name: &str) {
 }
 
 /// The queue block of `context.sh`: `rendered`'s text parked whole as `<queue>/<item>` for the drain,
-/// its ledgers and receipt beside it as `.reg-`, `.kno-` and `.rcp-<item>` (whatever an earlier,
-/// undrained render of the same file parked there goes first). `false` when the text could not be
-/// parked — the caller then prints it inline.
-pub fn park(queue: &Path, item: &str, text: &str, rendered: &Rendered) -> bool {
-    if fs::create_dir_all(queue).is_err()
-        || fs::write(queue.join(item), format!("{text}\n")).is_err()
-    {
+/// its sidecars before the body becomes visible to a concurrent drain. A failed stage leaves
+/// the body unpublished so the caller can print it inline.
+pub fn park(
+    queue: &Path,
+    item: &str,
+    text: &str,
+    rendered: &Rendered,
+    marker: Option<&str>,
+) -> bool {
+    if fs::create_dir_all(queue).is_err() {
         return false;
     }
-    let beside = |prefix: &str| queue.join(format!("{prefix}{item}"));
-    for prefix in [".reg-", ".kno-", ".rcp-"] {
-        let _ = fs::remove_file(beside(prefix));
-    }
     for (prefix, content) in [
-        (".reg-", &rendered.conventions),
+        (".reg-", rendered.conventions.as_str()),
         (".kno-", &rendered.knowledge),
         (".rcp-", &rendered.receipt),
+        (PLACE_PREFIX, marker.unwrap_or("")),
     ] {
-        if !content.is_empty() {
-            let _ = fs::write(beside(prefix), content);
+        let sidecar = queue.join(format!("{prefix}{item}"));
+        if content.is_empty() {
+            let _ = fs::remove_file(sidecar);
+        } else if fs::write(sidecar, content).is_err() {
+            return false;
         }
     }
-    true
+    queue::put(queue, item, &format!("{text}\n"))
 }

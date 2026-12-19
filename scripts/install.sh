@@ -55,7 +55,7 @@ needed: without them it installs the recommended release.
 Every other option goes to DIR/scripts/quickstart.sh (--tls-cert, --tls-key, --no-host-workers
 to install without chat, workspace tasks and the knowledge review; see its --help),
 and so do the answers for an unattended first run (AIC_ADMIN_EMAIL, AIC_PROJECTS_DIR,
-AIC_UI_BASE_URL).
+AIC_UI_BASE_URL and, when that address is not localhost, AIC_PREVIEW_DOMAIN).
 HELP
 }
 

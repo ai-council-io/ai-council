@@ -34,11 +34,13 @@ Developer VM                         AI Council
 After `Enrol VM` on **Settings → Developer VMs**, copy the snippet. It looks like this:
 
 ```
-AI_COUNCIL_API_TOKEN=<JWT> COUNCIL_HOST=council.example.com \
-  bash -c "$(curl -fsSL https://council.example.com/install-council-agent.sh)"
+sudo bash -c '
+  installer=$(curl -fsSL https://council.example.com/install-council-agent.sh) &&
+  AI_COUNCIL_API_TOKEN="<JWT>" COUNCIL_HOST=council.example.com COUNCIL_SCHEME=https bash -c "$installer"
+'
 ```
 
-Run it on the VM as root (`sudo -E bash -c "<snippet>"`) or in a root shell. The script:
+Run the snippet on the VM. The script:
 
 1. Checks the prerequisites (curl, tar, python3, systemd, useradd; zstd for the archive) and that AI Council serves the manifest.
 2. Creates the system user `council-agent` and the work tree `/var/lib/council-agent/dev/` for task clones. **The work tree is under `/var/lib`, not `/home`, on purpose: ProtectHome=yes in the systemd unit masks `/home` inside the namespace, and `ReadWritePaths` cannot re-expose what ProtectHome has hidden.**
@@ -85,7 +87,11 @@ The main path does **not** require logging in to the VM. In `Settings → Develo
 Re-running the automatic installer does the same thing locally (blue/green, sha check, swap, restart). Use it for the first installation or when the UI is unavailable. The command takes the token from the VM itself, because `Enrol VM` would create a second machine.
 
 ```bash
-sudo bash -c 'AI_COUNCIL_API_TOKEN="$(sed -n "s/^AI_COUNCIL_AGENT_JWT_TOKEN=//p" /etc/council-agent/config.env)" COUNCIL_HOST=<host> COUNCIL_SCHEME=https bash -c "$(curl -fsSL https://<host>/install-council-agent.sh)"'
+sudo bash -c '
+  installer=$(curl -fsSL "https://<host>/install-council-agent.sh") &&
+  AI_COUNCIL_API_TOKEN="$(sed -n "s/^AI_COUNCIL_AGENT_JWT_TOKEN=//p" /etc/council-agent/config.env)" \
+    COUNCIL_HOST="<host>" COUNCIL_SCHEME=https bash -c "$installer"
+'
 ```
 
 It is idempotent. It does **not** remove the running runtime: it unpacks the new one next to it and switches the symlink only after a successful check. A failed download or unpack leaves the working agent untouched. Settings added to `config.env`, the CLI login and the task mode are preserved. To switch the VM out of `sysbox` mode, add `WORKSPACE_CONTAINER_MODE=host` to the command.

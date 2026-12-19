@@ -2,6 +2,73 @@ syntax = "proto3";
 
 package ai_council.common.v1;
 
+// Review queue aggregates at a UTC instant. A missing event count means no dated event survived.
+message KnowledgeReviewQueueDiagnostics {
+  string as_of = 1;
+  map<string, ReviewQueueStock> stock = 2;
+  repeated ReviewQueueDay days = 3;
+  map<string, string> last_answer_in_window = 4;
+  map<string, string> last_take_in_window = 5;
+  optional ReviewQueueBalance balance = 6;
+  int32 today_spent = 7;
+  int32 unique_entries = 8;
+  optional string account_hold_until = 9;
+  optional string worker_unreached_at = 10;
+  optional ReviewQueueProbeShare probe_share = 11;
+}
+
+// The automatic calibration share measured against the budget last used to allocate today's work.
+message ReviewQueueProbeShare {
+  int32 daily_budget = 1;
+  int32 allowance = 2;
+  bool exhausted_while_competing = 3;
+}
+
+message ReviewQueueStock {
+  int32 pending = 1;
+  int32 leased = 2;
+  int32 ready = 3;
+  int32 deferred = 4;
+  int32 due_to_close = 5;
+  int32 held = 6;
+  int32 owner_requested = 7;
+  int32 waiting_for_worker = 8;
+  int32 waiting_for_retry = 9;
+  int32 unknown_dates = 10;
+  int32 shown_waiting_over_72h = 11;
+  optional int64 oldest_ready_age_s = 12;
+  int32 quiet = 13;
+  optional string earliest_eligible_at = 14;
+}
+
+message ReviewQueueDay {
+  string date_utc = 1;
+  bool partial = 2;
+  map<string, ReviewQueueFlow> by_kind = 3;
+  optional int32 observed_open = 4;
+  optional string observed_at = 5;
+}
+
+message ReviewQueueFlow {
+  optional int32 created = 1;
+  optional int32 reopened = 2;
+  optional int32 closed_without_model = 3;
+  optional int32 answered = 4;
+  optional int32 other_exits = 5;
+  optional int32 recorded_net_change = 6;
+  optional int32 within_budget = 7;
+  optional int32 owner_takes = 8;
+  int32 unknown_exit_dates = 9;
+}
+
+message ReviewQueueBalance {
+  string baseline_at = 1;
+  int32 baseline_open = 2;
+  int32 observed_change = 3;
+  int32 recorded_change = 4;
+  int32 residual = 5;
+}
+
 // Fully Qualified Name — the identifier shared by every store.
 message FQN {
   string value = 1;

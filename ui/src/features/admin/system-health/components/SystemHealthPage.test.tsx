@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -75,7 +76,7 @@ function Where() {
 function open(at = '/admin/system-health') {
   render(
     <MemoryRouter initialEntries={[at]}>
-      <SystemHealthPage />
+      <QueryClientProvider client={new QueryClient()}><SystemHealthPage /></QueryClientProvider>
       <Where />
     </MemoryRouter>,
   )
@@ -205,6 +206,7 @@ describe('the open tab lives in the address', () => {
     healthy()
     open('/admin/system-health?tab=data')
     expect(tab(/Data/)).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('button', { name: 'Check forge hosts' })).toBeVisible()
     expect(screen.getByTestId('orphan-data-section')).toBeInTheDocument()
   })
 

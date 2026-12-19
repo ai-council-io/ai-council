@@ -1,4 +1,4 @@
-"""`store_knowledge` names a neighbour a LIKELY DUPLICATE only when the bodies say so (defect 7a99f9e4).
+"""Exercise the evidence required for a merge suggestion in the `store_knowledge` receipt.
 
 The receipt's neighbours come from the knowledge vector, which is built from the title and the type
 only (ADR-077). Until this check a neighbour above the model's likely-duplicate bar was called a
@@ -21,6 +21,7 @@ from typing import Any
 from xml.etree import ElementTree
 
 import httpx
+import pytest
 from ai_council_shared.embedding_model import MULTILINGUAL_E5_LARGE
 from ai_council_shared.retrieval_floors import likely_duplicate_floor_for_model
 from mcp_server.knowledge_files import EntryHead, FilePart, ReadFile, render_entry
@@ -102,6 +103,33 @@ def test_the_fixture_score_clears_the_bar_it_is_meant_to() -> None:
 
 
 class TestEntriesThatAreNotOne:
+    @pytest.mark.parametrize("sub, days", [("other-tenant", 30), ("sample-tenant", 30)])
+    async def test_distinct_entries_with_a_shared_template_stay_similar(self, sub: str, days: int) -> None:
+        template = (
+            "## Выпуск лицензии\n\n"
+            "| Поле | Значение |\n| --- | --- |\n| sub | {sub} |\n| days | {days} |\n\n"
+            "## Проверено\n\n"
+            "Отпечаток ключа сверили с конфигурацией сервиса перед выпуском лицензии. "
+            "Срок записали в формате RFC3339 после проверки часового пояса. "
+            "Сам токен здесь не записан и хранится отдельно от этой записи."
+        )
+        new = template.format(sub="sample-tenant", days=60)
+        other = template.format(sub=sub, days=days)
+        assert body_containment(new, other) >= MEASURED_BODY_AGREEMENT_FLOOR
+        distinct_fqn = "p::knowledge/changelog/distinct-entry"
+        copy_fqn = "p::knowledge/changelog/copied-entry"
+        out, _ = await _receipt(
+            [_row(distinct_fqn, "Другой выпуск"), _row(copy_fqn, "Копия выпуска")],
+            {distinct_fqn: other, copy_fqn: new},
+            content=new,
+        )
+        tree = ElementTree.fromstring(out)
+        assert [e.get("fqn") for e in tree.findall("./likely_duplicates/entry")] == [copy_fqn]
+        similar = tree.find("./similar_entries/entry")
+        assert similar is not None and similar.get("fqn") == distinct_fqn
+        assert "shared wording" in similar.get("duplicate_check", "")
+        assert f'source_fqns="{copy_fqn}"' in out
+
     async def test_articles_of_one_series_are_not_offered_for_merging(self) -> None:
         out, _ = await _receipt(
             [_row("p::knowledge/note/task7", "Замер keycloak, задача 7")],
@@ -127,6 +155,20 @@ class TestEntriesThatAreNotOne:
         assert "<likely_duplicates" not in out, out
         assert "merge_knowledge(" not in out
         assert "no file in common" in out
+
+    async def test_records_with_a_shared_file_can_both_have_unique_files(self) -> None:
+        shared = _run_json("shared", "aa")
+        new = _record(shared, _run_json("r2", "bb"))
+        old = _record(shared, _run_json("r1", "cc"))
+        assert body_containment(new, old) >= MEASURED_BODY_AGREEMENT_FLOOR
+        out, _ = await _receipt(
+            [_row("p::knowledge/note/r1", "Earlier run")],
+            {"p::knowledge/note/r1": old},
+            content=new,
+        )
+        assert "<likely_duplicates" not in out, out
+        assert "merge_knowledge(" not in out
+        assert "both entries list files unique" in out
 
     async def test_entries_about_different_tickets_are_not_read_at_all(self) -> None:
         out, client = await _receipt(

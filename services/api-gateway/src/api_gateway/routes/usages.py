@@ -27,6 +27,7 @@ async def find_usages(
     project_id: str,
     fqn: str,
     limit: int = Query(50, ge=1, le=200, description="Maximum results"),
+    exclude_tests: bool = Query(False, description="Exclude usages from test code"),
 ) -> dict[str, Any]:
     """Find all usages (reverse references) of a code entity."""
     grpc_pool = request.app.state.grpc_pool
@@ -35,7 +36,7 @@ async def find_usages(
             FindUsagesRequest(
                 project_id=project_id,
                 fqn=fqn,
-                limit=limit,
+                limit=limit, exclude_tests=exclude_tests,
             )
         )
         return json.loads(resp.json_payload)

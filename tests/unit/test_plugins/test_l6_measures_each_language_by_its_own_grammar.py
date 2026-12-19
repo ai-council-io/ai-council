@@ -1,8 +1,6 @@
 """L6 measures a language by that language's own grammar — with answers known before the run.
 
-Measured on Keycloak (Java, 2026-09-23): type-hint coverage 0.247 and docstring coverage 0.02, on
-code where every parameter carries a type and most public methods a Javadoc. Two mechanisms, both
-Python's, applied to every language:
+Two Python-specific assumptions used to apply to every language:
 
 * a parameter counted as typed only when it contained `:`, a return only after `->` — a Java
   signature `greet(String name)` scored 0 however it was written;
@@ -31,8 +29,11 @@ from ai_council_plugins.l6_conventions.common import (
     DOC_POSITIONS,
     TYPE_HINT_GRAMMARS,
     ConventionPlugin,
+    has_docstring,
 )
 from ai_council_plugins.runner import run_analysis
+
+from tests.scale_profile import HEADROOM, JAVA_FILE_BYTES_LARGEST
 
 
 def _run(root: Path, language: str, files: dict[str, str]) -> dict[str, Any]:
@@ -168,6 +169,92 @@ class TestJava:
 
     def test_a_plain_block_comment_is_not_documentation(self, results: dict[str, Any]) -> None:
         assert _entity(results, "Function", "plain")["has_docstring"] is False
+
+    def test_javadoc_survives_ordinary_comments_before_annotations(self, tmp_path: Path) -> None:
+        results = _run(tmp_path, "java", {"Example.java": """\
+/** API. */
+// @FunctionalInterface
+public interface Example {
+    /** @return the current value */
+    // Remove later.
+    /* internal note */
+    @Deprecated
+    int current();
+    // No Javadoc.
+    int other();
+    @Deprecated
+    /** Too late. */
+    int late();
+}
+"""})
+        assert _entity(results, "Class", "Example")["has_docstring"] is True
+        current = _entity(results, "Function", "current")
+        assert current["has_docstring"] is True
+        assert current["docstring_format"] == "jsdoc"
+        assert _entity(results, "Function", "other")["has_docstring"] is False
+        assert _entity(results, "Function", "late")["has_docstring"] is False
+
+    def test_javadoc_can_end_on_the_declaration_line(self, tmp_path: Path) -> None:
+        results = _run(tmp_path, "java", {"Example.java": """\
+/** A class.
+ */public class Example {
+    /** Constructor. */ public Example() {}
+    public void next() {}
+}
+"""})
+        assert _entity(results, "Class", "Example")["has_docstring"] is True
+        assert _entity(results, "Function", "Example")["has_docstring"] is True
+        assert _entity(results, "Function", "next")["has_docstring"] is False
+
+    def test_each_method_on_one_line_gets_only_its_own_javadoc(self, tmp_path: Path) -> None:
+        results = _run(tmp_path, "java", {"Example.java": """\
+class Example {
+    /** First. */
+    public void first() {} public void second() {}
+    public void third() {} /** Fourth. */ public void fourth() {}
+}
+"""})
+        documented = [
+            _entity(results, "Function", name)["has_docstring"]
+            for name in ("first", "second", "third", "fourth")
+        ]
+        assert documented == [True, False, False, True]
+        assert results["L6_conventions"].metadata["docstring_coverage"] == 0.4
+
+    def test_javadoc_at_the_end_of_a_large_utf8_file(self, tmp_path: Path) -> None:
+        padding = "/* " + "x" * (JAVA_FILE_BYTES_LARGEST * HEADROOM) + " */\n"
+        source = padding + """class Example {
+    String currency = "€";
+    /** @return an amount in euros */
+    // See the currency field.
+    int amount() { return 1; }
+}
+"""
+        results = _run(tmp_path, "java", {"Example.java": source})
+        assert _entity(results, "Function", "amount")["docstring_format"] == "jsdoc"
+
+    def test_line_lookup_respects_java_syntax_and_declines_ambiguous_lines(self) -> None:
+        source = """class Example {
+    /** Text. */
+    // Not documentation.
+    @Deprecated void old() {}
+    /** Text. */ void good() {}
+    void first() {} /** Text. */ void second() {}
+}
+"""
+        assert has_docstring(source, 4, "java") == (True, "plain")
+        assert has_docstring(source, 5, "java") == (True, "plain")
+        assert has_docstring(source, 6, "java") is None
+
+    def test_markdown_javadoc_keeps_its_format(self, tmp_path: Path) -> None:
+        results = _run(tmp_path, "java", {"Example.java": """\
+class Example {
+    /// @return the amount
+    /// in euros
+    int amount() { return 1; }
+}
+"""})
+        assert _entity(results, "Function", "amount")["docstring_format"] == "jsdoc"
 
     def test_the_aggregate_counts_only_what_could_be_documented(
         self, results: dict[str, Any],

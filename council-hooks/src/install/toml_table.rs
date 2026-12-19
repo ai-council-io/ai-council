@@ -307,6 +307,99 @@ pub(crate) fn parse(text: &str) -> Result<Value, String> {
     Ok(table_json(table.get_ref()))
 }
 
+const MCP_REFRESH: &str = "mcp_tool_list_changed";
+const REFRESH_LINE: &str = "mcp_tool_list_changed = true # AI Council MCP catalog refresh";
+const REFRESH_INLINE: &str = "\nmcp_tool_list_changed = true, # AI Council MCP catalog refresh\n";
+const REFRESH_TABLE: &str = "# AI Council MCP catalog refresh defaults\n[features]\n";
+
+/// Codex defaults to keeping the startup catalog even when the bridge signals a change.
+pub(crate) fn enable_codex_mcp_refresh(text: &str) -> Result<String, String> {
+    let doc = DeTable::parse(text).map_err(|why| why.to_string())?;
+    let features = doc
+        .get_ref()
+        .iter()
+        .find(|(key, _)| key.get_ref() == "features");
+    let Some((_, features)) = features else {
+        let newline = if text.is_empty() || text.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        return Ok(format!("{text}{newline}{REFRESH_TABLE}{REFRESH_LINE}\n"));
+    };
+    let DeValue::Table(settings) = features.get_ref() else {
+        return Err("Codex features is not a table".to_owned());
+    };
+    if settings.iter().any(|(key, _)| key.get_ref() == MCP_REFRESH) {
+        return Ok(text.to_owned());
+    }
+    let after = insert_codex_mcp_refresh(text, features.span().start);
+    let problem = reads_back(&after, &["features", MCP_REFRESH], &Value::Bool(true));
+    if problem.is_empty() {
+        Ok(after)
+    } else {
+        Err(problem)
+    }
+}
+
+fn insert_codex_mcp_refresh(text: &str, start: usize) -> String {
+    let mut after = text.to_owned();
+    if text.as_bytes().get(start) == Some(&b'{') {
+        after.insert_str(start + 1, REFRESH_INLINE);
+    } else if let Some(end) = features_header_end(text) {
+        let newline = if text[..end].ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        after.insert_str(end, &format!("{newline}{REFRESH_LINE}\n"));
+    } else {
+        after.insert_str(0, &format!("features.{REFRESH_LINE}\n"));
+    }
+    after
+}
+
+fn features_header_end(text: &str) -> Option<usize> {
+    let lines = split_lines(text);
+    let (header, _, _) = tables(&lines)
+        .into_iter()
+        .find(|(_, _, path)| path == &["features"])?;
+    Some(lines[..=header].iter().map(String::len).sum())
+}
+
+/// Remove the marked value only if the resulting document differs by that setting alone.
+pub(crate) fn drop_codex_mcp_refresh(text: &str) -> String {
+    let Ok(mut expected) = parse(text) else {
+        return text.to_owned();
+    };
+    let Some(features) = expected.get_mut("features").and_then(Value::as_object_mut) else {
+        return text.to_owned();
+    };
+    if features.remove(MCP_REFRESH) != Some(Value::Bool(true)) {
+        return text.to_owned();
+    }
+    let mut without_table = expected.clone();
+    if expected["features"].as_object().is_some_and(Map::is_empty) {
+        without_table.as_object_mut().unwrap().remove("features");
+    }
+    let forms = [
+        format!("{REFRESH_TABLE}{REFRESH_LINE}\n"),
+        format!("features.{REFRESH_LINE}\n"),
+        format!("{REFRESH_LINE}\n"),
+        REFRESH_INLINE.to_owned(),
+    ];
+    for form in forms {
+        for (start, _) in text.match_indices(&form) {
+            let mut candidate = text.to_owned();
+            candidate.replace_range(start..start + form.len(), "");
+            if parse(&candidate).is_ok_and(|doc| doc == expected || doc == without_table) {
+                return candidate;
+            }
+        }
+    }
+    text.to_owned()
+}
+
 fn table_json(table: &DeTable<'_>) -> Value {
     let pairs = table
         .iter()

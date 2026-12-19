@@ -18,15 +18,19 @@ from xml.sax.saxutils import quoteattr
 from ai_council_shared.fqn import without_entity_suffix
 from ai_council_shared.testness import is_test_fqn, is_test_node
 
+from mcp_server.tools.history import ticket_references
 from mcp_server.tools.path_explanation import explain_path, explain_usage
 from mcp_server.tools.response_budget import (
     ARCHITECTURE_RESPONSE_BUDGET_CHARS,
+    ENTITY_RESPONSE_BUDGET_CHARS,
     GRAPH_RESPONSE_BUDGET_CHARS,
     SEARCH_RESPONSE_BUDGET_CHARS,
+    by_severity,
     share_budget,
     take_within_budget,
     take_within_share,
 )
+from mcp_server.tools.technology_details import technology_summary, technology_version_attributes
 from mcp_server.xml_text import xml_attr, xml_text
 
 # UUID::type/path → type/path (strip project UUID prefix from FQN)
@@ -526,200 +530,174 @@ def _pattern_subject(fqn: str) -> str:
 
 
 def format_entity(data: dict[str, Any], exclude_tests: bool = True) -> str:
-    """Format entity context as XML.
-
-    Empty means: this ENTITY has none of that axis — the caller named an FQN, not a
-    search term, so nothing here can be a vocabulary miss. The axes whose absence a
-    reader could misread anyway carry `count="0"` explicitly; see the conventions and
-    knowledge blocks below (audit AF-105, AF-119).
-    """
+    """Format entity context as XML; large sections report omitted rows.
+    Empty means: the caller named an FQN, so a missing section is a fact about that entity."""
     entity = data.get("entity", data)
-    fqn = clean_fqn(entity.get("fqn", ""))
-    name = entity.get("name", "")
-    node_type = entity.get("node_type", "")
+    head = "<entity" + _attrs(
+        fqn=entity.get("fqn", ""), type=entity.get("node_type", ""), name=entity.get("name", ""),
+    ) + ">"
+    tail = "</entity>"
+    rows = _entity_rows(data, exclude_tests)
 
-    lines: list[str] = [f"<entity fqn={quoteattr(fqn)} type={quoteattr(node_type)} name={quoteattr(name)}>"]
+    # Charge the envelope with the largest possible omission counters before sharing row space.
+    empty = {tag: [] for tag in rows}
+    reserve = _rows_cost(_render_entity_sections(rows, empty)) + len(tail)
+    if len(head) + 1 + reserve > ENTITY_RESPONSE_BUDGET_CHARS:
+        head = '<entity identity_omitted="true">'
+    shares = share_budget(
+        [_rows_cost(section) for section in rows.values()],
+        ENTITY_RESPONSE_BUDGET_CHARS - len(head) - 1 - reserve,
+    )
+    kept: dict[str, list[str]] = {}
+    dropped: dict[str, int] = {}
+    for (tag, section), share in zip(rows.items(), shares, strict=True):
+        kept[tag], omitted = take_within_share(section, share)
+        dropped[tag] = omitted
+    return "\n".join([head, *_render_entity_sections(rows, kept, dropped), tail])
 
-    # Location (file_path + start_line)
-    file_path = entity.get("file_path")
-    start_line = entity.get("start_line")
-    if file_path:
-        loc_attrs = _attrs(path=file_path, line=start_line)
-        lines.append(f"  <location{loc_attrs} />")
 
-    # Breadcrumb
-    breadcrumb = data.get("breadcrumb", [])
-    if breadcrumb:
-        crumbs = " > ".join(
-            b.get("name", "") for b in breadcrumb
-        )
-        lines.append(f"  <breadcrumb>{xml_text(crumbs)}</breadcrumb>")
+def _entity_rows(data: dict[str, Any], exclude_tests: bool) -> dict[str, list[str]]:
+    rows = _entity_metadata(data)
+    dependencies = data.get("dependencies", []) or []
+    rows["dependencies"] = [_entity_dependency(d) for d in dependencies if not d.get("internal")]
+    rows["internal"] = [_entity_dependency(d, internal=True) for d in dependencies if d.get("internal")]
+    rows["dependents"] = [
+        _entity_dependency(d, dependent=True) for d in (data.get("dependents", []) or [])
+        if not (exclude_tests and is_test_fqn(d.get("fqn", "")))
+    ]
+    rows["children"] = [
+        "    <child" + _attrs(fqn=c.get("fqn"), name=c.get("name"),
+                             type=c.get("node_type"), line=c.get("start_line")) + " />"
+        for c in (data.get("children", []) or [])
+    ]
+    rows.update(_entity_detail_rows(data))
+    return rows
 
-    # Properties
-    props = entity.get("properties", {})
-    if props:
-        prop_attrs = _attrs(
-            loc=props.get("loc"),
-            complexity=props.get("cyclomatic_complexity"),
-            methods=props.get("method_count"),
-        )
-        if prop_attrs.strip():
-            lines.append(f"  <properties{prop_attrs} />")
 
-    # Dependencies
-    deps = data.get("dependencies", [])
-    if deps:
-        external = [d for d in deps if not d.get("internal")]
-        internal = [d for d in deps if d.get("internal")]
-        lines.append(f"  <dependencies count={quoteattr(str(len(deps)))}>")
-        # `candidates`: the call was drawn to each of that many declarations it may reach (ADR-197) —
-        # this row may not be its target. Absent on an exact edge.
-        for d in external:
-            attrs = _attrs(
-                fqn=d.get("fqn"), name=d.get("name"), type=d.get("edge_type"), candidates=d.get("candidates"),
-            )
-            lines.append(f"    <dep{attrs} />")
-        if internal:
-            lines.append(f"    <internal count={quoteattr(str(len(internal)))}>")
-            for d in internal:
-                attrs = _attrs(name=d.get("name"), type=d.get("edge_type"), candidates=d.get("candidates"))
-                lines.append(f"      <dep{attrs} />")
-            lines.append("    </internal>")
-        lines.append("  </dependencies>")
+def _entity_detail_rows(data: dict[str, Any]) -> dict[str, list[str]]:
+    rows: dict[str, list[str]] = {}
+    rows["smells"] = [_entity_smell(s) for s in (data.get("smells", []) or [])]
+    rows["patterns"] = [
+        "    <pattern" + _attrs(type=p.get("pattern_type"), subject=_pattern_subject(str(p.get("fqn") or "")),
+                               role=p.get("role"), confidence=p.get("confidence")) + " />"
+        for p in (data.get("patterns", []) or [])
+    ]
+    rows["conventions"] = [
+        _entity_convention(c)
+        for c in by_severity(data.get("conventions", []) or [], lambda c: c.get("severity", ""))
+    ]
+    rows["knowledge"] = [_entity_knowledge(k) for k in (data.get("knowledge", []) or [])]
+    rows["architecture_group"] = _entity_architecture_group(data)
+    rows["source"] = _source_lines(data)
+    return rows
 
-    # Dependents (reverse dependencies)
-    dependents = data.get("dependents", [])
-    if exclude_tests:
-        dependents = [d for d in dependents if not is_test_fqn(d.get("fqn", ""))]
-    if dependents:
-        lines.append(f"  <dependents count={quoteattr(str(len(dependents)))}>")
-        for d in dependents:
-            attrs = _attrs(
-                fqn=d.get("fqn"), name=d.get("name"), type=d.get("edge_type"), candidates=d.get("candidates"),
-                path=d.get("file_path"), line=d.get("start_line"),
-            )
-            lines.append(f"    <dep{attrs} />")
-        lines.append("  </dependents>")
 
-    # Children (methods/nested classes)
-    children = data.get("children", [])
-    if children:
-        lines.append(f"  <children count={quoteattr(str(len(children)))}>")
-        for c in children:
-            attrs = _attrs(
-                fqn=c.get("fqn"), name=c.get("name"),
-                type=c.get("node_type"), line=c.get("start_line"),
-            )
-            lines.append(f"    <child{attrs} />")
-        lines.append("  </children>")
+def _entity_metadata(data: dict[str, Any]) -> dict[str, list[str]]:
+    entity = data.get("entity", data)
+    location = _attrs(path=entity.get("file_path"), line=entity.get("start_line"))
+    breadcrumb = data.get("breadcrumb", []) or []
+    crumbs = " > ".join(b.get("name", "") for b in breadcrumb)
+    props = entity.get("properties", {}) or {}
+    properties = _attrs(loc=props.get("loc"), complexity=props.get("cyclomatic_complexity"),
+                        methods=props.get("method_count"))
+    return {
+        "location": [f"  <location{location} />"] if entity.get("file_path") else [],
+        "breadcrumb": [f"  <breadcrumb>{xml_text(crumbs)}</breadcrumb>"] if breadcrumb else [],
+        "properties": [f"  <properties{properties} />"] if properties else [],
+    }
 
-    # Smells
-    smells = data.get("smells", [])
-    if smells:
-        lines.append(f"  <smells count={quoteattr(str(len(smells)))}>")
-        for s in smells:
-            attrs = _attrs(type=s.get("smell_type"), severity=s.get("severity"))
-            desc = s.get("description") or s.get("evidence") or ""
-            if desc:
-                lines.append(f"    <smell{attrs}>{xml_text(str(desc))}</smell>")
-            else:
-                lines.append(f"    <smell{attrs} />")
-        lines.append("  </smells>")
 
-    # Patterns
-    #
-    # `role` and `fqn` are rendered here since audit AF-199. Both were already
-    # produced and declared at every hop — the Cypher selected `r.role`, the
-    # gateway schema named it, the TS type named it — and this renderer, the last
-    # reader, printed neither. `<pattern type="repository" confidence="0.9" />`
-    # cannot answer WHICH repository or what this entity does in it.
-    #
-    # The subject comes from the FQN rather than from a `name` property, and that
-    # is a decision recorded in the graph schema (`knowledge/note/1149a495468347efa78da9a106d06e8a`):
-    # the participants are the authority, the FQN is derived from them, and a third copy on the node would
-    # be the one that drifts.
-    patterns = data.get("patterns", [])
-    if patterns:
-        lines.append(f"  <patterns count={quoteattr(str(len(patterns)))}>")
-        for p in patterns:
-            attrs = _attrs(
-                type=p.get("pattern_type"),
-                subject=_pattern_subject(str(p.get("fqn") or "")),
-                role=p.get("role"),
-                confidence=p.get("confidence"),
-            )
-            lines.append(f"    <pattern{attrs} />")
-        lines.append("  </patterns>")
+def _entity_dependency(d: dict[str, Any], *, internal: bool = False, dependent: bool = False) -> str:
+    attrs = _attrs(
+        fqn=None if internal else d.get("fqn"), name=d.get("name"),
+        type=d.get("edge_type"), candidates=d.get("candidates"),
+        path=d.get("file_path") if dependent else None, line=d.get("start_line") if dependent else None,
+    )
+    indent = "      " if internal else "    "
+    return f"{indent}<dep{attrs} />"
 
-    # Conventions (user-defined project rules)
-    #
-    # An EMPTY axis still renders here, and the other axes above do not, and that
-    # is a distinction rather than an inconsistency. For dependencies or children,
-    # nothing shown reads correctly as "this entity has none". For conventions and
-    # knowledge it does not: both ALSO reach an agent through channels of their own
-    # (`check_conventions_before_editing`, `get_knowledge`), so silence here is
-    # equally readable as "this tool does not carry them" — and an agent that
-    # concludes that stops asking. `count="0"` is the project's own rule for a
-    # signal a reader acts on: quiet and absent must not look alike.
-    entity_conventions = data.get("conventions", [])
-    if not entity_conventions:
-        lines.append('  <conventions count="0" />')
-    if entity_conventions:
-        lines.append(f"  <conventions count={quoteattr(str(len(entity_conventions)))}>")
-        for c in entity_conventions:
-            attrs = _attrs(severity=c.get("severity"), category=c.get("category"))
-            conv_name = c.get("name", "")
-            desc = c.get("description", "")
-            lines.append(f"    <convention{attrs}>")
-            lines.append(f"      <name>{xml_text(conv_name)}</name>")
-            if desc:
-                lines.append(f"      <description>{xml_text(desc)}</description>")
-            lines.append("    </convention>")
-        lines.append("  </conventions>")
 
-    # Knowledge entries (decisions, notes, diagrams, changelogs) —
-    # excerpts only; full bodies made a single explore_entity response
-    # multi-screen (M8). Conventions are NOT affected (always full text).
-    knowledge_entries = data.get("knowledge", [])
-    if not knowledge_entries:
-        # Same reason as `conventions` above: an agent that reads nothing here can
-        # conclude this tool does not deliver knowledge, and stop asking.
-        lines.append('  <knowledge count="0" />')
-    if knowledge_entries:
-        lines.append(f"  <knowledge count={quoteattr(str(len(knowledge_entries)))}>")
-        for k in knowledge_entries:
-            attrs = _attrs(
-                type=k.get("type"), format=k.get("format"), fqn=k.get("fqn"),
-            )
-            title = k.get("title", "")
-            content = k.get("content", "")
-            lines.append(f"    <entry{attrs}>")
-            lines.append(
-                f"      <title>{xml_text(title)}{assembled_badge(k)}</title>",
-            )
-            if content:
-                excerpt = content.strip()
-                if len(excerpt) > 300:
-                    excerpt = excerpt[:300] + "…"
-                lines.append(f"      <excerpt>{xml_text(excerpt)}</excerpt>")
-            lines.append("    </entry>")
-        lines.append(
-            "    <hint>Full texts: get_knowledge(fqn=...)</hint>"
-        )
-        lines.append("  </knowledge>")
+def _entity_smell(s: dict[str, Any]) -> str:
+    attrs = _attrs(type=s.get("smell_type"), severity=s.get("severity"))
+    desc = s.get("description") or s.get("evidence")
+    return f"    <smell{attrs}>{xml_text(str(desc))}</smell>" if desc else f"    <smell{attrs} />"
 
-    # Architecture group — API returns "arch_group" as a string name
-    arch_group = data.get("arch_group") or data.get("architecture_group")
-    if arch_group:
-        if isinstance(arch_group, dict):
-            attrs = _attrs(name=arch_group.get("name"), style=arch_group.get("style"))
-        else:
-            attrs = _attrs(name=arch_group)
-        lines.append(f"  <architecture_group{attrs} />")
 
-    lines.extend(_source_lines(data))
-    lines.append("</entity>")
-    return "\n".join(lines)
+def _entity_convention(c: dict[str, Any]) -> str:
+    attrs = _attrs(severity=c.get("severity"), category=c.get("category"))
+    lines = [f"    <convention{attrs}>", f"      <name>{xml_text(c.get('name', ''))}</name>"]
+    if desc := c.get("description"):
+        lines.append(f"      <description>{xml_text(desc)}</description>")
+    return "\n".join([*lines, "    </convention>"])
+
+
+def _entity_knowledge(k: dict[str, Any]) -> str:
+    attrs = _attrs(type=k.get("type"), format=k.get("format"), fqn=k.get("fqn"))
+    title = xml_text(k.get("title", ""))
+    lines = [f"    <entry{attrs}>", f"      <title>{title}{assembled_badge(k)}</title>"]
+    if content := k.get("content"):
+        excerpt = content.strip()
+        if len(excerpt) > 300:
+            excerpt = excerpt[:300] + "…"
+        lines.append(f"      <excerpt>{xml_text(excerpt)}</excerpt>")
+    return "\n".join([*lines, "    </entry>"])
+
+
+def _entity_architecture_group(data: dict[str, Any]) -> list[str]:
+    group = data.get("arch_group") or data.get("architecture_group")
+    if not group:
+        return []
+    attrs = _attrs(name=group.get("name"), style=group.get("style")) if isinstance(group, dict) else _attrs(name=group)
+    return [f"  <architecture_group{attrs} />"]
+
+
+_ENTITY_SINGLETONS = {"location", "breadcrumb", "properties", "architecture_group", "source"}
+_ENTITY_LIST_TAGS = frozenset({"dependents", "children", "smells", "patterns", "conventions", "knowledge"})
+_StrRows = dict[str, list[str]]
+
+
+def _render_entity_sections(rows: _StrRows, kept: _StrRows, dropped: dict[str, int] | None = None) -> list[str]:
+    lines: list[str] = []
+    for tag, section in rows.items():
+        count = len(section)
+        omitted = dropped[tag] if dropped is not None else count - len(kept[tag])
+        if tag in _ENTITY_SINGLETONS:
+            lines.extend(kept[tag] or ([f"  <{tag}{_omitted_attr(omitted)} />"] if omitted else []))
+        elif tag == "dependencies":
+            lines.extend(_render_entity_dependencies(rows, kept))
+        elif tag != "internal":
+            lines.extend(_render_entity_list(tag, count, omitted, kept[tag]))
+    return lines
+
+
+def _render_entity_list(tag: str, count: int, omitted: int, kept: list[str]) -> list[str]:
+    if tag not in _ENTITY_LIST_TAGS: raise ValueError(f"unknown entity list section: {tag!r}")  # noqa: E701 — internal tag
+    if not count:
+        return [f'  <{tag} count="0" />'] if tag in {"conventions", "knowledge"} else []
+    hints = []
+    if tag == "knowledge":
+        hints.append("    <hint>Full texts: get_knowledge(fqn=...)</hint>")
+        if omitted:
+            hints.append("    <hint>More entries: list_knowledge</hint>")
+    if tag == "conventions" and omitted:
+        hints.append("    <hint>Full rules: list_conventions or check_conventions_before_editing</hint>")
+    return [f'  <{tag} count="{count}"{_omitted_attr(omitted)}>', *kept, *hints, f"  </{tag}>"]
+
+
+def _render_entity_dependencies(rows: dict[str, list[str]], kept: dict[str, list[str]]) -> list[str]:
+    internal = len(rows["internal"])
+    external = len(rows["dependencies"])
+    if not (internal or external):
+        return []
+    internal_omitted = internal - len(kept["internal"])
+    omitted = external - len(kept["dependencies"]) + internal_omitted
+    lines = [f'  <dependencies count="{internal + external}"{_omitted_attr(omitted)}>', *kept["dependencies"]]
+    if internal:
+        lines.extend([
+            f'    <internal count="{internal}"{_omitted_attr(internal_omitted)}>',
+            *kept["internal"], "    </internal>",
+        ])
+    return [*lines, "  </dependencies>"]
 
 
 def _source_lines(data: dict[str, Any]) -> list[str]:
@@ -922,11 +900,9 @@ def format_search(
 ) -> str:
     """Format search results as XML, bounded by whole rows (AM-4.3).
 
-    `total` keeps reporting what the SEARCH found, not what fitted: the budget is a
-    delivery limit, and conflating the two would tell the caller the project contains
-    less than it does. What did not fit is reported as `budget_omitted`, because a page
-    that simply ends looks complete and a caller that believes it saw everything stops
-    looking.
+    `shown` includes every delivered row. On mixed pages `total_scope` identifies the
+    retriever whose matches `total` counts, and `written_knowledge_shown` counts the
+    delivered supplement. `budget_omitted` counts rows cut by the response budget.
     """
     results = data.get("results", [])
     query = data.get("query", "")
@@ -950,20 +926,16 @@ def format_search(
         budget=SEARCH_RESPONSE_BUDGET_CHARS,
     )
 
-    header = (
-        f"<search_results query={quoteattr(query)} total={quoteattr(str(total))}"
-        f" source={quoteattr(source)}"
-    )
     diversified = int(data.get("diversified_omitted") or 0)
-    if omitted or diversified:
-        header += f' shown="{len(kept)}"'
-    if omitted:
-        header += f' budget_omitted="{omitted}"'
-    if diversified:
-        # Held back by the per-file cap rather than by size — a different remedy
-        # (narrow the query, or search that file directly), so a different name.
-        header += f' diversified_omitted="{diversified}"'
-    header += ">"
+    # The supplement follows the graph rows, and the budget cuts from the end.
+    written = data.get("written_knowledge", 0)
+    header = (f"<search_results query={quoteattr(query)} total={quoteattr(str(total))}"
+              f" source={quoteattr(source)}" + _attrs(
+                  shown=len(kept) if omitted or diversified or written else None,
+                  budget_omitted=omitted or None, diversified_omitted=diversified or None,
+                  total_scope="neo4j" if written else None,
+                  written_knowledge_shown=max(0, written - omitted) if written else None,
+              ) + ">")
 
     # Declared FIRST: a part of the search that did not answer (the written-knowledge lookup,
     # the token index) is not "nothing matched" (ADR-204).
@@ -975,23 +947,15 @@ def format_search(
 # ---------------------------------------------------------------------------
 
 
-def format_usages(data: dict[str, Any], exclude_tests: bool = True) -> str:
-    """Format find_usages results as XML.
-
-    Empty means: nothing in the analysed graph references the FQN the caller named —
-    a fact about that entity, not about the caller's words. One caveat the page
-    itself carries: with `exclude_tests` on, test callers were dropped before the
-    count, so "unused" here can mean "used only by tests" (audit AF-119).
-    """
+def format_usages(data: dict[str, Any]) -> str:
+    """Format the usage page and its server-computed counts as XML."""
     target = clean_fqn(data.get("target_fqn", ""))
     usages = data.get("usages", [])
-    if exclude_tests:
-        usages = [u for u in usages if not is_test_fqn(u.get("fqn", ""))]
-    total = len(usages)
+    counts = _attrs(total=data.get("total"), hidden_test_usages=data.get("hidden_test_usages"))
 
     target_label = without_entity_suffix(target.rpartition(".")[2] or target.rpartition("/")[2] or target)
     lines: list[str] = [
-        f'<usages target={quoteattr(target)} total={quoteattr(str(total))}>',
+        f'<usages target={quoteattr(target)}{counts}>',
         *_call_coverage_lines(data),
     ]
     for u in usages:
@@ -1812,12 +1776,9 @@ def history_sentence(history: dict[str, Any]) -> str:
     ticket's number and the date its tracker last updated it — so it is not read as how the code
     works now. The Read hook names no history one by one (CD-1): it counts them on one line that opens
     with the same words (`HISTORY_MARK`)."""
-    tickets = [t for t in history.get("tickets") or [] if isinstance(t, dict) and t.get("number")]
-    named = ", ".join(
-        f"#{t['number']}" + (f" (updated {t['date']})" if t.get("date") else "") for t in tickets
-    )
-    if named:
-        source = f"ticket{'s' if len(tickets) > 1 else ''} {named}"
+    tickets = ticket_references(history, with_date=True)
+    if tickets:
+        source = f"ticket{'s' if len(tickets) > 1 else ''} {', '.join(tickets)}"
     else:
         written = str(history.get("written_at") or "")
         source = "a ticket" + (f", written {written}" if written else "")
@@ -1846,10 +1807,10 @@ def fmt_history(entry: dict[str, Any], indent: str = "  ") -> list[str]:
 
 def history_badge(entry: dict[str, Any]) -> str:
     """The ticket an entry records, as a listing badge beside its title (R-KR-47)."""
-    numbers = history_numbers(entry)
-    if numbers is None:
+    history = entry.get("history")
+    if not isinstance(history, dict):
         return ""
-    return " [HISTORY" + "".join(f" #{n}" for n in numbers) + "]"
+    return " [HISTORY" + "".join(f" {xml_text(ref)}" for ref in ticket_references(history)) + "]"
 
 
 def inherited_sentence(replaced: list[dict[str, Any]]) -> str:
@@ -2074,25 +2035,7 @@ def format_technology_stack(data: dict[str, Any]) -> str:
         return "<technology_stack>No technologies detected. Run analysis first.</technology_stack>"
 
     lines = ["<technology_stack>"]
-
-    # Summary section — compact grouped view.
-    lines.append("  <summary>")
-    for field, label in [
-        ("backend_frameworks", "Backend"),
-        ("frontend_frameworks", "Frontend"),
-        ("platforms", "Platforms"),
-        ("databases", "Databases"),
-        ("orms", "ORMs"),
-        ("testing", "Testing"),
-        ("build_tools", "Build Tools"),
-        ("ci_cd", "CI/CD"),
-        ("runtime", "Runtime"),
-        ("libraries", "Libraries"),
-    ]:
-        items = summary.get(field, [])
-        if items:
-            lines.append(f"    <{field} label={quoteattr(label)}>{xml_text(', '.join(items))}</{field}>")
-    lines.append("  </summary>")
+    lines.extend(technology_summary(summary))
 
     # Detailed list.
     lines.append("  <details>")
@@ -2101,8 +2044,8 @@ def format_technology_stack(data: dict[str, Any]) -> str:
             name=tech.get("name"),
             display_name=tech.get("display_name"),
             category=tech.get("category"),
-            version=tech.get("version") or None,
             confidence=_round(tech.get("confidence")),
+            **technology_version_attributes(tech),
         )
         lines.append(f"    <technology{attrs} />")
     lines.append("  </details>")
@@ -2182,9 +2125,10 @@ def _origin_attr(row: dict[str, Any], branch_scoped: bool) -> str:
 def format_problem_kinds(data: dict[str, Any]) -> str:
     """Format the unified problem-kinds list (native + external) as XML."""
     kinds = data.get("kinds", [])
+    status = _attrs(branch_status=data.get("branch_status"))
     if not kinds:
-        return "<problem_kinds>No problems found across any source.</problem_kinds>"
-    lines = [f'<problem_kinds total="{data.get("total", 0)}">']
+        return f"<problem_kinds{status}>No problems found across any source.</problem_kinds>"
+    lines = [f'<problem_kinds total="{data.get("total", 0)}"{status}>']
     branch_scoped = _branch_scoped(data)
     if branch_scoped:
         lines.append(_BRANCH_LINE_NOTE)
@@ -2226,7 +2170,8 @@ def format_problems(data: dict[str, Any]) -> str:
     """
     total = int(data.get("total") or 0)
     if not total and not data.get("problems"):
-        return f'<problems kind="{xml_attr(data.get("kind", ""))}">None found.</problems>'
+        attrs = _attrs(kind=data.get("kind") or "", branch_status=data.get("branch_status"))
+        return f"<problems{attrs}>None found.</problems>"
     branch_scoped = _branch_scoped(data)
     rows = [_problem_row(p, branch_scoped) for p in data.get("problems") or []]
     preamble = [_BRANCH_LINE_NOTE] if branch_scoped else []
@@ -2245,19 +2190,15 @@ def format_problems(data: dict[str, Any]) -> str:
 
 def _problems_head(data: dict[str, Any], *, shown: int, omitted: int) -> str:
     """`<problems>` with the kind's count, where this page starts, and how many rows it holds."""
-    attrs = "".join(
-        f" {key}={quoteattr(str(value))}"
-        for key, value in (
-            ("total", int(data.get("total") or 0)),
-            ("offset", int(data.get("offset") or 0)),
-            ("shown", shown),
-        )
+    attrs = _attrs(
+        kind=data.get("kind") or "", total=int(data.get("total") or 0),
+        offset=int(data.get("offset") or 0), shown=shown, branch_status=data.get("branch_status"),
     )
     if _branch_scoped(data):
         # The lines apart, as `list_problem_kinds` counts them: a sum over two populations is not a number.
         by_origin = data.get("by_origin") or {}
         attrs += "".join(f" {line}={quoteattr(str(by_origin.get(line, 0)))}" for line in ("base", "branch"))
-    return f'<problems kind="{xml_attr(data.get("kind", ""))}"{attrs}{_omitted_attr(omitted)}>'
+    return f"<problems{attrs}{_omitted_attr(omitted)}>"
 
 
 def _problem_row(p: dict[str, Any], branch_scoped: bool) -> str:
@@ -2319,9 +2260,8 @@ def format_riskiest_problems(data: dict[str, Any]) -> str:
     """
     hotspots = data.get("hotspots", []) or []
     if not hotspots:
-        return (
-            "<riskiest_targets>No problems found across any source.</riskiest_targets>"
-        )
+        status = _attrs(branch_status=data.get("branch_status"))
+        return f"<riskiest_targets{status}>No problems found across any source.</riskiest_targets>"
     branch_scoped = _branch_scoped(data)
     targets = [
         _riskiest_target(rank, h, branch_scoped) for rank, h in enumerate(hotspots, start=1)
@@ -2379,7 +2319,7 @@ def _riskiest_head(data: dict[str, Any], *, shown: int, omitted: int) -> str:
     counts = f" shown={quoteattr(str(shown))}{_omitted_attr(omitted)}" if omitted else ""
     return (
         f"<riskiest_targets total={quoteattr(str(data.get('total', 0)))}{counts} "
-        f"ranked_by={quoteattr(_RISKIEST_RANKED_BY)}>"
+        f"ranked_by={quoteattr(_RISKIEST_RANKED_BY)}{_attrs(branch_status=data.get('branch_status'))}>"
     )
 
 

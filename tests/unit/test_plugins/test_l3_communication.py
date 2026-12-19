@@ -16,6 +16,7 @@ from ai_council_plugins.l3_metrics.communication import (
     match_endpoints,
 )
 from ai_council_plugins.l3_metrics.python import PythonMetricsPlugin
+from ai_council_plugins.l8_smells.common import SmellDetectionPlugin
 
 
 @pytest.fixture
@@ -151,6 +152,116 @@ class TestRESTEndpoints:
         assert len(endpoints) == 1
         assert endpoints[0].properties["confidence"] == 0.6
         assert endpoints[0].properties["framework"] == "unknown"
+
+
+def test_grpc_routes_connect_handlers_and_reveal_service_cycles(
+    l1_plugin: PythonStructurePlugin, l3_plugin: PythonMetricsPlugin, tmp_path: Path,
+) -> None:
+    files = {
+        "repo/services/rag/src/rag/servicer.py": """
+from ai_council_proto.rag.v1 import RagServiceBase
+from ai_council_proto.orchestrator.v1 import OrchestratorServiceStub
+
+class Rag(RagServiceBase):
+    async def refresh(self, request):
+        pass
+
+async def notify(request):
+    from ai_council_shared.grpc_client import create_stub as connect
+
+    stub, channel = connect(OrchestratorServiceStub, "orchestrator")
+    await stub.signal(request)
+    await stub.signal(request)
+    consume(lambda stub: stub.unrelated())
+    stub = request
+    await stub.unrelated()
+""",
+        "repo/services/orchestrator/src/orchestrator/servicer.py": """
+from ai_council_proto.orchestrator.v1 import OrchestratorServiceBase
+from ai_council_proto.rag.v1 import RagServiceStub as RagStub
+from ai_council_shared.grpc_client import one_shot_call
+
+class Orchestrator(OrchestratorServiceBase):
+    async def signal(self, request):
+        pass
+
+async def reconcile(rag: RagStub, request):
+    await rag.refresh(request)
+
+async def reconcile_once(request):
+    await one_shot_call(RagStub, "rag", lambda stub: stub.refresh(request))
+""",
+        "repo/services/other/src/other/servicer.py": """
+from ai_council_proto.other.v1 import RagServiceBase
+
+class Other(RagServiceBase):
+    async def refresh(self, request):
+        pass
+""",
+    }
+    l1, l3 = _run_l1_l3(l1_plugin, l3_plugin, tmp_path, files)
+    outbound = [n for n in l3.nodes if n.properties.get("direction") == "outbound"]
+    assert {node.properties["name"] for node in outbound} == {
+        "OrchestratorService.signal", "RagService.refresh",
+    }
+    assert all(node.properties["protocol"] == "grpc" for node in outbound)
+    assert len([edge for edge in l3.edges if edge.edge_type == "ROUTES_TO"]) == 4
+    calls = {
+        (edge.source_fqn.rsplit(".", 1)[-1], ".".join(edge.target_fqn.rsplit(".", 2)[-2:]))
+        for edge in l3.edges if edge.edge_type == "CALLS"
+    }
+    assert calls >= {
+        ("notify", "Orchestrator.signal"),
+        ("reconcile", "Rag.refresh"),
+        ("reconcile_once", "Rag.refresh"),
+    }
+    assert ("reconcile", "Other.refresh") not in calls
+    assert len([n for n in outbound if n.properties["name"] == "OrchestratorService.signal"]) == 2
+
+    context = AnalysisContext(
+        "proj1", tmp_path, Language.PYTHON, [],
+        previous_results={
+            "L1_structure": l1,
+            "L2_dependencies": AnalysisResult(layer="L2_dependencies", language=Language.PYTHON),
+            "L3_metrics": l3,
+        },
+    )
+    l8 = SmellDetectionPlugin().detect_smells(context)
+    assert l8 is not None
+    assert [
+        set(node.properties["cycle"]) for node in l8.nodes
+        if node.properties.get("smell_type") == "cyclic_dependency"
+    ] == [{"rag", "orchestrator"}]
+
+
+def test_grpcio_client_uses_the_generated_stub_module(
+    l1_plugin: PythonStructurePlugin, l3_plugin: PythonMetricsPlugin, tmp_path: Path,
+) -> None:
+    _, l3 = _run_l1_l3(l1_plugin, l3_plugin, tmp_path, {
+        "pkg/server.py": """
+from proto import user_pb2_grpc
+
+class UserHandler(user_pb2_grpc.UserServicer):
+    def GetUser(self, request, context):
+        pass
+""",
+        "pkg/client.py": """
+from proto import user_pb2_grpc as generated
+
+def load_user(channel, request):
+    client = generated.UserStub(channel)
+    return client.GetUser(request)
+""",
+    })
+    outbound = [n for n in l3.nodes if n.properties.get("direction") == "outbound"]
+    assert len(outbound) == 1
+    assert outbound[0].properties["framework"] == "grpcio"
+    assert any(
+        edge.edge_type == "CALLS"
+        and edge.source_fqn.endswith(".load_user")
+        and edge.target_fqn.endswith(".UserHandler.GetUser")
+        for edge in l3.edges
+    )
 
 
 class TestGRPCServices:

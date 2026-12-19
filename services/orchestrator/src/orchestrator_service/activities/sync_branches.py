@@ -38,13 +38,12 @@ from ai_council_proto.ai_council.graph.v1 import (
     AnchorReadmission,
     BranchInferenceRecord,
     BranchSpec,
-    GetBranchInferenceRequest,
     GraphServiceStub,
+    ListLineCutoffsRequest,
     ListStaleAnchorsRequest,
     MergeSpec,
     ProjectRequest,
     ReadmitAnchorsRequest,
-    RecordBranchInferenceRequest,
     SyncBranchesRequest,
 )
 from ai_council_proto.ai_council.state.v1 import (
@@ -57,10 +56,12 @@ from ai_council_shared.analysis_contract import OVERLAY_PATHS_SUFFIX, write_over
 from ai_council_shared.branch_inference import (
     INFERENCE_RECIPE,
     InferenceConditions,
-    RecordedInference,
-    plan_inference,
+    InferencePlan,
+    inference_recipe,
+    plan_for_history,
 )
 from ai_council_shared.branch_vocabulary import (
+    BRANCH_STATUS_DELETED,
     BRANCH_STATUS_MERGED,
     MERGE_KIND_FAST_FORWARD,
     MERGE_KIND_MERGE,
@@ -85,8 +86,12 @@ from ai_council_shared.git_branches.content_merges import (
     patch_id_file_name,
 )
 from ai_council_shared.git_branches.export import export_tree, tree_size
-from ai_council_shared.git_branches.parents import PlannedPass, rank_parent
-from ai_council_shared.git_branches.reachability import ReachabilityIndex, build_reachability_index
+from ai_council_shared.git_branches.parents import ParentGuess, PlannedPass, rank_parent
+from ai_council_shared.git_branches.reachability import (
+    ReachabilityIndex,
+    build_reachability_index,
+    shallow_boundaries,
+)
 from ai_council_shared.git_branches.refs import BranchRef, checked_out_branch, deletions_to_defer, list_branches
 from ai_council_shared.git_branches.runner import is_shallow_clone
 from ai_council_shared.grpc_client import (
@@ -104,11 +109,14 @@ from ai_council_shared.staging import (
     slug_segment,
 )
 from ai_council_shared.tenant_scope import scope_every_company
+from ai_council_shared.work_allowance import bounded_timeout
 from grpclib import GRPCError
 from grpclib.const import Status as GRPCStatus
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
+from orchestrator_service.activities.branch_history_cache import BranchHistoryCache
+from orchestrator_service.activities.clone_history import HistoryFetch, deepen_managed_clone
 from orchestrator_service.activities.clone_repo import (
     MIRROR_GIT_FAILED,
     MergeRequestHead,
@@ -797,12 +805,7 @@ async def _refresh_branch_refs(project_id: str, user_id: str) -> BranchRefsRefre
         # sentence already says so, and the same outage is what failed the merge requests.
         if merge_requests_unread and not branches_unread:
             result.unread.append(merge_requests_unread)
-        # The clone's maintenance, in the foreground and under its lock, now that both mirrors have
-        # written (ADR-181): git's own runs detached and broke the mirror's next fetch. Not an
-        # unread forge — the refs are current either way — so it is logged, not reported.
-        maintained = await maintain_clone(repo_dir)
-        if maintained:
-            logger.warning("maintenance of %s: %s", repo_dir, maintained)
+        await _maintain_after_ref_refresh(project_id, repo, repo_dir, None if branches_unread else creds, result)
         after = (await list_branches(repo_dir)).refs
         if {b.name: b.tip_sha for b in before} != {b.name: b.tip_sha for b in after}:
             result.refreshed += 1
@@ -916,82 +919,37 @@ _INFERENCE_BATCH = 200
 _INFERENCE_WRITE_EVERY_S = 60.0
 
 
-async def _read_inference(
-    stub: GraphServiceStub, project_id: str, repo_id: str,
-) -> tuple[dict[str, RecordedInference], InferenceConditions | None]:
-    """What earlier passes recorded, in the shape the planner takes.
-
-    Built INSIDE the guard on purpose: a read that answers with something this code cannot
-    walk must degrade to "no cache" — a full inference, slower and the same answers — rather
-    than take the repository's whole sweep down two frames from the call.
-    """
-    try:
-        resp = await stub.get_branch_inference(
-            GetBranchInferenceRequest(project_id=project_id, repo_id=repo_id),
-        )
-        recorded = {
-            rec.name: RecordedInference(
-                name=rec.name, branch_tip=rec.branch_tip, parent=rec.parent, hops=rec.hops,
-                answered_at=rec.answered_at, tip_since=rec.tip_since,
-            )
-            for rec in resp.records
-        }
-        previous = InferenceConditions(
-            default_branch=resp.default_branch,
-            shallow=resp.shallow,
-            recipe=resp.recipe,
-            landed=resp.landed,
-        ) if resp.recorded else None
-    except Exception:
-        logger.warning(
-            "could not read the branch-inference cache for repo %s — every branch will be "
-            "inferred in full, which is slower and the same answers",
-            repo_id, exc_info=True,
-        )
-        return {}, None
-    return recorded, previous
-
-
-async def _record_inference(
-    stub: GraphServiceStub,
-    project_id: str,
-    repo_id: str,
-    records: list[BranchInferenceRecord],
-    *,
-    finished: bool,
-    default_branch: str,
-    shallow: bool,
+async def _maintain_after_ref_refresh(
+    project_id: str, repo: RepoToSync, repo_dir: Path, creds: ForgeCredentialResult | None, result: BranchRefsRefresh,
 ) -> None:
-    """Write one batch. A write that fails costs the NEXT pass its reuse, never this one.
+    if creds is not None and (repo_dir / ".git" / "shallow").is_file():
+        history_error = await _refresh_branch_history(project_id, repo, repo_dir, creds)
+        if history_error:
+            result.unread.append(f"{repo.name}: {history_error}")
+    maintained = await maintain_clone(repo_dir)
+    if maintained:
+        logger.warning("maintenance of %s: %s", repo_dir, maintained)
 
-    Every batch carries the conditions its answers were computed under — not only the last:
-    the answers of a pass that never finishes are worth something only if the next pass can
-    vouch for them, and graph-service refuses a batch without them.
-    """
-    if not records and not finished:
-        return
+
+async def _refresh_branch_history(
+    project_id: str, repo: RepoToSync, repo_dir: Path, creds: ForgeCredentialResult,
+) -> str:
+    priorities = [repo.default_branch]
+    stub, channel = create_stub(
+        GraphServiceStub, settings.graph_service_host, timeout=deadline_for_budget(REFRESH_BUDGET_S),
+    )
     try:
-        async with _waiting_on(
-            f"{repo_id}: writing {len(records)} inference answer(s)"
-            f"{' and landing the pass' if finished else ''}",
-        ):
-            await stub.record_branch_inference(
-                RecordBranchInferenceRequest(
-                    project_id=project_id,
-                    repo_id=repo_id,
-                    records=records,
-                    finished=finished,
-                    default_branch=default_branch,
-                    shallow=shallow,
-                    recipe=INFERENCE_RECIPE,
-                ),
-            )
-    except Exception:
-        logger.warning(
-            "could not write the branch-inference cache for repo %s — the next pass will infer "
-            "in full",
-            repo_id, exc_info=True,
-        )
+        async with asyncio.timeout(bounded_timeout(5)):
+            listing = await stub.list_line_cutoffs(ListLineCutoffsRequest(project_id=project_id, repo_id=repo.repo_id))
+        priorities.extend(base.line for base in listing.bases)
+        priorities.extend(name for fork in listing.forks for name in (fork.branch, fork.line))
+    except Exception:  # noqa: BLE001 — without graph priorities, the rotating batch still runs
+        logger.warning("could not prioritise history repair for %s", repo.repo_id, exc_info=True)
+    finally:
+        await close_channel_safely(channel)
+    return await deepen_managed_clone(
+        repo_dir, HistoryFetch(priorities, creds.username, creds.token),
+    )
 
 
 @dataclass(frozen=True)
@@ -1006,6 +964,24 @@ class KnownBranches:
     tips: dict[str, str] = field(default_factory=dict)
     parents: dict[str, str] = field(default_factory=dict)
     own_work: dict[str, frozenset[str]] = field(default_factory=dict)
+    deleted: frozenset[str] = frozenset()
+    inferred: frozenset[str] = frozenset()
+
+    def inference_parents(self) -> dict[str, str]:
+        return {name: parent for name, parent in self.parents.items() if name in self.inferred}
+
+    def active_tips(self) -> dict[str, str]:
+        return {name: tip for name, tip in self.tips.items() if name not in self.deleted}
+
+    def cycle_parents(self, current: Mapping[str, str], *, shallow: bool) -> dict[str, str]:
+        if not shallow:
+            return self.parents
+        before = self.active_tips()
+        unchanged = {name for name, tip in current.items() if before.get(name) == tip}
+        return {
+            name: parent for name, parent in self.parents.items()
+            if name in unchanged and (not parent or parent in unchanged)
+        }
 
 
 async def _known_branches(
@@ -1081,7 +1057,7 @@ async def _repair_parent_chains(
             default_branch=repo.default_branch,
             index=index,
         )
-        return guess.parent
+        return "" if guess.incomplete else guess.parent
 
     async def _distance(name: str, parent: str) -> int:
         me, them = by_name.get(name), by_name.get(parent)
@@ -1406,9 +1382,15 @@ def _vanishable(rows: Sequence[Mapping[str, Any]], repo_id: str) -> KnownBranche
         and row.get("status") != BRANCH_STATUS_MERGED
         and not _carries_a_merge_request(row)
     ]
+    return _known_branch_rows(kept)
+
+
+def _known_branch_rows(kept: Sequence[Mapping[str, Any]]) -> KnownBranches:
     return KnownBranches(
         tips={str(r["name"]): str(r.get("tip_sha") or "") for r in kept},
         parents={str(r["name"]): str(r.get("parent") or "") for r in kept},
+        deleted=frozenset(str(r["name"]) for r in kept if r.get("status") == BRANCH_STATUS_DELETED),
+        inferred=frozenset(str(r["name"]) for r in kept if r.get("parent_inferred") is True),
         own_work={str(r["name"]): frozenset(str(s) for s in r.get("own_work") or () if s) for r in kept},
     )
 
@@ -1462,6 +1444,7 @@ class _WrittenRepository:
     patch_ids: PatchIds
     #: How many patch-ids the memory held when it was read; it is written back only if it grew.
     patch_ids_loaded: int
+    inference_recipe: str = INFERENCE_RECIPE
 
 
 def _patch_id_memory(project_id: str, repo_id: str) -> Path:
@@ -1769,6 +1752,19 @@ async def _observe_own_work(
             spec.own_work_sha, spec.own_work_seen_at = ahead[spec.name], seen_at
 
 
+
+def _answered_at(plan: InferencePlan, name: str, reason: str) -> int:
+    if reason or not (name in plan.reuse or name in plan.narrowed or name in plan.full):
+        return 0
+    return plan.epoch
+
+
+
+async def _check_history_is_current(repo_dir: Path, refs: list[BranchRef], index: ReachabilityIndex) -> None:
+    if refs and index.boundary_shas != await shallow_boundaries(repo_dir):
+        raise RuntimeError("clone depth changed while inferring parents")
+
+
 async def _write_branches(
     stub: GraphServiceStub,
     project_id: str,
@@ -1863,6 +1859,7 @@ async def _write_branches(
         await build_reachability_index(repo_dir, refs)
         if refs else ReachabilityIndex.unavailable("the repository has no branches")
     )
+    await _check_history_is_current(repo_dir, refs, index)
     if refs and not index.available:
         _say_index_unavailable(repo, repo_dir, index, result)
 
@@ -1874,15 +1871,12 @@ async def _write_branches(
         ref.name for ref in refs
         if known_parents.get(f"{repo.repo_id}/{ref.name}", "")
     }
-    recorded, previous = await _read_inference(stub, project_id, repo.repo_id)
-    plan = plan_inference(
-        refs=refs,
-        recorded=recorded,
-        previous=previous,
-        default_branch=repo.default_branch,
-        shallow=shallow,
-        known_parents=facts,
-    )
+    cache = BranchHistoryCache(stub, project_id, repo.repo_id, _waiting_on)
+    recorded, previous = await cache.read()
+    known = await _known_branches(stub, project_id, repo.repo_id)
+    recipe = inference_recipe(index.reachable_boundaries, shallow=shallow)
+    conditions = InferenceConditions(repo.default_branch, shallow, recipe, landed=False)
+    plan = plan_for_history(refs, recorded, previous, conditions, facts)
     logger.info(
         "branch inference for %s: %d reused, %d re-ranked, %d inferred in full — %s",
         repo.name or ".", len(plan.reuse), len(plan.narrowed), len(plan.full), plan.reason,
@@ -1893,13 +1887,11 @@ async def _write_branches(
     planned_pass = PlannedPass(
         repo_dir=repo_dir, plan=plan, recorded=recorded, refs=refs,
         default_branch=repo.default_branch, index=index, rank=rank_parent,
+        landed_parents=known.inference_parents(), landed_tips=known.active_tips(),
     )
 
-    async def _write(records: list[BranchInferenceRecord], *, finished: bool = False) -> None:
-        await _record_inference(
-            stub, project_id, repo.repo_id, records, finished=finished,
-            default_branch=repo.default_branch, shallow=shallow,
-        )
+    async def _write(records: list[BranchInferenceRecord]) -> None:
+        await cache.write(records, conditions)
 
     # The candidate set this pass ranks against, before its first answer: every tip no record
     # carries yet, with no answer attached. A pass killed at any point after this leaves the
@@ -1914,9 +1906,6 @@ async def _write_branches(
     for start in range(0, len(snapshot), _INFERENCE_BATCH):
         await _write(snapshot[start:start + _INFERENCE_BATCH])
 
-    def planned(name: str) -> bool:
-        return name in plan.reuse or name in plan.narrowed or name in plan.full
-
     # Every answer of the pass, and the ones not yet in the cache. Two lists because they end
     # differently: the tail is written as the pass goes, while the landing batch has to name
     # EVERY branch — it used to carry only the tail since the last intermediate write, and
@@ -1928,14 +1917,14 @@ async def _write_branches(
     specs: list[BranchSpec] = []
     pending = 0
     winner_moved_ranked = winner_moved_walked = 0
+    needs_inference = set(plan.full) | plan.narrowed.keys()
     for ref in refs:
         exact = known_parents.get(f"{repo.repo_id}/{ref.name}", "")
-        hops = 0
         # The PLAN decides, not a guess about it: a branch it did not plan needs no git at
         # all — the default branch has no parent by construction, and one whose parent is a
         # recorded fact was never inferred. Counting those as pending would report work the
         # pass was never going to do.
-        needs_git = ref.name in plan.narrowed or ref.name in plan.full
+        needs_git = ref.name in needs_inference
         if needs_git and infer_deadline is not None and monotonic() >= infer_deadline:
             # The SOFT stop. What has been inferred is already in the cache, batch by batch,
             # so the next pass starts from it and reaches further; what has not is counted and
@@ -1947,23 +1936,19 @@ async def _write_branches(
             # Before the question, not after: if this one ranking is what outlasts the
             # heartbeat timeout, the details Temporal keeps name the branch it died on.
             _beat(f"{repo.name or '.'}: inferring {ref.name} ({len(specs) + 1} of {len(refs)})")
-        if exact:
-            parent, inferred = exact, False
-        else:
-            guess = await planned_pass.answer(ref)
-            parent, inferred, hops = guess.parent, guess.inferred, guess.hops
-            if ref.name in plan.winner_moved:
-                winner_moved_ranked += 1
-                winner_moved_walked += guess.walked_in_full
+        guess = ParentGuess(exact, inferred=False) if exact else await planned_pass.answer(ref)
+        if ref.name in plan.winner_moved:
+            winner_moved_ranked += 1
+            winner_moved_walked += guess.walked_in_full
         # Every branch gets a record, including the default and the ones whose parent is a FACT:
         # the refs snapshot of this pass IS the set of records, so a branch missing from it reads
         # as moved to every other branch on the next pass, and the cache saves nothing.
         record = BranchInferenceRecord(
             name=ref.name, branch_tip=ref.tip_sha,
-            parent="" if exact else parent, hops=hops,
+            parent="" if exact else guess.parent, hops=guess.hops,
             # An ANSWER only where the plan asked for one: the default branch and a branch
             # whose parent is a fact carry their tip and nothing a later pass may reuse.
-            answered_at=plan.epoch if planned(ref.name) else 0,
+            answered_at=_answered_at(plan, ref.name, guess.reason),
             tip_since=plan.tip_since.get(ref.name, plan.epoch),
         )
         answered.append(record)
@@ -1983,16 +1968,11 @@ async def _write_branches(
                 # working on from one a mirror has carried untouched for years.
                 tip_committed_at=ref.tip_committed_at,
                 status="active",
-                parent=parent,
-                parent_inferred=inferred,
-                # The sweep is the only place that knows this: the repository row
-                # carries `default_branch`, and the graph needs it to answer what
-                # its own base is (ADR-061 §14, §5) without calling back into
-                # state-service on every question.
-                is_default=bool(
-                    repo.default_branch and ref.name == repo.default_branch,
-                ),
-                is_base=bool(base_branch and ref.name == base_branch),
+                parent=guess.parent,
+                parent_inferred=guess.inferred,
+                parent_unknown=guess.reason,
+                is_default=ref.name == repo.default_branch,
+                is_base=ref.name == base_branch,
             ),
         )
 
@@ -2023,6 +2003,8 @@ async def _write_branches(
         )
         return None
 
+    await _check_history_is_current(repo_dir, refs, index)
+
     # Every answer reaches the cache BEFORE the graph write: a refused or failed write must not
     # cost the next pass these answers. It lands nothing — `landed` is the content phase's to set.
     await _write(unwritten)
@@ -2032,7 +2014,6 @@ async def _write_branches(
 
     # Branches Council knows but git no longer shows. Read BEFORE the sweep,
     # because the sweep is what marks them deleted.
-    known = await _known_branches(stub, project_id, repo.repo_id)
     # What the mirror can vouch for (ADR-167). A branch it cannot call gone is not vanished: the
     # graph will not mark it deleted, and the rescue below must not judge it either — by a tip the
     # forge may since have moved past. One rule decides both sides (`deletions_to_defer`).
@@ -2057,7 +2038,8 @@ async def _write_branches(
     # is known (that is the fact that says which edge is backwards), and never
     # inside the ranking.
     await _repair_parent_chains(
-        specs, repo_dir, refs, repo, set(known.tips), recorded_parents=known.parents, index=index,
+        specs, repo_dir, refs, repo, set(known.tips), index=index,
+        recorded_parents=known.cycle_parents({name: ref.tip_sha for name, ref in by_name.items()}, shallow=shallow),
     )
     # After the repair, which works over the branches' own map: nothing is ever cut from a line,
     # so no line can sit on a loop, and handing lines to the repair would only ask git about them.
@@ -2207,7 +2189,7 @@ async def _write_branches(
         refs=refs,
         parent_of={spec.name: spec.parent for spec in specs},
         written_pairs={(merge.source, merge.target) for merge in [*anchoring, *from_history]},
-        records=answered, shallow=shallow,
+        records=answered, shallow=shallow, inference_recipe=recipe,
         unchanged=plan.unchanged_repository,
         patch_ids=patch_ids, patch_ids_loaded=patch_ids_loaded,
     )
@@ -2283,9 +2265,9 @@ async def _settle_merges(
     # The pass LANDED: the graph holds its branches and every merge the passes could find. Only
     # now is it true that "the answers in the cache describe the graph", which is what the fast
     # path rests on.
-    await _record_inference(
-        stub, project_id, repo.repo_id, written.records, finished=True,
-        default_branch=repo.default_branch, shallow=written.shallow,
+    await BranchHistoryCache(stub, project_id, repo.repo_id, _waiting_on).write(
+        written.records,
+        InferenceConditions(repo.default_branch, written.shallow, written.inference_recipe, landed=True),
     )
 
 

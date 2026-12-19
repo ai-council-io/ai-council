@@ -15,6 +15,7 @@ from grpclib.const import Status
 from tests.unit.test_forge_service.token_connector_doubles import NoTokenConnector
 from tests.unit.test_forge_service.user_scoped_stand_in import STAND_IN_TABLE
 
+_USER_ID = "00000000-0000-0000-0000-00000000044a"
 
 class _FakeFlowProvider:
     """Records the delegated (user_id, provider) + returns a canned result."""
@@ -59,14 +60,24 @@ def _servicer(result: ConnectionTestResult) -> tuple[ForgeServicer, _FakeFlowPro
 
 @pytest.mark.asyncio
 class TestTestProviderConnection:
+    async def test_user_scoped_provider_rejects_malformed_user_id(self) -> None:
+        servicer, flow = _servicer(ConnectionTestResult(ok=True))
+        with pytest.raises(GRPCError) as exc:
+            await servicer.test_provider_connection(
+                ConnectionRequest(provider="gitlab", user_id="oc44-probe"),
+            )
+        assert exc.value.status is Status.INVALID_ARGUMENT
+        assert exc.value.message == "user_id must be a UUID"
+        assert flow.calls == []
+
     async def test_ok_passes_through(self) -> None:
         servicer, flow = _servicer(ConnectionTestResult(ok=True))
         resp = await servicer.test_provider_connection(
-            ConnectionRequest(provider="gitlab", user_id="u-1"),
+            ConnectionRequest(provider="gitlab", user_id=_USER_ID),
         )
         assert resp.ok is True
         assert resp.error_message == ""
-        assert flow.calls == [("u-1", "gitlab")]
+        assert flow.calls == [(_USER_ID, "gitlab")]
 
     async def test_failure_message_passes_through(self) -> None:
         servicer, _ = _servicer(

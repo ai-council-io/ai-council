@@ -161,6 +161,14 @@ class TestAmbiguityIsStillRefused:
 
 @pytest.mark.asyncio
 class TestTheSearchIsBounded:
+    async def test_a_missing_directory_path_does_not_search_for_an_empty_suffix(self) -> None:
+        graph = _FakeGraph()
+        address = f"{_PID}::directory/"
+
+        assert await resolve_fqn(address, _PID, graph) == address
+
+        assert len(graph.queries) == 1, graph.queries
+
     async def test_resolution_does_not_issue_an_unbounded_number_of_queries(self) -> None:
         """Dropping leading segments one at a time must not become a query per segment
         for a long path — the resolver runs on every tool call."""

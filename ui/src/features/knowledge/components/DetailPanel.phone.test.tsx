@@ -76,7 +76,7 @@ describe('DetailPanel on a phone', () => {
     expect(screen.getByRole('heading', { name: 'Edit entry' })).toBeInTheDocument()
   })
 
-  it('reads the title, the notices and the body in one window below lg; from lg the header is pinned', () => {
+  it('puts the title and article in one scrollport under the fixed commands', () => {
     draw()
     const title = screen.getByRole('heading', { name: DETAIL.title })
     const card = title.closest('.rounded-xl') as HTMLElement
@@ -87,29 +87,21 @@ describe('DetailPanel on a phone', () => {
       between.push(el)
     }
     const scrolls = (el: HTMLElement, cls: string) => new RegExp(`(^|\\s)${cls}(\\s|$)`).test(el.className)
-    // Below lg the whole card scrolls — a title of this base can be taller than the screen —
-    // and nothing inside it is a second window around the body.
-    expect(scrolls(card, 'overflow-y-auto')).toBe(true)
-    expect(scrolls(card, 'lg:overflow-hidden')).toBe(true)
-    expect(between.filter((el) => scrolls(el, 'overflow-y-auto'))).toEqual([])
-    // From lg the header stays pinned and the body scrolls under it, as before.
-    expect(between.some((el) => scrolls(el, 'lg:overflow-y-auto'))).toBe(true)
+    const scrollports = between.filter((el) => scrolls(el, 'overflow-y-auto'))
+    expect(scrollports).toHaveLength(1)
+    expect(scrollports[0]).toContainElement(title)
+    expect(scrollports[0]).not.toContainElement(screen.getByRole('button', { name: 'Edit entry' }))
   })
 
-  // KR-48: the action buttons held a column of their own down the whole height of the title, so on
-  // a phone a 355-character title was set 161 px wide in a 334 px card.
-  it('sets the title under the row of badges and buttons, across the card below lg', () => {
+  it('opens and closes entry properties from the command bar', () => {
     draw()
-    const title = screen.getByRole('heading', { name: DETAIL.title })
-    const edit = screen.getByRole('button', { name: 'Edit entry' })
-    // One grid holds the badges, the buttons and the title; below lg the title spans both of its
-    // columns, from lg it keeps the left one beside the buttons as before.
-    const grid = title.parentElement as HTMLElement
-    expect(grid).toContainElement(edit)
-    expect(title.className).toMatch(/(^|\s)col-span-2(\s|$)/)
-    expect(title.className).toMatch(/(^|\s)lg:col-span-1(\s|$)/)
-    // The type badge's row is the grid's first cell, not a column the title shares.
-    expect(screen.getByText(DETAIL.type).parentElement?.parentElement).toBe(grid)
+    const toggle = screen.getByRole('button', { name: 'Details' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText(DETAIL.fqn)).toBeVisible()
+    fireEvent.click(toggle)
+    expect(screen.queryByText(DETAIL.fqn)).not.toBeInTheDocument()
   })
 
   it('does not draw the close cross below lg while reading: the way back is the named Entries row', () => {

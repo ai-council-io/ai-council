@@ -24,10 +24,14 @@ from unittest.mock import patch
 import pytest
 import pytest_asyncio
 from ai_council_proto.ai_council.graph.v1 import (
+    BranchSpec as WireBranchSpec,
+)
+from ai_council_proto.ai_council.graph.v1 import (
     ListLineCutoffsRequest,
     ListLineCutoffsResponse,
     RecordLineCutoffsRequest,
     RecordLineCutoffsResponse,
+    SyncBranchesRequest,
 )
 from ai_council_shared.branch_vocabulary import TIP_MOVE_FORWARD
 from graph_service.branch_sync_rpcs import BranchSyncRpcs
@@ -35,10 +39,16 @@ from graph_service.domain import reachability_cache, visibility
 from graph_service.domain.anchor_points import settle_anchor_points
 from graph_service.domain.anchors import BranchAnchor
 from graph_service.domain.branches import BranchSpec, MergeSpec, branch_fqn, sync_branches
-from graph_service.domain.knowledge.entries import create_knowledge
+from graph_service.domain.held import EntryLayer
+from graph_service.domain.knowledge.entries import create_knowledge, update_knowledge
+from graph_service.domain.knowledge.lifecycle import MoveAsk, move_knowledge
 from graph_service.domain.knowledge.listing import ListingAsk, list_knowledge, list_knowledge_titles
+from graph_service.domain.knowledge.reads import get_knowledge
+from graph_service.domain.provenance import Citation
 from graph_service.repository import Neo4jRepository
 from neo4j import AsyncGraphDatabase
+from orchestrator_service.activities.clone_history import HistoryFetch, deepen_managed_clone
+from orchestrator_service.activities.clone_repo import populate_remote_branches
 from orchestrator_service.activities.sync_branches import BranchSyncResult, RepoToSync
 from orchestrator_service.anchor_placement import Clone
 from orchestrator_service.line_cutoffs import settle_line_cutoffs
@@ -124,11 +134,11 @@ class _Stub:
         return await self._rpcs.record_line_cutoffs(request)
 
 
-async def _settle_forks(graph: Neo4jRepository, work: Path) -> None:
+async def _settle_forks(graph: Neo4jRepository, work: Path, *, shallow: bool = False) -> None:
     result = BranchSyncResult()
     await settle_line_cutoffs(
         _Stub(graph), PID, RepoToSync(name="", repo_id=REPO), result,  # type: ignore[arg-type]
-        Clone(work, shallow=False, beat=lambda _what: None),
+        Clone(work, shallow=shallow, beat=lambda _what: None),
     )
     assert result.errors == []
 
@@ -174,15 +184,56 @@ async def _main_moves_on_after_x(graph: Neo4jRepository, work: Path) -> dict[str
     x1 = _commit(work, "x1")
     _git(work, "checkout", "-q", "main")
     await _sweep(graph, c1, _branch("x", x1))
-    await _write(graph, "before the fork")
+    old_entry = await _write(graph, "before the fork")
     c2 = _commit(work, "c2")
     await _sweep(graph, c2, _branch("x", x1))
     await _write(graph, "after the fork")
     await _settle_points(graph)
-    return {"c1": c1, "c2": c2, "x1": x1}
+    return {"c1": c1, "c2": c2, "x1": x1, "old_entry": old_entry}
 
 
 class TestAnAncestorIsReadAsOfTheFork:
+    @pytest.mark.parametrize("legacy", [False, True])
+    async def test_project_knowledge_is_shared_across_the_fork(
+        self, graph: Neo4jRepository, tmp_path: Path, legacy: bool,
+    ) -> None:
+        work = _repo(tmp_path)
+        await _main_moves_on_after_x(graph, work)
+        layer = EntryLayer(line_unmeasured="no working tree")
+        project = await create_knowledge(
+            graph, PID, "note", "project plan", "original plan", affected_patterns=[], layer=layer,
+        )
+        code = await create_knowledge(
+            graph, PID, "note", "about code", "describes the code", affected_patterns=[], layer=layer,
+            citation=Citation(paths=["c2"]),
+        )
+        if legacy:
+            await graph.query(
+                "MATCH (k:KnowledgeEntry) WHERE k.fqn IN $fqns REMOVE k.project_knowledge",
+                fqns=[project["fqn"], code["fqn"]],
+            )
+        await _settle_points(graph)
+        await _settle_forks(graph, work)
+
+        assert await _titles(graph, "x") == {"before the fork", "project plan"}
+        assert await _titles(graph, "main") == {"before the fork", "after the fork", "project plan", "about code"}
+        changed = await update_knowledge(
+            graph, PID, project["fqn"], title="edited project plan", content="shared edit",
+            writer=visibility.WriterLine(branch="x", repo_id=REPO),
+        )
+        assert changed.get("fqn") == project["fqn"], changed
+        for line in (visibility.NO_LINE, _line("x")):
+            listed = await list_knowledge_titles(graph, ListingAsk(project_id=PID, line=line, apply_branch_scope=True))
+            plan = next(entry for entry in listed["entries"] if entry["fqn"] == project["fqn"])
+            assert plan["title"] == "edited project plan"
+            assert plan["content_hash"] == changed["content_hash"]
+
+        moved = await move_knowledge(graph, PID, project["fqn"], MoveAsk(
+            [BranchAnchor(repo_id=REPO, branch="main", commit_sha="")], AUTHOR, caller_may_move_any=True,
+        ))
+        assert moved["moved"], moved
+        assert await _titles(graph, "x") == {"before the fork"}
+
     async def test_an_entry_written_on_main_after_the_fork_is_not_seen_until_the_branch_takes_main(
         self, graph: Neo4jRepository, tmp_path: Path,
     ) -> None:
@@ -498,3 +549,102 @@ class TestTheReaderSBaseCutsTheDefaultLine:
 
         assert await _titles(graph, "stand", base="HEAD~1") == {"before the fork", "after the fork"}
         assert "not a full commit sha" in (await _scope(graph, "stand", base="HEAD~1")).cutoff_unknown
+
+
+async def test_a_shallow_refresh_preserves_and_recovers_the_readers_fork(
+    graph: Neo4jRepository, tmp_path: Path,
+) -> None:
+    work = _repo(tmp_path)
+    commits = await _main_moves_on_after_x(graph, work)
+    _git(work, "branch", "sibling", commits["c1"])
+    await _settle_forks(graph, work)
+    _commit(work, "new-main")
+    newer = _git(work, "rev-parse", "HEAD")
+    await _sweep(graph, newer, _branch("x", commits["x1"]), _branch("sibling", commits["c1"]))
+    await _write(graph, "sibling only", branch="sibling")
+    changed = await update_knowledge(
+        graph, PID, commits["old_entry"], content="new text on main",
+        author_ids=[AUTHOR], writer=visibility.WriterLine(branch="main", repo_id=REPO),
+    )
+    assert changed.get("fqn") == commits["old_entry"], changed
+    await _settle_points(graph)
+    clone = tmp_path / "shallow"
+    _git(work, "clone", "--depth=1", "--no-single-branch", work.as_uri(), str(clone))
+    with pytest.raises(subprocess.CalledProcessError) as missing:
+        _git(clone, "merge-base", "origin/main", "origin/x")
+    assert missing.value.returncode == 1
+
+    await _settle_forks(graph, clone, shallow=True)
+    assert await _titles(graph, "x") == {"before the fork"}
+    assert await _titles(graph, "x", commits["c1"]) == {"before the fork"}
+    assert "shallow history:" in (await _scope(graph, "x")).cutoff_unknown
+    old_text = await get_knowledge(graph, PID, commits["old_entry"], line=_line("x"))
+    main_text = await get_knowledge(graph, PID, commits["old_entry"], line=_line("main"))
+    assert old_text["content"] == "before the fork — body"
+    assert main_text["content"] == "new text on main"
+
+    # Recreate an older unknown answer from exactly the same shallow tips.
+    await graph.query("MATCH (:Branch {name: 'x'})-[f:FORKED_AT]->() DELETE f")
+    reachability_cache.clear()
+    await _settle_forks(graph, clone, shallow=True)
+    assert (await _scope(graph, "x")).cutoff_unknown
+
+    assert not await deepen_managed_clone(clone, HistoryFetch(["main", "x"], "", ""))
+    assert _git(clone, "merge-base", "origin/main", "origin/x") == commits["c1"]
+    await _settle_forks(graph, clone)
+    assert await _titles(graph, "x") == {"before the fork"}
+
+    next_tip = _commit(work, "another-main")
+    outcome = await populate_remote_branches(clone, git_username="", git_token="", depth=1)
+    assert not outcome.failures
+    assert _git(clone, "rev-parse", "origin/main") == next_tip
+    assert _git(clone, "merge-base", "origin/main", "origin/x") == commits["c1"]
+    await _sweep(graph, next_tip, _branch("x", commits["x1"]), _branch("sibling", commits["c1"]))
+    await _settle_forks(graph, clone)
+    assert not (await _scope(graph, "x")).cutoff_unknown
+    assert await _titles(graph, "x") == {"before the fork"}
+
+    _git(work, "checkout", "-q", "x")
+    _git(work, "merge", "--no-edit", "main")
+    await _sweep(graph, _git(work, "rev-parse", "main"), _branch("x", _git(work, "rev-parse", "x")))
+    await _settle_forks(graph, work)
+    assert await _titles(graph, "x") == {"before the fork", "after the fork"}
+    current = await get_knowledge(graph, PID, commits["old_entry"], line=_line("x"))
+    assert current["content"] == "new text on main"
+
+
+async def test_measured_base_still_places_a_branch_whose_parent_is_unknown(
+    graph: Neo4jRepository, tmp_path: Path,
+) -> None:
+    work = _repo(tmp_path)
+    commits = await _main_moves_on_after_x(graph, work)
+    stub = _Stub(graph)
+    request = SyncBranchesRequest(
+        project_id=PID, repo_id=REPO, branches=[
+            WireBranchSpec(name="main", is_default=True, tip_sha=commits["c2"], status="active"),
+            WireBranchSpec(name="x", tip_sha=commits["x1"], status="active",
+                           parent_unknown="shallow history: git could not establish the parent"),
+        ],
+    )
+    await stub._rpcs.sync_branches(request)  # noqa: SLF001 — the stub owns the real graph servicer
+    assert await _titles(graph, "x") == set()
+    assert "shallow history:" in (await _scope(graph, "x")).cutoff_unknown
+    assert await _titles(graph, "x", commits["c1"]) == {"before the fork"}
+
+
+async def test_reusing_a_deleted_branch_name_invalidates_its_previous_fork(
+    graph: Neo4jRepository, tmp_path: Path,
+) -> None:
+    work = _repo(tmp_path)
+    commits = await _main_moves_on_after_x(graph, work)
+    await _settle_forks(graph, work)
+    assert await _titles(graph, "x") == {"before the fork"}
+
+    await _sweep(graph, commits["c2"])
+    await _sweep(graph, commits["c2"], _branch("x", commits["x1"]))
+    scope = await _scope(graph, "x")
+    assert scope.cutoff_unknown
+    assert not scope.cutoffs
+
+    await _settle_forks(graph, work)
+    assert await _titles(graph, "x") == {"before the fork"}

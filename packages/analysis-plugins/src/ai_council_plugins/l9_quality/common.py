@@ -16,6 +16,8 @@ import json
 from collections import Counter
 from typing import TYPE_CHECKING, Any
 
+from ai_council_shared.quality_labels import CYCLIC_DEPENDENCY_FINDINGS
+
 from ai_council_plugins.context import AnalysisResult, EdgeData, NodeData
 from ai_council_plugins.hookspecs import hookimpl
 from ai_council_plugins.l6_conventions.common import project_convention_totals
@@ -191,7 +193,7 @@ def _compute_modularity(
 
     A cycle does not lower this score. It used to multiply it by 0.7, which charged one fact twice
     with a weight nobody derived: cycles are what the health score's structure dimension measures
-    and what the `No cyclic dependencies` fitness check counts. `cycle_count` stays in the evidence.
+    and what the L8 cyclic dependency fitness check counts. `cycle_count` stays in the evidence.
     """
     coupled = [n for n in (l2.nodes if l2 else []) if "afferent_coupling" in n.properties]
     cycle_count = sum(
@@ -557,10 +559,10 @@ def _naming(node: NodeData, offenders: list[dict[str, Any]], kind: str | None = 
 
 
 def _ff_cyclic_deps(project_id: str, l8: AnalysisResult | None) -> NodeData:
-    """FF1: No cyclic dependencies."""
+    """FF1: Count the cyclic dependency findings emitted by L8."""
     count = _count_smells(l8, "cyclic_dependency")
     return _naming(_make_fitness_node(
-        project_id, "no_cyclic_dependencies", "No cyclic dependencies",
+        project_id, "no_cyclic_dependencies", CYCLIC_DEPENDENCY_FINDINGS,
         "maintainability.modularity", "== 0", str(count),
         "pass" if count == 0 else "fail", "critical",
     ), _smell_offenders(l8, "cyclic_dependency"), "cyclic_dependency")

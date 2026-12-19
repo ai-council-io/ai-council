@@ -76,8 +76,11 @@ struct Target {
     /// Council's server trusted where the agent would ask before each call (`install.mcp.trust`).
     trust: Option<Trust>,
     hooks: Option<Hooks>,
-    skill: Option<PathBuf>,
-    /// The skill is copied rather than linked (Windows, an agent that does not follow a junction).
+    /// The agent's skills directory; every skill directory in Council's tree is put there.
+    skill_place: Option<PathBuf>,
+    /// Where each skill Council's tree holds goes in that directory.
+    skills: Vec<PathBuf>,
+    /// The skills are copied rather than linked (Windows, an agent that does not follow a junction).
     skill_copy: bool,
     rules: Option<Rules>,
     /// What the uninstall may take out of the directories its pieces emptied.
@@ -169,6 +172,8 @@ impl Target {
         let rules = place("rules").and_then(|config| rules_of(env, record, config));
         let mcp = place("mcp").map(|config| mcp_file(env, record, config));
         let name = record["name"].as_str().unwrap_or_default().to_owned();
+        let skill_place = place("skill");
+        let skills = skill::destinations(skill_place.as_ref(), env);
         Self {
             id: record["id"].as_str().unwrap_or_default().to_owned(),
             rules_name: record["install"]["rules"]["name"]
@@ -178,7 +183,8 @@ impl Target {
             trust: mcp.as_deref().and_then(|file| Trust::of(env, record, file)),
             server: mcp.map(|file| Server::of(record, file)),
             hooks: place("hooks").map(|config| Hooks::of(env, record, config)),
-            skill: place("skill").map(|dir| dir.join(server::SERVER)),
+            skill_place,
+            skills,
             skill_copy: cfg!(windows) && skill::copies_on_windows(record),
             rules,
             levels,
@@ -188,7 +194,6 @@ impl Target {
 
     fn install(&self, env: &Env, url: &str) -> i32 {
         let token = env.get("AI_COUNCIL_API_TOKEN").unwrap_or_default();
-        let skill = skill_source(env);
         let mut refused = false;
         for level in &self.levels {
             let done = match level.as_str() {
@@ -197,9 +202,8 @@ impl Target {
                     continue;
                 }
                 "hooks" => self.on_hooks(|hooks| hooks.put(env)),
-                "skill" => self.on(&self.skill, "skill", |link| match self.skill_copy {
-                    true => skill::put_copy(link, &skill),
-                    false => skill::put(link, &skill),
+                "skill" => self.on(&self.skill_place, "skill", |place| {
+                    skill::put_all(place, env, self.skill_copy)
                 }),
                 "rules" => self.on_rules(|rules| match rules {
                     Rules::Block(file) | Rules::Own(file) => rules::put(file, &self.rules_name),
@@ -220,7 +224,9 @@ impl Target {
             let done = match level.as_str() {
                 "mcp" => self.drop_mcp(),
                 "hooks" => self.on_hooks(|hooks| hooks.drop(env)),
-                "skill" => self.on(&self.skill, "skill", |link| skill::drop(link, &root)),
+                "skill" => self.on(&self.skill_place, "skill", |place| {
+                    skill::drop_all(place, &root)
+                }),
                 "rules" => self.on_rules(|rules| match rules {
                     Rules::Block(file) | Rules::Own(file) => rules::drop(file),
                     Rules::Listed(listed) => listed.drop(),
@@ -242,7 +248,7 @@ impl Target {
                 self.server.iter().map(Server::file).chain(trust).collect()
             }
             "hooks" => self.hooks.iter().flat_map(Hooks::files).collect(),
-            "skill" => self.skill.iter().cloned().collect(),
+            "skill" => self.skills.clone(),
             "rules" => match &self.rules {
                 Some(Rules::Block(file) | Rules::Own(file)) => vec![file.clone()],
                 Some(Rules::Listed(listed)) => vec![listed.file.clone(), listed.config.clone()],
@@ -257,7 +263,7 @@ impl Target {
         let mut lines: Vec<String> = self.hooks.iter().flat_map(Hooks::describe).collect();
         lines.extend(self.server.iter().flat_map(Server::describe));
         lines.extend(self.trust.iter().map(Trust::describe));
-        lines.extend(self.skill.iter().map(|link| match self.skill_copy {
+        lines.extend(self.skills.iter().map(|link| match self.skill_copy {
             true => format!(
                 "      skill     {} (a copy: the agent lists no junction)",
                 link.display()
@@ -443,13 +449,4 @@ fn mcp_file(env: &Env, record: &Value, config: PathBuf) -> PathBuf {
         .filter_map(|place| resolve(place, env, std::env::consts::OS))
         .find(|instead| instead.is_file())
         .unwrap_or(config)
-}
-
-/// Council's skill in the hooks root — in a checkout's install, a link into the checkout.
-fn skill_source(env: &Env) -> PathBuf {
-    Places::resolve(env)
-        .hooks_root
-        .join("ai-council-conventions")
-        .join("skills")
-        .join(server::SERVER)
 }

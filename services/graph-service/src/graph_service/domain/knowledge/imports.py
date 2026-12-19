@@ -37,6 +37,7 @@ from graph_service.domain.pattern_bindings import PATTERN_BINDINGS
 from graph_service.domain.provenance import (
     MAX_CITED_FILES,
     NO_CITATION,
+    PROVENANCE_BASIS,
     PROVENANCE_FILES,
     PROVENANCE_SOURCE,
     SOURCE_IMPORT,
@@ -136,15 +137,10 @@ async def import_knowledge(
         validation_state=(
             STATE_UNVALIDATED if needs_validation(content, fmt) else STATE_VALID
         ),
-        # An entry that arrived in a bundle came from an import, and saying
-        # "session" would attribute it to somebody working here. The bundle's own
-        # provenance, when it carries any, overwrites this below.
         provenance_source=SOURCE_IMPORT,
     )
-    # Replay the source's standing: the soft-delete stamp, draft ownership, the
-    # provisional deadline, the archive stamps and the provenance. Absent keys
-    # leave the builder's values in place.
-    on_create_props.update(carried_state_props("KnowledgeEntry", carried_state))
+    # A null map value clears a stale basis on re-import.
+    on_create_props.update({PROVENANCE_BASIS: None, **carried_state_props("KnowledgeEntry", carried_state)})
     # Provenance stamp — lets a re-import match its own prior node at
     # ``target_fqn`` (the import-decision CASE keys on this).
     on_create_props["imported_source_fqn"] = source_fqn

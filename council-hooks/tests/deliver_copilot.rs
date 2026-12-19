@@ -6,8 +6,9 @@
 //! whose start is the record's last line.
 //!
 //! Copilot names its record only on Stop, so the program finds it by the session's id and waits until
-//! it holds the start of the hook's own call; a hand-over is a debt until that record shows the
-//! refusal reached the model.
+//! it holds the start of the hook's own call. The RULEBOOK now rides beside the call as
+//! `additionalContext` and blocks nothing (`knowledge/note/2e07764e…`); a queued item still rides in
+//! a refusal, a debt until that record shows the refusal reached the model.
 
 mod support;
 
@@ -24,8 +25,6 @@ const RECORD: &str = include_str!("transcripts/copilot-cli/events-handed-over.js
 const BEFORE_BASH: &str = include_str!("payloads/copilot-cli/before-bash.json");
 const SESSION: &str = "a023ed13-72a7-4bcd-98e9-b67be65938d6";
 const PROJECT: &str = "p-1";
-/// The sentence a hand-over is recognised by (`drain::PHRASE`).
-const HANDOVER: &str = "was not run yet — this session is receiving";
 const RULE: &str = "[MUST] Rule A, whole. (convention/a)";
 
 struct Stand {
@@ -84,6 +83,13 @@ impl Stand {
         fs::write(path, format!("{}\n", kept.join("\n"))).unwrap();
     }
 
+    /// An item another hook queued for this reader, waiting for the next hand-over.
+    fn queue_item(&self, name: &str, text: &str) {
+        let queue = self.root.join(SESSION).join("pending-delivery");
+        fs::create_dir_all(&queue).unwrap();
+        fs::write(queue.join(name), text).unwrap();
+    }
+
     /// The hook's answer to Copilot's recorded shell call, made as `call`.
     fn hand_over(&self, call: &str) -> String {
         let mut payload: Value = serde_json::from_str(BEFORE_BASH).unwrap();
@@ -119,17 +125,24 @@ const REFUSAL_UNWRITTEN: usize = 16;
 const AT_CALL_2: usize = 40;
 const WHOLE: usize = usize::MAX;
 
-/// Copilot's refusal: a top-level `permissionDecision` and nothing else.
+/// The answer as Copilot reads it: its top-level fields.
+fn parsed(answer: &str) -> Value {
+    serde_json::from_str(answer.trim()).unwrap_or(Value::Null)
+}
+
+/// Copilot's refusal reason, from a top-level `permissionDecision: deny`.
 fn refusal(answer: &str) -> String {
-    let out: Value = serde_json::from_str(answer.trim()).unwrap_or(Value::Null);
+    let out = parsed(answer);
     assert_eq!(out["permissionDecision"], "deny", "not a refusal: {answer}");
-    let keys: Vec<&String> = out.as_object().unwrap().keys().collect();
-    assert_eq!(
-        keys,
-        ["permissionDecision", "permissionDecisionReason"],
-        "only what reaches Copilot's model: {answer}"
-    );
     out["permissionDecisionReason"].as_str().unwrap().to_owned()
+}
+
+/// The text a call carried BESIDE it (top-level `additionalContext`).
+fn context_of(answer: &str) -> String {
+    parsed(answer)["additionalContext"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
 }
 
 #[test]
@@ -147,54 +160,55 @@ fn the_record_s_lines_are_where_these_tests_cut_it() {
 }
 
 #[test]
-fn the_rulebook_reaches_copilot_as_one_refusal_of_the_window_s_first_call() {
+fn the_rulebook_reaches_copilot_beside_the_window_s_first_call() {
     let stand = stand();
     stand.record(AT_CALL_0);
-    let reason = refusal(&stand.hand_over("call_0"));
-    let first = reason.split("\n\n").nth(1).unwrap_or("");
+    let first = stand.hand_over("call_0");
+    let out = parsed(&first);
     assert!(
-        first.starts_with("Bash ") && first.contains(HANDOVER),
-        "{reason}"
+        out["permissionDecision"].is_null(),
+        "a page blocks no call: {first}"
     );
-    assert!(reason.contains(RULE), "the rulebook whole: {reason}");
+    let context = context_of(&first);
     assert!(
-        stand.debt("call_0").join("phrase").is_file(),
-        "owed before the print"
+        context.starts_with("Project rulebook: part 1 of 1"),
+        "{context}"
+    );
+    assert!(context.contains(RULE), "the rulebook whole: {context}");
+    assert!(
+        !stand.debt("call_0").exists(),
+        "a page is not a refusal: nothing is owed"
     );
     assert!(
-        !stand.rulebook_in_window(),
-        "the window holds the rulebook only once Copilot's record confirms it"
+        stand.rulebook_in_window(),
+        "the window holds the rulebook once it was handed over"
     );
 }
 
 #[test]
-fn copilot_s_record_confirms_the_hand_over_and_the_call_sent_again_goes_through() {
+fn the_window_s_rulebook_comes_once_and_not_again() {
     let stand = stand();
     stand.record(AT_CALL_0);
-    refusal(&stand.hand_over("call_0"));
-    stand.record(WHOLE);
+    assert!(!context_of(&stand.hand_over("call_0")).is_empty());
     assert_eq!(stand.hand_over("call_0r"), "", "nothing more to hand over");
-    assert!(!stand.debt("call_0").exists(), "the debt is settled");
-    assert!(stand.rulebook_in_window(), "booked by Copilot's own record");
+    assert!(stand.rulebook_in_window());
     assert_eq!(stand.hand_over("call_3"), "", "and not handed over again");
 }
 
 #[test]
-fn a_hand_over_whose_call_copilot_ran_is_handed_over_again() {
-    let stand = stand();
-    stand.record(AT_CALL_2);
-    refusal(&stand.hand_over("call_2"));
-    stand.record(WHOLE);
-    let again = refusal(&stand.hand_over("call_3"));
-    assert!(again.contains(RULE), "{again}");
-    assert!(!stand.rulebook_in_window());
-}
-
-#[test]
-fn a_hand_over_copilot_has_not_recorded_yet_holds_the_next_call() {
+fn a_queued_item_copilot_has_not_recorded_yet_holds_the_next_call() {
     let stand = stand();
     stand.record(AT_CALL_0);
-    refusal(&stand.hand_over("call_0"));
+    stand.queue_item("ctx-1", "Rules for scripts/internal/x.py\n");
+    let first = stand.hand_over("call_0");
+    assert!(
+        refusal(&first).contains("deferred item"),
+        "the queued item is refused: {first}"
+    );
+    assert!(
+        context_of(&first).contains(RULE),
+        "the page still rides beside it: {first}"
+    );
     stand.record(REFUSAL_UNWRITTEN);
     assert_eq!(
         stand.hand_over("call_0r"),
@@ -202,7 +216,38 @@ fn a_hand_over_copilot_has_not_recorded_yet_holds_the_next_call() {
         "no verdict yet: nothing new on this call"
     );
     assert!(stand.debt("call_0").is_dir(), "still owed");
-    assert!(!stand.rulebook_in_window());
+}
+
+#[test]
+fn a_queued_item_whose_call_copilot_ran_is_handed_over_again() {
+    let stand = stand();
+    stand.record(AT_CALL_2);
+    stand.queue_item("ctx-1", "Rules for scripts/internal/x.py\n");
+    let first = stand.hand_over("call_2");
+    assert!(refusal(&first).contains("deferred item"), "{first}");
+    stand.record(WHOLE);
+    let again = stand.hand_over("call_3");
+    assert!(
+        refusal(&again).contains("deferred item"),
+        "the item nobody confirmed comes again: {again}"
+    );
+    assert!(!stand.debt("call_2").exists());
+}
+
+#[test]
+fn copilot_s_record_confirms_the_queued_item_and_the_call_sent_again_goes_through() {
+    let stand = stand();
+    stand.record(AT_CALL_0);
+    stand.queue_item("ctx-1", "Rules for scripts/internal/x.py\n");
+    assert!(refusal(&stand.hand_over("call_0")).contains("deferred item"));
+    stand.record(WHOLE);
+    assert_eq!(stand.hand_over("call_0r"), "", "nothing more to hand over");
+    assert!(!stand.debt("call_0").exists(), "the debt is settled");
+    assert!(
+        stand.rulebook_in_window(),
+        "the page was booked when handed over"
+    );
+    assert_eq!(stand.hand_over("call_3"), "", "and not handed over again");
 }
 
 #[test]

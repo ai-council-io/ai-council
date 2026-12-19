@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
-import { LoadingSpinner } from '@/components/common/LoadingSpinner'
+import { useMediaQuery } from '@/lib/use-media-query'
+import { MostReadKnowledgePanel } from '@/features/telemetry/components/MostReadKnowledgePanel'
+import { useProject } from '@/features/projects/api/use-project'
+import { useCanOnProject } from '@/features/projects/lib/use-can-manage-project'
+import { SplitView, WorkPage } from '@/components/common/WorkPage'
 import { ENTRY_PARAM, entryAddress, redirectFor, selectionHref } from '../lib/entry-link'
-import { paneClasses } from '../lib/knowledge-page'
-import { useKnowledgeFilters, writerLine } from '../lib/use-knowledge-filters'
+import { listingBranch, useKnowledgeFilters, writerLine } from '../lib/use-knowledge-filters'
+import { useListReturn } from '@/components/common/use-list-return'
 import {
   useCopySelection,
   useEntryDeletion,
@@ -14,7 +18,7 @@ import {
   useKnowledgeListing,
   type KnowledgePageModel,
 } from '../lib/use-knowledge-page'
-import { ListPane, PageHeader } from './KnowledgePageList'
+import { KnowledgeListPane, KnowledgePageHeader } from './KnowledgePageList'
 import { CopyDialog, DeleteConfirmation, EntryPane } from './KnowledgePageDetail'
 
 // The Knowledge page: a list of entries and the one open beside it. The open entry is the
@@ -50,6 +54,8 @@ function useEntryRoute() {
 
 function useKnowledgePageModel(route: ReturnType<typeof useEntryRoute>): KnowledgePageModel {
   const { projectId, selectedFqn, selectEntry } = route
+  const { data: project } = useProject(projectId)
+  const canOnProject = useCanOnProject()
   const filters = useKnowledgeFilters()
   // What the SERVER has been asked. The box keeps the text a person is typing to itself
   // (`DebouncedSearchBox`): a keystroke must not re-render this page, let alone its cards.
@@ -59,7 +65,7 @@ function useKnowledgePageModel(route: ReturnType<typeof useEntryRoute>): Knowled
   const line = writerLine(filters)
   const editing = useEntryEditing(projectId, line, selectedFqn, selectEntry)
   return {
-    projectId, selectedFqn, filters, query, setQuery, listing, editing,
+    projectId, canEdit: canOnProject(project, 'knowledge', 'edit'), selectedFqn, filters, query, setQuery, listing, editing,
     detail: useEntryDetail(projectId, selectedFqn, line),
     deletion: useEntryDeletion(projectId, line, listing.entryByFqnRef, selectedFqn, editing.leave),
     lifecycle: useEntryLifecycle(projectId, line),
@@ -69,25 +75,28 @@ function useKnowledgePageModel(route: ReturnType<typeof useEntryRoute>): Knowled
 }
 
 /**
- * The list is the SAME element with or without the open entry (ADR-203): below `lg` it and the
- * header step aside while an entry is open (`paneClasses`), and nothing is unmounted. The list and
- * the entry each own a scroll area, so opening an entry does not scroll the page.
+ * The list stays mounted at every width (ADR-203).
  */
 function KnowledgeLayout({ page }: { page: KnowledgePageModel }) {
-  const beside = page.selectedFqn !== null && !page.copy.selectionMode
-  const panes = paneClasses(beside)
+  const wide = useMediaQuery('(min-width: 64rem)', true)
+  const openId = page.copy.selectionMode ? null : page.selectedFqn
+  const { viewportRef, headingRef, detailRef } = useListReturn(openId, wide, page.listing.isLoading || page.listing.isRefreshing)
+  const [mostReadOpen, setMostReadOpen] = useState(false)
+  const mostRead = (
+    <MostReadKnowledgePanel
+      projectId={page.projectId ?? ''}
+      branch={listingBranch(page.filters)}
+      disclosure={{ open: mostReadOpen, setOpen: setMostReadOpen }}
+    />
+  )
+  const header = <KnowledgePageHeader page={page} detailOpen={!!openId} wide={wide} mostRead={wide ? null : mostRead} focusRef={headingRef} />
+  const list = <KnowledgeListPane page={page} beside={!!openId} viewportRef={viewportRef} mostRead={wide ? mostRead : null} />
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      <PageHeader page={page} className={panes.header} />
-      <div className="min-h-0 flex-1">
-        <div className="flex h-full gap-4 overflow-hidden px-4 py-3 lg:px-6 lg:py-6">
-          <ListPane page={page} beside={beside} className={panes.list} />
-          {beside && <EntryPane page={page} />}
-        </div>
-      </div>
-      <DeleteConfirmation deletion={page.deletion} />
+    <WorkPage header={header}>
+      <SplitView list={list} detail={openId ? <EntryPane page={page} focusRef={detailRef} /> : null} />
+      {page.canEdit && <DeleteConfirmation deletion={page.deletion} />}
       <CopyDialog page={page} />
-    </div>
+    </WorkPage>
   )
 }
 
@@ -95,14 +104,7 @@ export function KnowledgePage() {
   const route = useEntryRoute()
   const page = useKnowledgePageModel(route)
   if (route.redirect) return <Navigate to={route.redirect} replace />
-  if (page.listing.isLoading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <LoadingSpinner />
-      </div>
-    )
-  }
-  return <KnowledgeLayout page={page} />
+  return <KnowledgeLayout key={page.projectId} page={page} />
 }
 
 export default KnowledgePage

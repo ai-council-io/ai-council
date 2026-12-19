@@ -13,6 +13,7 @@ from ai_council_shared.graph_labels import (
     project_scope_match,
     repository_flag,
 )
+from ai_council_shared.testness import TEST_DIR_PARTS, TEST_LEADING_WORDS
 
 from graph_service.domain import file_scope
 from graph_service.domain.call_coverage import coverage_of
@@ -295,9 +296,6 @@ def _build_search_cypher(
 
     where = ("AND " + " AND ".join(conditions) + " ") if conditions else ""
 
-    # The rank is aliased in RETURN, not in ORDER BY: Cypher allows `AS` only where a
-    # projection is introduced. Ordering by name alone stays correct when nothing was
-    # searched for — there is no relevance to speak of when browsing by label.
     if terms:
         tail_stage = _FQN_TAIL_CHAIN + (
             "WHERE any(term IN $terms "
@@ -322,43 +320,53 @@ def _build_search_cypher(
         )
     else:
         tail_stage = ""
-        rank_projection = " "
+        rank_projection = ", null AS rank, null AS name_hits "
         order_by = "ORDER BY n.name "
 
+    matches = match_clause + where + tail_stage
     cypher = (
-        match_clause + where
-        + tail_stage
-        + f"RETURN n.fqn AS fqn, n.name AS name, {NT_N} AS node_type, "
-        f"n.loc AS loc, {file_scope.declared_in('n')} AS file_path, "
-        f"n.start_line AS start_line, {IS_TEST_N} AS is_test"
-        + rank_projection
-        + order_by + "LIMIT toInteger($limit)"
+        matches + "WITH n" + rank_projection + order_by + "LIMIT toInteger($limit) "
+        + f"WITH collect(n {{.fqn, .name, .loc, .start_line, node_type: {NT_N}, "
+        f"file_path: {file_scope.declared_in('n')}, is_test: {IS_TEST_N}, rank: rank, "
+        "name_hits: name_hits}) AS results "
+        # A short page already contains every match. Collect only the bounded page.
+        f"RETURN results, CASE WHEN size(results) < toInteger($limit) THEN size(results) "
+        f"ELSE COUNT {{ {matches}RETURN n }} END AS total"
     )
     return cypher, extra_params
 
 # `:Entity` on the target lets the planner seek it by fqn; unlabelled, the query read every
 # usage relationship in the store and filtered. Which relationships ARE usages is decided once,
 # in `graph_service.queries.edges` — a class mapped onto a table uses it as surely as a call.
-USAGES_CYPHER = (
+_USAGE_ROWS = (
     f"MATCH (user)-[r:{USAGE_EDGES}]->"
     "(n:Entity {fqn: $fqn, project_id: $pid}) "
     "WHERE user.project_id = $pid "
-    "RETURN DISTINCT user.fqn AS fqn, user.name AS name, "
+    # Older nodes lack is_test. Use the same FQN segment rules as the old MCP filter for them.
+    "WITH user, r, coalesce(user.fqn, '') AS scoped_fqn "
+    "WITH user, r, CASE WHEN scoped_fqn CONTAINS '::' "
+    "THEN substring(scoped_fqn, size(split(scoped_fqn, '::')[0]) + 2) ELSE scoped_fqn END AS local_fqn "
+    "WITH user, r, CASE WHEN local_fqn CONTAINS '/' "
+    "THEN substring(local_fqn, size(split(local_fqn, '/')[0]) + 1) ELSE local_fqn END AS importable "
+    "WITH DISTINCT user.fqn AS fqn, user.name AS name, "
     f"{NT_USER} AS node_type, type(r) AS edge_type, r.provenance AS provenance, "
-    # How many declarations a call the language could not pin to one was drawn to (ADR-197);
-    # absent on an exact edge.
     "r.candidates AS candidates, "
     f"{file_scope.declared_in('user')} AS file_path, "
-    "user.start_line AS start_line "
-    # `toInteger` on the line as well as on the limit. Numeric properties are STORED as
-    # strings (the gRPC boundary carries them through `map<string, string>`), so the raw
-    # value sorts lexicographically: "1003" before "106", "1504" before "165". Here that
-    # is worse than a jumbled list — the LIMIT below cuts the sorted set, so usages on
-    # lines 60, 89 and 99 fall behind line 215 and are DROPPED from the answer. The cast
-    # on `$limit` in the very next line shows the trap: it was applied to the value that
-    # would have raised, and not to the one that fails silently.
-    "ORDER BY file_path, toInteger(start_line) "
-    "LIMIT toInteger($limit)"
+    "user.start_line AS start_line, coalesce(toLower(toString(user.is_test)) = 'true', "
+    "any(segment IN split(toLower(importable), '.') WHERE segment IN $test_dir_parts "
+    "OR split(replace(segment, '-', '_'), '_')[0] IN $test_leading_words)) AS is_test "
+)
+
+USAGES_CYPHER = (
+    f"CALL () {{ {_USAGE_ROWS}"
+    "WHERE NOT $exclude_tests OR NOT is_test "
+    "WITH fqn, name, node_type, edge_type, provenance, candidates, file_path, start_line "
+    "ORDER BY file_path, toInteger(start_line), fqn, edge_type, provenance, candidates LIMIT toInteger($limit) "
+    "RETURN collect({fqn: fqn, name: name, node_type: node_type, edge_type: edge_type, "
+    "provenance: provenance, candidates: candidates, file_path: file_path, start_line: start_line}) AS usages } "
+    f"CALL () {{ {_USAGE_ROWS}"
+    "RETURN count(*) AS all_usages, count(CASE WHEN $exclude_tests AND is_test THEN 1 END) AS hidden_test_usages } "
+    "RETURN usages, all_usages - hidden_test_usages AS total, hidden_test_usages"
 )
 
 RESOLVE_LOCATION_CYPHER = (
@@ -437,6 +445,8 @@ async def search_entities(
 ) -> dict[str, Any]:
     """Search for entities by FQN or name, optionally filtered by label/properties.
 
+    ``total`` counts the full match set. ``results`` carries the ranked page.
+
     Each row reports HOW it matched, not only that it did (AF-143):
 
     * ``match_tier`` — 0 the name IS the query, 1 it starts with it, 2 it contains the whole
@@ -463,56 +473,61 @@ async def search_entities(
         cypher, pid=project_id, query=query, limit=str(limit),
         **extra_params,
     )
-    results = []
-    for row in rows:
-        fqn_val = row.get("fqn", "")
-        results.append({
-            "fqn": fqn_val,
-            "name": ensure_display_name(
-                row.get("name"), fqn_val, row.get("node_type", ""),
-            ),
-            "node_type": row.get("node_type", ""),
-            "loc": int_or_none(row.get("loc")),
-            "file_path": row.get("file_path") or None,
-            "start_line": int_or_none(row.get("start_line")),
-            # `None`, not a default tier: a browse has no relevance to report, and inventing
-            # "3" for it would tell a caller the rows matched weakly rather than that they
-            # were not matched at all.
-            "match_tier": int_or_none(row.get("rank")),
-            "name_hits": int_or_none(row.get("name_hits")),
-            # The mark, not a filter: search hides no test code (owner's decision, ADR-204).
-            "is_test": row.get("is_test"),
-        })
-    return {"results": results, "total": len(results), "query": query}
+    (page,) = rows
+    return {
+        "results": [_search_result(row) for row in page["results"]],
+        "total": page["total"],
+        "query": query,
+    }
+
+
+def _search_result(row: dict[str, Any]) -> dict[str, Any]:
+    fqn = row.get("fqn", "")
+    node_type = row.get("node_type", "")
+    return {
+        "fqn": fqn,
+        "name": ensure_display_name(row.get("name"), fqn, node_type),
+        "node_type": node_type,
+        "loc": int_or_none(row.get("loc")),
+        "file_path": row.get("file_path") or None,
+        "start_line": int_or_none(row.get("start_line")),
+        "match_tier": int_or_none(row.get("rank")),
+        "name_hits": int_or_none(row.get("name_hits")),
+        "is_test": row.get("is_test"),
+    }
 
 
 async def find_usages(
-    repo: Neo4jRepository, project_id: str, fqn: str, limit: int = 50,
+    repo: Neo4jRepository, project_id: str, fqn: str, limit: int = 50, *, exclude_tests: bool = False,
 ) -> dict[str, Any]:
-    """Find all usages (reverse references) of a code entity.
+    """Return one usage page and counts for the full selection.
 
     ``call_coverage`` says what a missing CALLS edge means in the target's language (ADR-158):
     "no caller listed" is not "nothing calls it" where call edges are not built.
     """
     full_fqn = await resolve_fqn(fqn, project_id, repo)
-    rows = await repo.query(
+    (page,) = await repo.query(
         USAGES_CYPHER, fqn=full_fqn, pid=project_id, limit=str(limit),
+        exclude_tests=exclude_tests, test_dir_parts=sorted(TEST_DIR_PARTS),
+        test_leading_words=sorted(TEST_LEADING_WORDS),
     )
-    usages = []
-    for row in rows:
-        usages.append({
-            "fqn": row.get("fqn", ""),
-            "name": row.get("name", ""),
-            "node_type": row.get("node_type", ""),
-            "edge_type": row.get("edge_type", ""),
-            "provenance": row.get("provenance") or "INFERRED",
-            "candidates": int_or_none(row.get("candidates")),
-            "file_path": row.get("file_path") or None,
-            "start_line": int_or_none(row.get("start_line")),
-        })
     return {
-        "target_fqn": full_fqn, "usages": usages, "total": len(usages),
+        "target_fqn": full_fqn, "usages": [_usage_row(row) for row in page["usages"]],
+        "total": page["total"], "hidden_test_usages": page["hidden_test_usages"],
         "call_coverage": await coverage_of(repo, project_id, [full_fqn]),
+    }
+
+
+def _usage_row(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "fqn": row.get("fqn", ""),
+        "name": row.get("name", ""),
+        "node_type": row.get("node_type", ""),
+        "edge_type": row.get("edge_type", ""),
+        "provenance": row.get("provenance") or "INFERRED",
+        "candidates": int_or_none(row.get("candidates")),
+        "file_path": row.get("file_path") or None,
+        "start_line": int_or_none(row.get("start_line")),
     }
 
 

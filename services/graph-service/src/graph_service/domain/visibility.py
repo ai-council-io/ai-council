@@ -92,7 +92,8 @@ def _seen_before(point: str, seq: str, tip: str) -> str:
 _FORK_UNKNOWN = (
     "CASE WHEN f IS NULL THEN 'no fork with ' + l.name + ' has been recorded yet' "
     "WHEN f.seq IS NULL THEN 'git could not name the fork with ' + l.name + ': ' + coalesce(f.unknown, '') "
-    "WHEN f.branch_tip <> me.tip_sha THEN 'the fork with ' + l.name + ' was recorded before the branch moved' "
+    "WHEN (f.branch_epoch IS NOT NULL AND f.branch_epoch <> me.tip_epoch) OR f.branch_tip <> me.tip_sha "
+    "THEN 'the fork with ' + l.name + ' was recorded before the branch moved' "
     "WHEN coalesce(f.epoch, -1) <> coalesce(l.tip_epoch, -1) "
     "THEN l.name + ' was rewritten since the fork with it was recorded' "
     "ELSE '' END"
@@ -113,7 +114,7 @@ _MERGE_VERDICT = (
 #: through the merge graph — on the stand 3.4 M maps for one reader, the whole heap, every hour
 #: (`knowledge/note/bb308445f28d493292154cd6925dc111`).
 _CUTOFF_ROW = f"""
-RETURN l.fqn AS line, unknown, seq, is_tip,
+RETURN l.fqn AS line, unknown, seq, is_tip, retry,
   COLLECT {{
     MATCH (x:Branch)-[m:MERGED_INTO]->(l)
     CALL (x) {{
@@ -140,7 +141,8 @@ WITH DISTINCT me, l
 OPTIONAL MATCH (me)-[f:FORKED_AT]->(l)
 WITH l, CASE WHEN l.fqn = $base_line THEN $base_unknown ELSE {_FORK_UNKNOWN} END AS unknown,
      CASE WHEN l.fqn = $base_line THEN $base_seq ELSE f.seq END AS seq,
-     CASE WHEN l.fqn = $base_line THEN $base_tip ELSE f.is_tip END AS is_tip
+     CASE WHEN l.fqn = $base_line THEN $base_tip ELSE f.is_tip END AS is_tip,
+     CASE WHEN l.fqn = $base_line THEN '' ELSE f.retry END AS retry
 {_CUTOFF_ROW}"""
 
 #: The default line read by a reader standing on it without a line of its own in the graph — an unpushed branch,
@@ -148,7 +150,7 @@ WITH l, CASE WHEN l.fqn = $base_line THEN $base_unknown ELSE {_FORK_UNKNOWN} END
 BASE_CUTOFFS = f"""
 // visibility:base-cutoffs
 MATCH (l:Branch {{fqn: $base_line}})
-WITH l, $base_unknown AS unknown, $base_seq AS seq, $base_tip AS is_tip
+WITH l, $base_unknown AS unknown, $base_seq AS seq, $base_tip AS is_tip, '' AS retry
 {_CUTOFF_ROW}"""
 
 
@@ -248,13 +250,21 @@ def _cut(
             return replace(line, cutoff_unknown=f"no fork with {line.name} has been recorded yet")
         if fork.get("unknown"):
             return replace(line, cutoff_unknown=str(fork["unknown"]))
-        return replace(line, cutoff=reachability_cache.Cutoff(seq=int(fork["seq"]), is_tip=fork.get("is_tip") is True))
+        return replace(
+            line, cutoff=reachability_cache.Cutoff(seq=int(fork["seq"]), is_tip=fork.get("is_tip") is True),
+            cutoff_unknown=_join_warnings(line.cutoff_unknown, str(fork.get("retry") or "")),
+        )
     if any(merge["verdict"] == _SEEN for merge in arrivals):
         return line
     unknown = [str(merge["why"]) for merge in arrivals if merge["verdict"] == _UNKNOWN]
     if unknown or not arrivals:
         return replace(line, cutoff_unknown=unknown[0] if unknown else f"no merge of {line.name} was found")
     return replace(line, after_fork=True)
+
+
+
+def _join_warnings(*warnings: str) -> str:
+    return "; ".join(dict.fromkeys(filter(None, warnings)))
 
 
 async def reachable_lines(
@@ -287,6 +297,7 @@ async def reachable_lines(
         reachability_cache.ReachableLine(
             fqn=row["fqn"], name=row["name"], repo_id=row["repo_id"], hops=row["hops"],
             merged=row["merged"], is_default=row.get("is_default") is True,
+            cutoff_unknown=str(row.get("parent_unknown") or "") if not row["merged"] else "",
         )
         for row in await visible_branches_by_distance(
             store, project_id=project_id, repo_id=repo_id, name=branch,
@@ -727,9 +738,34 @@ async def _named_lines(
     project_id, repo_id, branch = reader
     lines = await reachable_lines(store, project_id=project_id, repo_id=repo_id, branch=branch)
     cut = await _base_cut(store, project_id, base, _measured_line(lines), own=False) if lines else None
-    if cut is None:
+    if cut is not None:
+        return await reachable_lines(store, project_id=project_id, repo_id=repo_id, branch=branch, base=cut)
+    if base and any(line.hops == 0 and not line.merged and line.cutoff_unknown for line in lines):
+        return await _add_measured_default(store, project_id, lines, base)
+    return lines
+
+
+async def _add_measured_default(
+    store: BranchStore, project_id: str, lines: reachability_cache.Lines, base: str,
+) -> reachability_cache.Lines:
+    """A proved base can place a reader whose branch has no established parent."""
+    seen_repos = {line.repo_id for line in lines if line.hops == 0 and not line.merged}
+    defaults = [line for line in await default_branches(store, project_id) if line.repo_id in seen_repos]
+    if len(defaults) != 1 or any(line.is_default and not line.merged for line in lines):
         return lines
-    return await reachable_lines(store, project_id=project_id, repo_id=repo_id, branch=branch, base=cut)
+    default = defaults[0]
+    own = reachability_cache.ReachableLine(
+        fqn=branch_fqn(project_id, default.repo_id, default.name), name=default.name,
+        repo_id=default.repo_id, hops=0, merged=False, is_default=True,
+    )
+    cut = await _base_cut(store, project_id, base, own, own=True)
+    if cut is None or cut.unknown:
+        return lines
+    reached = await reachable_lines(
+        store, project_id=project_id, repo_id=default.repo_id, branch=default.name, base=cut,
+    )
+    known = {line.fqn for line in lines}
+    return (*lines, *(replace(line, hops=line.hops + 1) for line in reached if line.fqn not in known))
 
 
 async def _default_scope_by_base(

@@ -330,9 +330,9 @@ class TestBootstrapIndexes:
 
         async def run(cypher: str, *_a: Any, **_: Any) -> Any:
             text = str(cypher)
-            created.extend(re.findall(r"CREATE (?:TEXT )?INDEX (\w+)", text))
+            created.extend(re.findall(r"CREATE (?:(?:TEXT )?INDEX|CONSTRAINT) (\w+)", text))
             result = AsyncMock()
-            result.single = AsyncMock(return_value={"migrated": 0})
+            result.single = AsyncMock(return_value=_START_ANSWER)
             result.data = AsyncMock(
                 return_value=[{"name": n, "state": "ONLINE"} for n in created]
                 if "SHOW INDEXES" in text

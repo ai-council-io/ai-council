@@ -355,14 +355,14 @@ def test_an_unanswerable_call_gives_the_text_back_rather_than_stranding_it(stand
     stand.record_call(first)
     stand.run(DELIVERY, first)
 
-    reason = ""
-    for n in range(2, 7):
-        call = f"toolu_{n}"
+    for call in ("toolu_second", "toolu_third"):
         stand.record_call(call)
-        reason = _denied(stand.run(DELIVERY, call))
-        if reason:
-            break
-    assert "KNOWLEDGE BODY" in reason, (
+        assert not _denied(stand.run(DELIVERY, call)), "a fresh debt was handed over too early"
+
+    os.utime(stand.owed_dir() / first / "phrase", (0, 0))
+    fourth = "toolu_fourth"
+    stand.record_call(fourth)
+    assert "KNOWLEDGE BODY" in _denied(stand.run(DELIVERY, fourth)), (
         "a hand-over with no verdict was never given back to the queue"
     )
 
@@ -551,10 +551,9 @@ def test_the_knowledge_ledger_waits_for_the_witness(stand: _Stand) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _budget(stand: _Stand, agent: str | None = None) -> str:
-    path = stand.agent_dir(agent) / f"kb-denials-{stand.project_id}"
-    return path.read_text(encoding="utf-8").strip() if path.exists() else ""
-
+def _confirmed(stand: _Stand) -> int:
+    path = stand.window_dir() / f"kb-denials-{stand.project_id}" / "confirmed"
+    return sum(1 for _ in path.glob("*"))
 
 def test_the_gate_counts_only_the_refusals_the_model_received(stand: _Stand) -> None:
     """The budget is the backstop against a wedged session: after N refusals the gate gives up
@@ -565,8 +564,8 @@ def test_the_gate_counts_only_the_refusals_the_model_received(stand: _Stand) -> 
     first = "toolu_first"
     stand.record_call(first)
     assert GATE_OPENING in _denied(stand.run("council-hooks kb-gate", first)), "the gate did not refuse"
-    assert _budget(stand) in ("", "0"), (
-        f"the gate counted a refusal before anyone saw it: {_budget(stand)!r}"
+    assert _confirmed(stand) == 0, (
+        f"the gate counted a refusal before anyone saw it: {_confirmed(stand)}"
     )
 
     # The DELIVERY hook's refusal is what the model got for that call.
@@ -574,8 +573,8 @@ def test_the_gate_counts_only_the_refusals_the_model_received(stand: _Stand) -> 
     second = "toolu_second"
     stand.record_call(second)
     stand.run("council-hooks kb-gate", second)
-    assert _budget(stand) in ("", "0"), (
-        f"a refusal the model never received was counted: {_budget(stand)!r}"
+    assert _confirmed(stand) == 0, (
+        f"a refusal the model never received was counted: {_confirmed(stand)}"
     )
 
 
@@ -605,8 +604,8 @@ def test_the_gate_does_not_count_its_phrase_quoted_inside_another_refusal(stand:
     second = "toolu_second"
     stand.record_call(second)
     stand.run("council-hooks kb-gate", second)
-    assert _budget(stand) in ("", "0"), (
-        f"the gate counted its own phrase quoted inside delivered knowledge: {_budget(stand)!r}"
+    assert _confirmed(stand) == 0, (
+        f"the gate counted its own phrase quoted inside delivered knowledge: {_confirmed(stand)}"
     )
 
 
@@ -622,8 +621,8 @@ def test_the_gate_counts_a_refusal_the_model_did_receive(stand: _Stand) -> None:
     second = "toolu_second"
     stand.record_call(second)
     stand.run("council-hooks kb-gate", second)
-    assert _budget(stand) == "1", (
-        f"a refusal the model received was not counted: {_budget(stand)!r}"
+    assert _confirmed(stand) == 1, (
+        f"a refusal the model received was not counted: {_confirmed(stand)}"
     )
 
 
@@ -633,13 +632,47 @@ def test_the_gate_still_gives_up_when_no_verdict_ever_comes(stand: _Stand) -> No
     failure is worse than one unearned refusal."""
     (stand.tree / "x.py").write_text("print()\n", encoding="utf-8")
 
+    results = []
     for n in range(1, 8):
         call = f"toolu_{n}"
         stand.record_call(call)
-        stand.run("council-hooks kb-gate", call)
-    assert _budget(stand) not in ("", "0"), (
-        "the gate never spent its budget, so a client that records nothing is wedged for ever"
-    )
+        results.append(_denied(stand.run("council-hooks kb-gate", call)))
+    assert GATE_OPENING in results[0]
+    assert not results[-1], "the gate never let a client without receipts through"
+
+
+def test_a_missing_receipt_does_not_spend_the_confirmed_budget(
+    stand: _Stand,
+) -> None:
+    (stand.tree / "x.py").write_text("print()\n", encoding="utf-8")
+    for n in range(1, 4):
+        call = f"toolu_{n}"
+        stand.record_call(call)
+        assert GATE_OPENING in _denied(stand.run("council-hooks kb-gate", call))
+        if n < 3:
+            stand.record_refusal(call, GATE_OPENING)
+
+    for n in (4, 5):
+        call = f"toolu_{n}"
+        stand.record_call(call)
+        assert GATE_OPENING in _denied(stand.run("council-hooks kb-gate", call))
+
+
+def test_compaction_discards_the_old_windows_confirmed_and_pending_refusals(stand: _Stand) -> None:
+    (stand.tree / "x.py").write_text("print()\n", encoding="utf-8")
+    for n in range(1, 4):
+        call = f"toolu_{n}"
+        stand.record_call(call)
+        assert GATE_OPENING in _denied(stand.run("council-hooks kb-gate", call))
+        stand.record_refusal(call, GATE_OPENING)
+
+    old_window = stand.window_dir()
+    with stand.transcript.open("a", encoding="utf-8") as transcript:
+        transcript.write('{"type":"system","subtype":"compact_boundary"}\n')
+    assert stand.window_dir() != old_window
+    stand.record_call("toolu_4")
+    assert GATE_OPENING in _denied(stand.run("council-hooks kb-gate", "toolu_4"))
+    assert _confirmed(stand) == 0
 
 
 # ---------------------------------------------------------------------------

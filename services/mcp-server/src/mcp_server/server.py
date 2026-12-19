@@ -385,7 +385,8 @@ async def hook_project(request: Request) -> Response:
     Query params: ``name`` (the directory's name, or the project the stand names) and ``remote``
     (the digest of the checkout's ``origin``; empty for none). Answer (JSON): ``project_id``,
     ``repository`` (the prefix the hook puts before its paths, "" for none) and ``matched_by``;
-    404 when no visible project matches. The rules: `mcp_server.hook_delivery.project_lookup`.
+    When no visible project matches, 404 with ``code: no_visible_project_match``.
+    The rules: `mcp_server.hook_delivery.project_lookup`.
     """
     from mcp_server.hook_delivery.route import answer_project_lookup  # noqa: PLC0415
 

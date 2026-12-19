@@ -40,6 +40,8 @@ delivery by nothing for this whole population. The number this road moves is `pr
 """
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 import pytest
@@ -61,6 +63,10 @@ class _Repo:
     def __init__(self, *, provisional: bool) -> None:
         self.provisional = provisional
         self.writes: list[str] = []
+
+    @asynccontextmanager
+    async def write_transaction(self, *_labels: str) -> AsyncIterator[_Repo]:
+        yield self
 
     async def query(self, cypher: str, **_p: Any) -> list[dict[str, Any]]:
         # `AS until`, not the property name: the entry read projects `provisional_until` too,

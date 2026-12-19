@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from ai_council_plugins.context import (
     AffectedScope,
     AnalysisContext,
@@ -205,6 +206,44 @@ class TestHelpers:
 
 
 class TestRepositoryDetection:
+    @pytest.mark.parametrize(
+        ("name", "methods", "has_implementation", "expected"),
+        [
+            ("ActionTokenHandler", ["getId", "getTokenClass"], True, False),
+            ("ClientFactory", ["getConfig", "createClient"], True, False),
+            ("SessionProvider", ["findById", "savepoint"], True, False),
+            ("PreferencesEditor", ["getConfig", "save"], True, False),
+            ("ReportFormatter", [], False, False),
+            ("RepostHandler", [], False, False),
+            ("REPORT", [], False, False),
+            ("UserRepository", ["findById", "save"], True, True),
+            ("SQLRepository", [], False, True),
+            ("user_repo", [], False, True),
+            ("DataStore", ["find_by_id", "save"], True, True),
+        ],
+    )
+    def test_requires_repository_name_or_persistence_methods(
+        self, name: str, methods: list[str], has_implementation: bool, expected: bool,
+    ) -> None:
+        interface = f"proj::class/{name}"
+        nodes = [_make_class(interface, name, is_interface=True)]
+        edges = []
+        for method in methods:
+            method_fqn = f"proj::func/{name}.{method}"
+            nodes.append(_make_method(method_fqn, method))
+            edges.append(EdgeData(interface, method_fqn, "HAS_METHOD"))
+        if has_implementation:
+            implementation = f"{name}Impl"
+            implementation_fqn = f"proj::class/{implementation}"
+            nodes.append(_make_class(implementation_fqn, implementation))
+            edges.append(EdgeData(implementation_fqn, interface, "IMPLEMENTS"))
+
+        ctx = _make_context(l3_nodes=nodes, l3_edges=edges)
+        result = DesignPatternPlugin().detect_design_patterns(ctx)
+        assert result is not None
+        repositories = [node for node in result.nodes if node.properties["type"] == "repository"]
+        assert bool(repositories) is expected
+
     def test_detects_abstract_repository(self) -> None:
         """Abstract class with Repository name → detected."""
         ctx = _make_context(

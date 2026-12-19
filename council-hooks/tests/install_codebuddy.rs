@@ -158,7 +158,7 @@ fn codebuddy_hands_over_last_of_the_hooks_that_refuse_a_call() {
         before_a_call(&world, &settings),
         ["context", "kb-gate", "recall-trigger", "deliver-to-agent"]
     );
-    let council = "^mcp__ai-council__(list_knowledge|get_knowledge|brief_me_on|list_conventions|ask_question)$";
+    let council = "^mcp__ai-council__[A-Za-z0-9_]+$";
     for (event, matcher, hook) in [
         ("PreToolUse", Some("^(Bash|Read|Write|Edit)$"), "kb-gate"),
         ("PreToolUse", Some("^(Bash|Write|Edit)$"), "recall-trigger"),

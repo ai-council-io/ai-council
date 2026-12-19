@@ -2,14 +2,10 @@
 
 ## What lives here, and what deliberately does not
 
-These nodes are a CACHE of an answer git can always re-derive. They are not the branch dimension:
-``:Branch`` carries what the product reads, and nothing here is on a read path. Two consequences
-are load-bearing rather than tidy:
+These nodes cache answers git can always re-derive. Two lifecycle rules matter:
 
-* **They are not ``:Entity``.** Every governed reader — knowledge visibility, the conventions
-  binding engine, the purge sweep, the export — walks ``:Entity``. A cache joining that label
-  would appear in answers about the project's code, and the guard over managed labels (ADR-078)
-  would have to grow a case for a node that is not knowledge.
+* **Cache eviction includes relationships.** Cache nodes carry ``:Entity`` for project-wide
+  maintenance (ADR-180), so existing records can have links from knowledge or tickets.
 * **They never touch ``:Branch``.** A pass that dies mid-way must leave the branch graph exactly
   as it was; only the cache carries partial work. Writing a parent onto ``:Branch`` as soon as it
   is inferred would put a half-repaired map — chains not yet checked for loops (ADR-104) — in
@@ -133,14 +129,14 @@ DROP_STALE_INFERENCE = """
 // branch-inference:drop-stale
 MATCH (r:BranchInference {project_id: $project_id, repo_id: $repo_id})
 WHERE NOT r.name IN $names
-DELETE r
+DETACH DELETE r
 RETURN count(r) AS dropped
 """
 
 DROP_FOREIGN_INFERENCE = """
 // branch-inference:drop-foreign
 MATCH (r:BranchInference {project_id: $project_id, repo_id: $repo_id})
-DELETE r
+DETACH DELETE r
 RETURN count(r) AS dropped
 """
 

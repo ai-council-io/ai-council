@@ -184,9 +184,7 @@ def _part(file: KnowledgeFile) -> FilePart:
 
 
 def _head(header: EntryHeader) -> EntryHead:
-    """The header text as the model typed it, decoded once like every typed field (AF-229)."""
-    return EntryHead(lead=from_xml(header.lead), about=from_xml(header.about), refs=from_xml(header.refs),
-                     also=from_xml(header.also))
+    return EntryHead(lead=header.lead, about=header.about, refs=header.refs, also=header.also)
 
 
 def _sent_by_the_bridge() -> Mapping[str, Any] | None:
@@ -304,13 +302,10 @@ async def _update(client: AsyncHTTPClient, call: _Call, target: UpdateTarget) ->
 
 
 def _update_data(header: EntryHeader, body: str) -> dict[str, object]:
-    """The update's fields. The body as assembled; only the typed fields are decoded.
-
-    No ``expected_content_hash`` here: ``kt._send_update`` chooses it (``read_versions``).
-    """
+    """The update's fields, with the version guard supplied by ``kt._send_update``."""
     data: dict[str, object] = {"content": body}
     if header.title:
-        data["title"] = from_xml(header.title)
+        data["title"] = header.title
     if header.tags is not None:
         data["tags"] = [from_xml(t) for t in header.tags]
     if header.affected_patterns is not None:
@@ -393,13 +388,13 @@ class _Entry:
 
     @classmethod
     def typed(cls, header: EntryHeader) -> _Entry:
-        return cls(entry_type=header.type, title=from_xml(header.title), fmt="markdown",
+        return cls(entry_type=header.type, title=header.title, fmt="markdown",
                    tags=[from_xml(t) for t in header.tags or []],
                    patterns=[from_xml(p) for p in header.affected_patterns or []])
 
     def overlaid_by(self, header: EntryHeader) -> _Entry:
         return _Entry(
-            entry_type=self.entry_type, title=from_xml(header.title) or self.title, fmt=self.fmt,
+            entry_type=self.entry_type, title=header.title or self.title, fmt=self.fmt,
             tags=[from_xml(t) for t in header.tags] if header.tags is not None else self.tags,
             patterns=([from_xml(p) for p in header.affected_patterns]
                       if header.affected_patterns is not None else self.patterns),

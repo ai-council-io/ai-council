@@ -14,8 +14,10 @@ from ai_council_proto.ai_council.state.v1 import (
 )
 from ai_council_shared.graph_labels import CODE_PACKAGE_MARKER, project_scope_match
 from ai_council_shared.grpc_client import close_channel_safely, create_stub
+from ai_council_shared.quality_labels import CYCLIC_DEPENDENCY_FINDINGS
 
 from graph_service.domain import file_scope
+from graph_service.domain.analysis_currency import finding_analysis, finding_heads
 from graph_service.domain.fqn import extract_display_name
 from graph_service.queries.helpers import (
     float_or_none,
@@ -347,9 +349,28 @@ GET_FINDINGS_CYPHER = (
     "coalesce(f.title, '') AS title, "
     "CASE WHEN f.project_id = $pid THEN 'base' ELSE 'branch' END AS origin, "
     "f.project_id AS origin_scope, "
-    "f.file_path AS file_path, f.line AS line "
+    "f.file_path AS file_path, f.line AS line, "
+    "f.revision AS revision, f.analyzed_at AS analyzed_at, f.scan_unit AS scan_unit "
     "ORDER BY f.severity, f.file_path"
 )
+
+
+def _finding_item(row: dict[str, Any], heads: dict[str, dict[str, str]]) -> dict[str, Any]:
+    return {
+        "source": str(row.get("source") or ""),
+        "origin": str(row.get("origin") or "base"),
+        # Keep the scope as an opaque identity, since two repositories can have the same branch name.
+        "origin_scope": str(row.get("origin_scope") or ""),
+        "rule_id": row.get("rule_id"),
+        "rule_name": row.get("rule_name"),
+        "severity": str(row.get("severity") or ""),
+        "category": row.get("category"),
+        "message": row.get("message"),
+        "title": str(row.get("title") or ""),
+        "file_path": row.get("file_path"),
+        "line": int_or_none(row.get("line")),
+        **finding_analysis(row, heads),
+    }
 
 
 async def get_findings(
@@ -371,42 +392,14 @@ async def get_findings(
     rows = await repo.query(
         GET_FINDINGS_CYPHER, pid=project_id, pids=_scopes(project_id, scopes),
     )
+    heads = await finding_heads(repo, rows)
     findings: list[dict[str, Any]] = []
     by_source: dict[str, int] = {}
     by_severity: dict[str, int] = {}
     for row in rows:
-        source = str(row.get("source") or "")
-        severity = str(row.get("severity") or "")
-        findings.append({
-            "source": source,
-            "origin": str(row.get("origin") or "base"),
-            # WHICH line, not merely base-or-branch. Two repositories of one
-            # project routinely both call a branch `main`, so a branch with no
-            # repository named binds to every repository carrying it — and
-            # without this the two arrive as one population under one word,
-            # which is the defect `origin` exists to prevent, one level down.
-            # Raised by the peer session `ai-council-2d`. The scope is carried
-            # verbatim rather than parsed back into a repository id: an overlay
-            # key is not a path, and every reverse-parse of one eventually reads
-            # one segment for another.
-            #
-            # So it DISTINGUISHES rows and does not IDENTIFY them for a person: a
-            # reader sees two overlay keys and cannot tell which is their
-            # repository. Whoever renders this will want to fix that, and the fix
-            # that suggests itself is the reverse-parse refused above — resolve the
-            # repository through the graph instead, never out of the key.
-            "origin_scope": str(row.get("origin_scope") or ""),
-            "rule_id": row.get("rule_id"),
-            "rule_name": row.get("rule_name"),
-            "severity": severity,
-            "category": row.get("category"),
-            "message": row.get("message"),
-            # Empty, never None: a reader branches on "has a title", and a JSON
-            # null would be a second spelling of the same absence.
-            "title": str(row.get("title") or ""),
-            "file_path": row.get("file_path"),
-            "line": int_or_none(row.get("line")),
-        })
+        finding = _finding_item(row, heads)
+        findings.append(finding)
+        source, severity = finding["source"], finding["severity"]
         by_source[source] = by_source.get(source, 0) + 1
         by_severity[severity] = by_severity.get(severity, 0) + 1
     return {
@@ -713,19 +706,10 @@ def _scopes(project_id: str, scopes: Sequence[str] | None) -> list[str]:
 
 
 def _branch_note(project_id: str, scopes: Sequence[str] | None) -> dict[str, Any]:
-    """What the answer says about the LINE it was asked from.
+    """Report the scopes consulted, including when a branch read fell back to the base.
 
-    Two states end in rows that all read `origin: base`, and they mean opposite
-    things to a reader:
-
-        the branch is known and its overlay holds nothing  -> nothing differs there
-        the branch is unknown to the graph, base returned   -> nobody looked
-
-    `origin` alone cannot separate them, so the envelope carries the scopes that
-    were actually consulted. It travels WITH the rows rather than in a log,
-    because a message the render never prints is a third state collapsed into the
-    first — the defect `origin` closes one level up. Raised by the peer session
-    `ai-council-2d`, whose question was not "is it reported" but "where".
+    An omitted scope requests the base. A scope containing only the project id
+    means branch resolution failed. A known overlay may hold zero findings.
     """
     overlays = [s for s in (scopes or []) if s != project_id]
     return {
@@ -737,6 +721,7 @@ def _branch_note(project_id: str, scopes: Sequence[str] | None) -> dict[str, Any
         # `test_the_two_branch_fields_cannot_disagree`, which is the only thing
         # separating "derived" from "computed the same way twice".
         "branch_scoped": bool(overlays),
+        "branch_status": "overlay" if overlays else ("unresolved" if scopes else "base"),
     }
 
 
@@ -1146,8 +1131,9 @@ def _parse_fitness_rows(
         ff_status = str(row.get("ff_status") or "not_measured")
         current = row.get("current_value")
         offenders = row.get("offenders")
+        name = row.get("name", "")
         functions.append({
-            "name": row.get("name", ""),
+            "name": CYCLIC_DEPENDENCY_FINDINGS if name == "No cyclic dependencies" else name,
             "quality_attribute": row.get("quality_attribute", ""),
             "threshold": str(row.get("threshold", "")),
             "current_value": None if current is None else str(current),

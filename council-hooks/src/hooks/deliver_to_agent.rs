@@ -161,18 +161,20 @@ fn now() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-/// Steps 2 and 3: the queue added to the rulebook, owed, and refused.
+/// Steps 2 and 3: a page of the rulebook beside the call, the queue owed and refused.
 fn hand_over(call: &Call, rulebook: Option<Rulebook>, lost: Option<&'static str>) {
     let claimed = drain::drain(&call.queue);
     if let Some(claimed) = &claimed {
         claimed.log.iter().for_each(|line| call.log.step(line));
     }
-    let (payload, parts) = gathered(rulebook.as_ref(), claimed.as_ref());
+    let page = rulebook
+        .as_ref()
+        .filter(|book| book.paged)
+        .and_then(|book| handed_beside(call, book));
+    let whole = rulebook.as_ref().filter(|book| !book.paged);
+    let (payload, parts) = gathered(whole, claimed.as_ref());
     if payload.is_empty() {
-        if let Some(lost) = lost {
-            emit(call, &Reply::said(String::new(), lost));
-        }
-        return;
+        return only_beside(call, page, lost);
     }
     let receipts = claimed
         .as_ref()
@@ -180,10 +182,76 @@ fn hand_over(call: &Call, rulebook: Option<Rulebook>, lost: Option<&'static str>
     let sent = Sent {
         payload: &payload,
         parts: &parts,
-        rulebook: rulebook.as_ref(),
+        rulebook: whole,
         receipts: &receipts,
+        page: page.as_deref(),
     };
     refuse(call, claimed, &sent, lost);
+}
+
+/// Nothing is refused: a page beside the call is the whole answer (or the correction of a lost
+/// delivery, when there is no page).
+fn only_beside(call: &Call, page: Option<String>, lost: Option<&'static str>) {
+    if let Some(text) = page {
+        let said = delivered_line(&text, lost);
+        emit(
+            call,
+            &Reply {
+                context: text,
+                said: Some(said),
+                refusal: None,
+                hold: None,
+            },
+        );
+    } else if let Some(lost) = lost {
+        emit(call, &Reply::said(String::new(), lost));
+    }
+}
+
+/// A page handed over BESIDE the call (`Reply::context` → the client's `additionalContext`), its
+/// books written now: the page advances, or the last page writes the marker and the journal. No debt
+/// is opened — the text is never a refusal, so nothing in the agent's record could confirm it. The
+/// channel itself is measured (`knowledge/note/2e07764e…`: Codex delivers `additionalContext` to the
+/// model even where a refusal inside an `exec` cell is lost).
+fn handed_beside(call: &Call, book: &Rulebook) -> Option<String> {
+    let Some(owed) = owed_now(&call.agent_dir) else {
+        call.log
+            .step("rulebook: no place to book the page — not delivered this call");
+        return None;
+    };
+    let marker = drain::RulebookDebt {
+        marker: &book.marker,
+        versions: book.versions.as_deref(),
+        next_page: book.next_page.clone(),
+    };
+    drain::open_debt(&owed, &call.window, None, Some(marker));
+    let how = "delivered beside the call (additionalContext)";
+    let lines = owed::commit(&owed, &owed_places(call), how, now(), false);
+    lines.iter().for_each(|line| call.log.step(line));
+    let text = format!(
+        "Project rulebook: {}. The rest arrives with later calls.\n\n{}",
+        book.parts,
+        book.payload()
+    );
+    call.log.step(&format!(
+        "HANDING OVER: session={} page={}bytes beside the call",
+        call.event.session_id,
+        text.len()
+    ));
+    Some(text)
+}
+
+/// The line the person sees for a page that blocked nothing.
+fn delivered_line(text: &str, lost: Option<&str>) -> String {
+    let said = format!(
+        "AI Council: sent the project rulebook beside the call ({} chars, off-screen) — no call was blocked.",
+        text.chars().count()
+    );
+    [lost.unwrap_or(""), said.as_str()]
+        .into_iter()
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The payload — the rulebook, then each item — and its parts in words (`PARTS`).
@@ -209,11 +277,12 @@ struct Sent<'a> {
     parts: &'a str,
     rulebook: Option<&'a Rulebook>,
     receipts: &'a str,
+    /// A page that rides BESIDE this refusal, in `additionalContext`.
+    page: Option<&'a str>,
 }
 
 fn refuse(call: &Call, claimed: Option<Claimed>, sent: &Sent, lost: Option<&str>) {
     log_handing_over(call, sent);
-    let (owed, booked_now) = open_debt(call, claimed, sent.rulebook);
     let program = std::env::current_exe()
         .map(|p| p.display().to_string())
         .unwrap_or_default();
@@ -224,6 +293,7 @@ fn refuse(call: &Call, claimed: Option<Claimed>, sent: &Sent, lost: Option<&str>
         rulebook_project: sent.rulebook.map_or("", |r| r.project.as_str()),
         hook_self: &program,
     };
+    let (owed, booked_now) = open_debt(call, claimed, &handover, sent.rulebook);
     let Some(reason) = drain::reason(&handover) else {
         return;
     };
@@ -231,14 +301,14 @@ fn refuse(call: &Call, claimed: Option<Claimed>, sent: &Sent, lost: Option<&str>
     emit(
         call,
         &Reply {
-            context: String::new(),
+            context: sent.page.unwrap_or("").to_owned(),
             said: Some(said),
             refusal: Some(reason),
             hold: None,
         },
     );
     if let (Some(owed), true) = (owed, booked_now) {
-        let lines = owed::commit(&owed, &owed_places(call), BOOKED_AT_THE_PRINT, now());
+        let lines = owed::commit(&owed, &owed_places(call), BOOKED_AT_THE_PRINT, now(), false);
         lines.iter().for_each(|line| call.log.step(line));
     }
 }
@@ -261,6 +331,7 @@ fn log_handing_over(call: &Call, sent: &Sent) {
 fn open_debt(
     call: &Call,
     claimed: Option<Claimed>,
+    handover: &Handover,
     rulebook: Option<&Rulebook>,
 ) -> (Option<PathBuf>, bool) {
     let call_id = &call.event.reader.call_id;
@@ -278,8 +349,22 @@ fn open_debt(
             next_page: r.next_page.clone(),
         });
         drain::open_debt(owed, &call.window, claimed, marker);
+        remember_words(call, owed, handover);
     }
     (owed, booked_now)
+}
+
+/// The debt's evidence for the witness that reads the reader's own words instead of a call id the
+/// client never writes (Codex 0.177.1 names a refusal's result by ANOTHER call, `wait`): the
+/// refusal's first line, and the record's size before it was printed. Read by
+/// `refusal::words_witness`, which looks only at what the record gained after this point.
+fn remember_words(call: &Call, owed: &Path, handover: &Handover) {
+    let _ = std::fs::write(
+        owed.join(crate::refusal::SENTENCE),
+        drain::sentence(handover),
+    );
+    let at = std::fs::metadata(&call.transcript).map_or(0, |m| m.len());
+    let _ = std::fs::write(owed.join(crate::refusal::TRANSCRIPT_AT), at.to_string());
 }
 
 /// `mktemp -d "$AGENT_DIR/owed-now.XXXXXX"`.

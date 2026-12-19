@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type Ref } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
@@ -6,7 +6,8 @@ import { Separator } from '@/components/ui/separator'
 import { LoadingSpinner } from '@/components/common/LoadingSpinner'
 import { Markdown } from '@/components/common/Markdown'
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip'
-import { X, Pencil, Trash2, Link2, RotateCcw } from 'lucide-react'
+import { ArrowLeft, X, Pencil, Trash2, Link2, RotateCcw } from 'lucide-react'
+import { extractApiError } from '@/lib/api-errors'
 import { AuthorBadges } from '@/components/common/AuthorBadges'
 import { ConventionForm, type ConventionFormValues } from './ConventionForm'
 import { parseGlobs } from '../lib/path-globs'
@@ -22,6 +23,7 @@ import { isDeleted } from '../lib/filter-conventions'
 import { BindsNothingBadge, BindsNothingNotice } from './BindsNothingNotice'
 import { ContractIssueBadge, ContractIssueNotice } from './ContractIssueNotice'
 import { AudienceBadge, AudienceNotice } from './AudienceNotice'
+import { ConventionSeverityBadge } from './ConventionSeverityBadge'
 import type { ConventionItem, ConventionUpdateInput } from '../api/use-conventions'
 
 /**
@@ -31,15 +33,12 @@ import type { ConventionItem, ConventionUpdateInput } from '../api/use-conventio
  */
 export type SaveOutcome = { ok: true } | { ok: false; conflict: boolean; reason: string }
 
-const SEVERITY_COLORS: Record<string, string> = {
-  must: 'bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/30',
-  should: 'bg-yellow-500/10 text-yellow-600 dark:text-yellow-400 border-yellow-500/30',
-  note: 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30',
-}
-
 interface ConventionDetailPanelProps {
   detail: ConventionItem | undefined
   isLoading: boolean
+  error?: unknown
+  onRetry?: () => void
+  focusRef?: Ref<HTMLDivElement>
   editing: boolean
   isSaving: boolean
   onClose: () => void
@@ -63,46 +62,59 @@ interface ConventionDetailPanelProps {
  * Same pattern as the Knowledge DetailPanel: view and edit modes live in one
  * location; the user never loses list context.
  */
-export function ConventionDetailPanel({
-  detail,
-  isLoading,
-  editing,
-  isSaving,
-  onClose,
-  onStartEdit,
-  onCancelEdit,
-  onSave,
-  onDelete,
-  onRestore,
-  deletedByName,
-  successorName,
-  onOpenSuccessor,
-}: ConventionDetailPanelProps) {
-  if (isLoading) {
-    return (
-      <Card className="h-full">
-        <CardContent className="flex h-full items-center justify-center py-16">
-          <LoadingSpinner />
-        </CardContent>
-      </Card>
-    )
+export function ConventionDetailPanel({ focusRef, ...props }: ConventionDetailPanelProps) {
+  return (
+    <div ref={focusRef} tabIndex={-1} className="flex h-full min-h-0 flex-col gap-2">
+      <Button variant="ghost" size="sm" onClick={props.onClose} aria-label="Back to conventions"
+        data-list-back className="h-10 shrink-0 self-start lg:hidden">
+        <ArrowLeft className="h-4 w-4" /> Conventions
+      </Button>
+      <div className="min-h-0 flex-1">
+        <ConventionDetail {...props} />
+      </div>
+    </div>
+  )
+}
+
+function ConventionDetail(props: ConventionDetailPanelProps) {
+  const { detail, isLoading, error, onClose, onRetry } = props
+  if (isLoading || !detail) {
+    return <DetailState loading={isLoading} error={error} onClose={onClose} onRetry={onRetry} />
   }
 
-  if (!detail) return null
-
-  return editing ? (
-    <EditMode key={detail.fqn} detail={detail} isSaving={isSaving} onCancel={onCancelEdit} onSave={onSave} />
+  return props.editing ? (
+    <EditMode key={detail.fqn} detail={detail} isSaving={props.isSaving} onCancel={props.onCancelEdit} onSave={props.onSave} />
   ) : (
     <ViewMode
       detail={detail}
       onClose={onClose}
-      onEdit={onStartEdit}
-      onDelete={onDelete}
-      onRestore={onRestore}
-      deletedByName={deletedByName}
-      successorName={successorName}
-      onOpenSuccessor={onOpenSuccessor}
+      onEdit={props.onStartEdit}
+      onDelete={props.onDelete}
+      onRestore={props.onRestore}
+      deletedByName={props.deletedByName}
+      successorName={props.successorName}
+      onOpenSuccessor={props.onOpenSuccessor}
     />
+  )
+}
+
+function DetailState({ loading, error, onClose, onRetry }: {
+  loading: boolean
+  error: unknown
+  onClose: () => void
+  onRetry?: () => void
+}) {
+  return (
+    <Card className="h-full overflow-y-auto p-4">
+      <Button variant="ghost" size="sm" aria-label="Close panel" onClick={onClose}
+        className="ml-auto hidden lg:flex"><X className="h-4 w-4" /></Button>
+      {loading ? <LoadingSpinner /> : (
+        <div className="space-y-3">
+          <p role="alert">{extractApiError(error, 'Convention could not be loaded.')}</p>
+          {onRetry && <Button variant="outline" onClick={onRetry}>Retry</Button>}
+        </div>
+      )}
+    </Card>
   )
 }
 
@@ -129,14 +141,12 @@ function ViewMode({
   const boundEntities = c.bound_entities ?? []
 
   return (
-    <Card className="flex h-full flex-col overflow-hidden">
+    <Card className="h-full min-w-0 overflow-y-auto [overflow-wrap:anywhere]" data-testid="convention-detail-scroll">
       <CardHeader className="shrink-0 pb-3">
         <div className="flex items-start justify-between gap-2">
           <div className="space-y-2 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <Badge className={SEVERITY_COLORS[c.severity] ?? SEVERITY_COLORS.note}>
-                {c.severity}
-              </Badge>
+              <ConventionSeverityBadge severity={c.severity} />
               <Badge variant="outline">{c.category}</Badge>
               {c.scope === 'project' && <Badge variant="secondary">project-wide</Badge>}
               <AudienceBadge audience={c.audience ?? 'authoring'} />
@@ -244,7 +254,7 @@ function ViewMode({
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-8 w-8 p-0"
+                  className="hidden h-8 w-8 p-0 lg:inline-flex"
                   onClick={onClose}
                   aria-label="Close panel"
                 >
@@ -259,7 +269,7 @@ function ViewMode({
 
       <Separator className="shrink-0" />
 
-      <CardContent className="min-h-0 flex-1 overflow-y-auto pt-4 space-y-4">
+      <CardContent className="space-y-4 pt-4">
         <div className="rounded-md border p-4">
           <Markdown
             content={c.description.replace(/(?<!\n)\n(?!\n)/g, '\n\n')}

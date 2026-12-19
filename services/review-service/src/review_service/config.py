@@ -1,20 +1,20 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from ai_council_shared.config import BaseServiceSettings
 
 
 class Settings(BaseServiceSettings):
     """review-service configuration.
 
-    The service is STATELESS: review state lives in the branch overlay, written
-    and read through graph-service. There is no database here and no store of
-    its own, deliberately — a second answer to "is this line still alive" is the
-    defect `_drop_overlays_of_vanished` already answers once (D3's shape).
+    Review findings live in the branch overlay. Branch run receipts have a local journal.
     """
 
     service_name: str = "review-service"
     grpc_port: int = 50064
     http_port: int = 8014
+    run_journal_path: Path = Path("/var/lib/review-service/runs.sqlite3")
 
     # graph-service holds the branch overlay: the review state, the unit ledger
     # and the findings all live there as overlay nodes.

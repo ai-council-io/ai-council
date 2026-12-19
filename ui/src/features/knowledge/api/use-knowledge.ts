@@ -123,21 +123,11 @@ export function useKnowledgePages(projectId: string | undefined, q: KnowledgeLis
     staleTime: 30_000,
   })
   const pages = query.data?.pages
-  const entries = useMemo(() => {
-    if (!pages) return NO_ENTRIES
-    const seen = new Set<string>()
-    const out: KnowledgeItem[] = []
-    for (const page of pages) {
-      for (const entry of page.entries) {
-        if (seen.has(entry.fqn)) continue
-        seen.add(entry.fqn)
-        out.push(entry)
-      }
-    }
-    return out
-  }, [pages])
+  const entries = useMemo(() => collectEntries(pages), [pages])
   return {
     first: pages?.[0],
+    firstPageError: pages ? null : query.error,
+    retry: query.refetch,
     entries,
     isLoading: query.isLoading,
     /** The rows shown belong to the previous search; the new answer is on its way. */
@@ -146,6 +136,20 @@ export function useKnowledgePages(projectId: string | undefined, q: KnowledgeLis
     isLoadingMore: query.isFetchingNextPage,
     loadMore: query.fetchNextPage,
   }
+}
+
+function collectEntries(pages: KnowledgeListResponse[] | undefined): KnowledgeItem[] {
+  if (!pages) return NO_ENTRIES
+  const seen = new Set<string>()
+  const entries: KnowledgeItem[] = []
+  for (const page of pages) {
+    for (const entry of page.entries) {
+      if (seen.has(entry.fqn)) continue
+      seen.add(entry.fqn)
+      entries.push(entry)
+    }
+  }
+  return entries
 }
 
 /**

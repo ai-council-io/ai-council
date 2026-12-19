@@ -29,10 +29,16 @@ private range, and a bare "refused" leaves them guessing.
 
 from __future__ import annotations
 
+import asyncio
+import socket
+from threading import Event
+
 import pytest
+from ai_council_shared import outbound_url
 from ai_council_shared.outbound_url import (
     METADATA_ADDRESSES,
     OutboundUrlRefusedError,
+    OutboundUrlUnresolvedError,
     assert_fetchable,
     check_outbound_url,
 )
@@ -223,3 +229,121 @@ def test_assert_fetchable_raises_with_a_reason_an_admin_can_act_on() -> None:
 
 def test_assert_fetchable_is_quiet_when_the_url_is_fine() -> None:
     assert_fetchable("https://gitlab.example.com/api/v4", resolver=PUBLIC)
+
+
+@pytest.mark.asyncio
+async def test_resolved_addresses_come_from_the_single_checked_answer() -> None:
+    lookups: list[str] = []
+
+    def resolve(host: str) -> list[str]:
+        lookups.append(host)
+        if len(lookups) > 1:
+            return ["192.0.2.1"]
+        return ["2606:4700:4700:0:0:0:0:1111", "8.8.8.8", "2606:4700:4700::1111"]
+
+    addresses = await outbound_url.resolve_outbound_url(
+        "https://forge.example.test:8443", allowed_internal=(), resolver=resolve,
+    )
+
+    assert lookups == ["forge.example.test"]
+    assert [(ip.version, str(ip)) for ip in addresses] == [
+        (6, "2606:4700:4700::1111"), (4, "8.8.8.8"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_operator_can_allow_both_families_of_internal_addresses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("AI_COUNCIL_OUTBOUND_ALLOWED_INTERNAL", "10.0.0.0/8,fc00::/7")
+    addresses = await outbound_url.resolve_outbound_url(
+        "https://forge.internal.test",
+        resolver=lambda _host: ["10.1.2.3", "fd12::1", "::ffff:10.1.2.3"],
+    )
+    assert [str(ip) for ip in addresses] == ["10.1.2.3", "fd12::1", "::ffff:a01:203"]
+
+
+@pytest.mark.asyncio
+async def test_system_lookup_preserves_the_scope_of_an_allowed_ipv6_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def getaddrinfo(host: str, port: None) -> list[tuple[int, int, int, str, tuple[str, int, int, int]]]:
+        assert (host, port) == ("forge.internal.test", None)
+        return [(socket.AF_INET6, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("fe80::1", 0, 0, 3))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    addresses = await outbound_url.resolve_outbound_url(
+        "https://forge.internal.test", allowed_internal=("forge.internal.test",),
+    )
+    assert [str(ip) for ip in addresses] == ["fe80::1%3"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        ([], "no addresses"),
+        (["8.8.8.8", "invalid"], "unusable address"),
+        (["8.8.8.8", "fd12::1"], "internal address"),
+        (["8.8.8.8", "::ffff:10.1.2.3"], "internal address"),
+    ],
+)
+async def test_an_incomplete_or_disallowed_answer_yields_no_addresses(
+    answer: list[str], reason: str,
+) -> None:
+    with pytest.raises(OutboundUrlRefusedError, match=reason) as caught:
+        await outbound_url.resolve_outbound_url(
+            "https://forge.example.test", allowed_internal=(), resolver=lambda _host: answer,
+        )
+    assert type(caught.value) is OutboundUrlRefusedError
+
+
+@pytest.mark.parametrize(
+    "answer", [*sorted(METADATA_ADDRESSES), "::ffff:169.254.169.254", "fd00:ec2::254%2"],
+)
+def test_metadata_is_refused_even_when_every_range_is_allowed(answer: str) -> None:
+    with pytest.raises(OutboundUrlRefusedError, match="metadata"):
+        assert_fetchable(
+            "https://forge.example.test",
+            allowed_internal=("0.0.0.0/0", "::/0"),
+            resolver=lambda _host: ["8.8.8.8", answer],
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("code", "error"),
+    [(socket.EAI_AGAIN, OutboundUrlUnresolvedError), (socket.EAI_NONAME, OutboundUrlRefusedError)],
+)
+async def test_resolving_preserves_the_error_type(
+    code: int, error: type[OutboundUrlRefusedError],
+) -> None:
+    def resolve(_host: str) -> list[str]:
+        raise socket.gaierror(code, "controlled DNS error")
+
+    with pytest.raises(error) as caught:
+        await outbound_url.resolve_outbound_url("https://forge.example.test", resolver=resolve)
+    assert type(caught.value) is error
+
+
+@pytest.mark.asyncio
+async def test_async_dns_wait_expires_while_the_resolver_is_still_running() -> None:
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    release = Event()
+
+    def resolve(_host: str) -> list[str]:
+        loop.call_soon_threadsafe(started.set)
+        if not release.wait(5):
+            pytest.fail("the resolver blocked the event loop")
+        return ["8.8.8.8"]
+
+    task = asyncio.create_task(outbound_url.resolve_outbound_url(
+        "https://forge.example.test", resolver=resolve, timeout=0.5,
+    ))
+    try:
+        with pytest.raises(OutboundUrlUnresolvedError, match="timed out"):
+            await asyncio.wait_for(task, timeout=2)
+        assert started.is_set(), "the test must reach the resolver before timing out"
+    finally:
+        release.set()

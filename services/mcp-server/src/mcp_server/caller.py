@@ -27,7 +27,12 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-from ai_council_shared.mcp_config import SESSION_ID_HEADER, SESSION_SOURCE_HEADER, TREE_HEADER
+from ai_council_shared.mcp_config import (
+    BRANCH_HEADER,
+    SESSION_ID_HEADER,
+    SESSION_SOURCE_HEADER,
+    TREE_HEADER,
+)
 
 from mcp_server.incoming import incoming_request
 
@@ -49,6 +54,11 @@ class CallerIdentity:
     #: (`hook_tree_id`). Not necessarily where the session is now: a stdio bridge is spawned once,
     #: so a session that moves to another worktree keeps this value. Empty outside a working tree.
     tree_id: str = ""
+    #: `X-AI-Council-Branch` — the branch git reads in that same tree, measured by the bridge on
+    #: THIS call (`git rev-parse --abbrev-ref HEAD`). The hooks' own reading of the session's tree
+    #: is finer and wins where the gateway has one; this fills the window between a session's start
+    #: and its first file operation, where nothing else has measured anything (defect 09173aad).
+    branch: str = ""
 
 
 def caller_identity() -> CallerIdentity:
@@ -60,6 +70,7 @@ def caller_identity() -> CallerIdentity:
         session_id=_header(request, SESSION_ID_HEADER),
         session_source=_header(request, SESSION_SOURCE_HEADER),
         tree_id=_header(request, TREE_HEADER),
+        branch=_header(request, BRANCH_HEADER),
     )
 
 

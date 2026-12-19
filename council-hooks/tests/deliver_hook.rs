@@ -200,7 +200,10 @@ fn snapshot(world: &World, session: &str) -> BTreeMap<String, String> {
             let name = path.strip_prefix(&base).unwrap().display().to_string();
             if path.is_dir() {
                 stack.push(path);
-            } else if !name.contains("log") && !name.starts_with("owed-now.") {
+            } else if !name.contains("log")
+                && !name.starts_with("owed-now.")
+                && !is_witness_evidence(&name)
+            {
                 let text = std::fs::read_to_string(&path).unwrap_or_default();
                 files.insert(
                     name.clone(),
@@ -210,6 +213,13 @@ fn snapshot(world: &World, session: &str) -> BTreeMap<String, String> {
         }
     }
     files
+}
+
+/// The program's own witness evidence (`refusal::SENTENCE`, `refusal::TRANSCRIPT_AT`): the bash
+/// reference writes no such files, so the two sides' DEBT LAYOUT is compared without them. What they
+/// are for is pinned by `deliver_pages` (a receipt under another call settles the page).
+fn is_witness_evidence(name: &str) -> bool {
+    name.ends_with("/sentence") || name.ends_with("/transcript_at")
 }
 
 /// A file's content with what may differ between the sides taken out: the clock, and the window
@@ -358,6 +368,14 @@ fn a_hand_over_without_a_verdict_holds_the_next_call_then_is_sent_again() {
         "nothing new while the verdict is pending"
     );
     assert_same_turn(&world, &held, "holding");
+    std::fs::File::open(
+        world
+            .session_dir(SIDES[1])
+            .join("owed-delivery/toolu_1/phrase"),
+    )
+    .unwrap()
+    .set_modified(std::time::SystemTime::UNIX_EPOCH)
+    .unwrap();
     let again = world.call("toolu_3");
     let said = read(&again[0], &world, SIDES[0]);
     let corrected = said["said"]

@@ -43,13 +43,17 @@ export function DefectPanel({ projectId, branch, rows, id, fixes }: Readonly<Pan
     <section
       aria-label={`Defect ${id}`}
       data-testid="defect-panel"
-      className="min-w-0 flex-1 rounded-lg border bg-card lg:sticky lg:top-4 lg:max-h-[calc(100dvh-4.5rem)] lg:overflow-y-auto"
+      className="h-full min-w-0 overflow-y-auto rounded-lg border bg-card"
     >
       <BackToDefects onBack={close} />
       {found.state === 'found' ? (
         <DefectDetail projectId={projectId} branch={branch} row={found.row} fixes={fixes.get(found.row.id)} onClose={close} />
       ) : (
-        <NotOnThisLine projectId={projectId} id={id} found={found} />
+        <div>
+          <Button variant="ghost" size="icon" className="ml-auto hidden lg:flex"
+            aria-label="Close the defect" onClick={close}><X className="h-4 w-4" /></Button>
+          <NotOnThisLine projectId={projectId} id={id} found={found} />
+        </div>
       )}
     </section>
   )
@@ -63,6 +67,7 @@ function BackToDefects({ onBack }: Readonly<{ onBack: () => void }>) {
         type="button"
         onClick={onBack}
         aria-label="Back to defects"
+        data-list-back
         className="-ml-1 flex items-center gap-1 rounded-md px-1.5 py-1 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <ArrowLeft aria-hidden="true" className="h-4 w-4" />

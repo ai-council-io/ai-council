@@ -28,7 +28,6 @@ import pytest
 import pytest_asyncio
 from ai_council_shared.agent_job_contract import KNOWLEDGE_REVIEW_TASK_PAIR
 from ai_council_shared.overlays import branch_overlay_key, overlay_project_id
-from graph_service.domain import claim_review_queue
 from graph_service.domain.anchors import BranchAnchor, anchor_entry
 from graph_service.domain.branches import (
     set_branch_parent,
@@ -74,6 +73,7 @@ from graph_service.domain.claim_reviews import (
     REASON_CODE_CHANGED,
     REASON_ENTRY_CHANGED,
     REASON_NEVER_CHECKED,
+    REASON_OLD_BASE,
     REASON_SIMILAR_ENTRY,
     PairSpec,
     RequestSpec,
@@ -179,15 +179,27 @@ async def _request(
     return request_fqn(PID, spec)
 
 
-async def _pair_request(repo: Neo4jRepository, entry: str, other: str, *, raised: datetime = T0) -> str:
+async def _pair_request(
+    repo: Neo4jRepository, entry: str, other: str, *, raised: datetime = T0, line: str = MAIN,
+) -> str:
     """One pending pair task about ``entry`` and ``other``, written by the sweep's own writer."""
     spec = RequestSpec(
-        entry_fqn=entry, line_fqn=MAIN, incarnation="1", entry_hash="h1", code_signature="",
+        entry_fqn=entry, line_fqn=line, incarnation="1", entry_hash="h1", code_signature="",
         reasons=(REASON_SIMILAR_ENTRY,), not_before=raised.isoformat(), task=KNOWLEDGE_REVIEW_TASK_PAIR,
         other_entry_fqn=other, other_entry_hash="h1",
     )
     await _raise(repo, PID, [spec], raised.isoformat())
     return request_fqn(PID, spec)
+
+
+async def _probe(repo: Neo4jRepository, entry: str) -> str:
+    fqn = f"{PID}::claim-review-probe/{entry.rsplit('/', 1)[-1]}"
+    await repo.upsert_node("ClaimReviewProbe", fqn, {
+        "project_id": PID, "entry_fqn": entry, "entry_hash": "h1", "task": "code", "kind": "code_holds",
+        "line_fqn": MAIN, "incarnation": "1", "status": "pending", "reasons": ["calibration"],
+        "not_before": T0.isoformat(), "raised_at": T0.isoformat(),
+    })
+    return fqn
 
 
 async def _lease(
@@ -277,48 +289,42 @@ class TestALeaseTakesOneLine:
         )
         assert held[0]["n"] == 2, "the retried lease took a second batch"
 
-    async def test_a_take_that_lost_the_race_takes_nothing(self, graph: Neo4jRepository) -> None:
-        """Two runs can read the same request as due; the take re-reads it under its lock.
-
-        The read and the take are two steps, so a run that read a request as free may reach the
-        take after another run has taken it. Driven here directly: run-2 takes what run-1 holds.
-        """
-        fqn = await _request(graph, await _entry(graph, "x"))
-        at = T0 + timedelta(hours=1)
-        await _lease(graph, run="run-1", at=at)
-
-        taken = await claim_review_queue._take(
-            graph, [fqn], run_id="run-2", stamp=at.isoformat(), until=(at + LEASE).isoformat(),
-        )
-
-        assert taken == []
-        assert (await _status(graph, fqn))["lease_run"] == "run-1"
-
-    async def test_a_run_that_lost_the_race_takes_the_next_due_requests(
-        self, graph: Neo4jRepository,
-    ) -> None:
-        """KC-2.0: a project's runs start together, read the same requests as due, and one wins the
-        take. The loser chooses again from what is still due instead of leaving its slot empty.
-
-        Driven deterministically: just before run-2 takes what it chose, run-1 leases the same."""
-        for name in "abcdefgh":
+    async def test_a_run_retried_after_wait_cannot_lease_a_second_batch(self, graph: Neo4jRepository) -> None:
+        for name in ("x", "y", "z"):
             await _request(graph, await _entry(graph, name))
         at = T0 + timedelta(hours=1)
-        real_take = claim_review_queue._take
-        raced = False
+        first, retry = await asyncio.gather(
+            _lease(graph, run="same-run", limit=1, at=at, daily=2),
+            _lease(graph, run="same-run", limit=1, at=at, daily=2),
+        )
+        [item] = first.items
+        assert _names(retry) == _names(first)
+        await record_claim_review_outcomes(
+            graph, project_id=PID, run_id=first.run_id, now=at + timedelta(minutes=1),
+            outcomes=[ReviewOutcome(request_fqn=item.request_fqn, kind=OUTCOME_UNREACHED)],
+        )
 
-        async def take_after_run_1(repo: Neo4jRepository, fqns: list[str], **kwargs: Any) -> Any:  # noqa: ANN401
-            nonlocal raced
-            if kwargs.get("run_id") == "run-2" and not raced:
-                raced = True
-                await _lease(graph, run="run-1", limit=4, at=at)
-            return await real_take(repo, fqns, **kwargs)
+        assert not (await _lease(graph, run="same-run", limit=2, at=at + LEASE, daily=2)).items
+        assert len((await _lease(graph, run="new-run", limit=2, at=at + LEASE, daily=2)).items) == 2
 
-        with patch.object(claim_review_queue, "_take", take_after_run_1):
-            second = await _lease(graph, run="run-2", limit=4, at=at)
+    async def test_two_runs_with_one_request_issue_it_once(self, graph: Neo4jRepository) -> None:
+        fqn = await _request(graph, await _entry(graph, "x"))
+        first, second = await asyncio.gather(
+            _lease(graph, run="run-1"), _lease(graph, run="run-2"),
+        )
 
-        first = await _lease(graph, run="run-1", limit=4, at=at)
-        assert raced
+        assert [item.request_fqn for item in first.items + second.items] == [fqn]
+        issuer = first if first.items else second
+        assert (await _status(graph, fqn))["lease_run"] == issuer.run_id
+
+    async def test_two_runs_take_disjoint_batches_when_work_remains(self, graph: Neo4jRepository) -> None:
+        for name in "abcdefgh":
+            await _request(graph, await _entry(graph, name))
+
+        first, second = await asyncio.gather(
+            _lease(graph, run="run-1", limit=4), _lease(graph, run="run-2", limit=4),
+        )
+
         assert len(first.items) == len(second.items) == 4
         assert not {i.request_fqn for i in first.items} & {i.request_fqn for i in second.items}
 
@@ -831,10 +837,11 @@ class TestAnAccountAtItsLimitHoldsTheWholeQueue:
         """An answer proves the account works again — a limit lifted early, or one that held one
         model only: the queue does not sit out a moment the account no longer keeps."""
         now = T0 + timedelta(hours=1)
-        await self._limited(graph, now=now, lifts=(now + timedelta(hours=2)).isoformat())
         answered = await _request(graph, await _entry(graph, "y"))
+        in_flight = await _lease(graph, run="run-2", at=now)
+        assert [item.request_fqn for item in in_flight.items] == [answered]
+        await self._limited(graph, now=now, lifts=(now + timedelta(hours=2)).isoformat())
         later = now + timedelta(minutes=5)
-        await _lease(graph, run="run-2", at=later)
 
         await record_claim_review_outcomes(graph, project_id=PID, run_id="run-2", outcomes=[
             ReviewOutcome(request_fqn=answered, kind=OUTCOME_ANSWERED, answer_json="{}"),
@@ -873,7 +880,10 @@ class TestAnAccountAtItsLimitHoldsTheWholeQueue:
         now = T0 + timedelta(hours=1)
         lifts = now + timedelta(hours=2)
         await self._limited(graph, now=now, lifts=lifts.isoformat())
-        await _request(graph, await _entry(graph, "untouched"))
+        untouched = await _request(graph, await _entry(graph, "untouched"))
+        blocked = await _lease(graph, run="already-dispatched", daily=10, at=now + timedelta(minutes=1))
+        assert not blocked.items
+        assert (await _status(graph, untouched)).get("taken_at") is None
 
         [health] = await knowledge_review_health(graph, now=now + timedelta(minutes=1))
 
@@ -1390,7 +1400,9 @@ class TestTheQueueSaysWhyARequestWaits:
         assert (line.waiting, line.waiting_code, line.waiting_pairs) == (
             panel.waiting, panel.waiting_code, panel.waiting_pairs,
         )
-        assert (panel.taken_today_code, panel.taken_today_pairs) == (3, 1), "the code tasks go first, then a pair"
+        take_pairs = sum(item.task == KNOWLEDGE_REVIEW_TASK_PAIR for item in lease.items)
+        assert 0 < take_pairs < len(lease.items)
+        assert (panel.taken_today_code, panel.taken_today_pairs) == (len(lease.items) - take_pairs, take_pairs)
         assert (line.taken_today_code, line.taken_today_pairs, line.probes_today) == (
             panel.taken_today_code, panel.taken_today_pairs, panel.probes_today,
         )
@@ -1408,6 +1420,32 @@ class TestADailyBudgetBoundsWhatTheReviewerIsGiven:
             for i, name in enumerate(("a", "b", "c"))
         ]
 
+    @pytest.mark.parametrize("size", [2, 4])
+    async def test_a_ready_class_on_another_line_keeps_its_share(self, graph: Neo4jRepository, size: int) -> None:
+        whole_line = f"{PID}::branch/{REPO}/whole"
+        await upsert_branch(graph, project_id=PID, repo_id=REPO, name="whole", tip_sha="c-whole")
+        for i in range(12):
+            change = await _entry(graph, f"change-{i}")
+            pair = await _entry(graph, f"pair-{i}")
+            whole = await _entry(graph, f"whole-{i}")
+            await _request(graph, change)
+            later = T0 + timedelta(minutes=1)
+            await _pair_request(graph, pair, change, line=FEAT, raised=later)
+            await _request(graph, whole, line=whole_line, reasons=(REASON_OLD_BASE,), raised=later)
+
+        taken = []
+        for firing in range(10):
+            leases = await asyncio.gather(*(
+                _lease(graph, run=f"run-{firing}-{slot}", limit=size, daily=10) for slot in range(2)
+            ))
+            for lease in leases:
+                taken.extend(_names(lease))
+            if len(taken) >= 10:
+                break
+
+        assert len(taken) == len(set(taken)) == 10
+        assert sorted(name.split("-")[0] for name in taken) == ["change"] * 7 + ["pair"] * 2 + ["whole"]
+
     async def test_a_lease_takes_no_more_than_what_is_left_of_the_day(self, graph: Neo4jRepository) -> None:
         await self._three_due(graph)
 
@@ -1416,6 +1454,100 @@ class TestADailyBudgetBoundsWhatTheReviewerIsGiven:
 
         assert (len(first.items), len(second.items)) == (2, 0)
         assert (first.budget_left, second.budget_left) == (0, 0)
+
+    async def test_the_oldest_place_can_reach_an_unshown_request_beyond_the_class_heads(
+        self, graph: Neo4jRepository,
+    ) -> None:
+        older = T0 - timedelta(days=2)
+        oldest = await _entry(graph, "oldest-request")
+        await _request(graph, oldest, raised=older)
+        for i in range(12):
+            change = await _entry(graph, f"change-{i}")
+            pair = await _entry(graph, f"pair-{i}")
+            fqn = await _request(graph, change)
+            await graph.query("MATCH (r:ClaimReviewRequest {fqn: $fqn}) SET r.delivered = 1", fqn=fqn)
+            await _pair_request(graph, pair, change, line=FEAT)
+
+        taken = []
+        for i in range(10):
+            result = await _lease(graph, run=f"run-{i}", limit=1, daily=10)
+            taken.extend(item.entry_fqn for item in result.items)
+
+        assert len(taken) == 10
+        assert oldest in taken
+
+    @pytest.mark.parametrize("probes_due", [0, 1, 5])
+    async def test_two_competing_leases_share_the_budget_without_reserving_empty_places(
+        self, graph: Neo4jRepository, probes_due: int,
+    ) -> None:
+        for i in range(10):
+            await _request(graph, await _entry(graph, f"ordinary-{i}"))
+        for i in range(probes_due):
+            await _probe(graph, await _entry(graph, f"probe-{i}"))
+
+        ordinary, calibration = await asyncio.gather(
+            _lease(graph, run="ordinary", limit=10, daily=10),
+            _lease(graph, run="calibration", limit=10, daily=10, probes=True),
+        )
+
+        assert len(calibration.items) == min(2, probes_due)
+        assert len(ordinary.items) + len(calibration.items) == 10
+        assert (await spent_today(graph, [PID], day=T0.date().isoformat()))[PID] == 10
+
+    async def test_probes_use_all_available_places_when_ordinary_work_is_quiet(self, graph: Neo4jRepository) -> None:
+        for i in range(5):
+            await _probe(graph, await _entry(graph, f"probe-{i}"))
+        await _request(graph, await _entry(graph, "quiet"), not_before=T0 + timedelta(days=1))
+
+        calibration = await _lease(graph, probes=True, limit=5, daily=5)
+
+        assert len(calibration.items) == 5
+
+    async def test_a_pair_closed_before_handoff_returns_its_place_to_the_same_run(
+        self, graph: Neo4jRepository,
+    ) -> None:
+        a, b, c, d = [await _entry(graph, name) for name in "abcd"]
+        answered = await _pair_request(graph, a, b)
+        first = await _lease(graph, run="first", limit=1)
+        [item] = first.items
+        assert item.request_fqn == answered
+        await record_claim_review_outcomes(
+            graph, project_id=PID, run_id=first.run_id, now=T0 + timedelta(hours=1),
+            outcomes=[ReviewOutcome(
+                request_fqn=answered, kind=OUTCOME_ANSWERED, answer_json='{"relation":"alongside"}',
+                reviewed_hash=item.current_hash, other_reviewed_hash=item.other_entry_hash,
+            )],
+        )
+        duplicate = await _pair_request(graph, b, a, raised=T0 + timedelta(hours=2))
+        new_pair = await _pair_request(graph, c, d, raised=T0 + timedelta(hours=3))
+        for name in ("change-one", "change-two"):
+            await _request(graph, await _entry(graph, name))
+        at = T0 + timedelta(days=1, hours=1)
+
+        assert len((await _lease(graph, run="ordinary", limit=1, daily=2, at=at)).items) == 1
+        replacement = await _lease(graph, run="replacement", limit=1, daily=2, at=at)
+
+        assert [row.request_fqn for row in replacement.items] == [new_pair]
+        assert replacement.closed == 1 and replacement.budget_left == 0
+        assert (await _status(graph, duplicate))["status"] == "obsolete"
+
+    async def test_fractional_probe_share_counts_working_days_only(self, graph: Neo4jRepository) -> None:
+        await _probe(graph, await _entry(graph, "probe"))
+        for i in range(8):
+            await _request(graph, await _entry(graph, f"ordinary-{i}"))
+        for day in (0, 2, 4, 6, 8, 10):
+            at = T0 + timedelta(days=day, hours=1)
+            ordinary, probe = await asyncio.gather(
+                _lease(graph, run=f"ordinary-{day}", daily=1, at=at),
+                _lease(graph, run=f"probe-{day}", daily=1, at=at, probes=True),
+            )
+            if day == 0:
+                # The first day found no worker. Its place comes back and its fraction carries nothing.
+                await record_claim_review_outcomes(
+                    graph, project_id=PID, run_id=ordinary.run_id, now=at + timedelta(minutes=1),
+                    outcomes=[ReviewOutcome(request_fqn=ordinary.items[0].request_fqn, kind=OUTCOME_UNREACHED)],
+                )
+            assert (len(ordinary.items), len(probe.items)) == ((0, 1) if day == 10 else (1, 0))
 
     async def test_the_next_utc_day_has_its_budget_again(self, graph: Neo4jRepository) -> None:
         await self._three_due(graph)

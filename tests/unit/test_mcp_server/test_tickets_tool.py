@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from ai_council_shared.ticket_providers import TICKET_PROVIDER_KEYS
+from mcp_server.writer_line import NO_LINE
 
 #: Every tracker's `source=` tag, as the listing asks for them — read off the one provider
 #: list, so a tracker added there is asked for here without this test restating it.
@@ -18,6 +19,7 @@ _EVERY_SOURCE_TAG = [f"source={key}" for key in sorted(TICKET_PROVIDER_KEYS)]
 
 def _patch(client: MagicMock):
     """Patch resolve_project + get_client on the tickets tool module."""
+    client.get_session_branch = AsyncMock(return_value={"branch": ""})
     return (
         patch("mcp_server.tools.tickets.resolve_project", new=AsyncMock(return_value="pid")),
         patch("mcp_server.tools.tickets.get_client", return_value=client),
@@ -85,7 +87,7 @@ async def test_get_ticket_full_body() -> None:
     with p1, p2:
         result = await get_ticket(external_id="42", project="ai-council")
 
-    client.get_ticket.assert_awaited_once_with("pid", "42")
+    client.get_ticket.assert_awaited_once_with("pid", "42", line=NO_LINE)
     assert "We must throttle the gateway." in result
     assert 'status="In Progress"' in result
     assert "<assignee>alice</assignee>" in result
@@ -175,6 +177,9 @@ async def test_find_tickets_for_unions_and_merges_layers() -> None:
         "entries": [
             {"fqn": "pid::knowledge/note/aaa", "title": "Ticket #42: Add rate limiting to gateway",
              "type": "note", "tags": ["source=redmine", "ticket_id=42"]},
+            {"fqn": "pid::knowledge/note/old", "title": "Ticket #42: Add rate limiting",
+             "type": "note", "tags": ["source=redmine", "ticket_id=42"],
+             "history": {"tickets": [{"number": "42", "secondary": True}]}},
         ],
     })
     p1, p2 = _patch(client)
@@ -194,6 +199,7 @@ async def test_find_tickets_for_unions_and_merges_layers() -> None:
     assert 'ticket_id="42"' in result
     assert 'match="ticket+knowledge"' in result
     assert "pid::knowledge/note/aaa" in result
+    assert "pid::knowledge/note/old" not in result
     # Non-matching ticket 7 is excluded.
     assert 'ticket_id="7"' not in result
     # Distilled notes exist -> no "distillation has not run" warning.
@@ -258,6 +264,50 @@ async def test_find_tickets_for_warns_when_not_distilled() -> None:
     assert 'ticket_id="42"' in result
     assert 'match="ticket"' in result
     assert "has not run" in result
+
+
+@pytest.mark.asyncio
+async def test_a_project_with_no_tickets_never_blames_distillation() -> None:
+    """Defect a8601490: with no tickets at all the answer named distillation as the cause.
+
+    Nothing exists for the distiller to work on, so that sentence sent the reader to a
+    worker with nothing to do and away from the ticket source that is actually absent —
+    the one place where the answer could have been fixed.
+    """
+    from mcp_server.tools.tickets import find_tickets_for
+
+    client = MagicMock()
+    client.list_tickets = AsyncMock(return_value={"tickets": []})
+    client.list_knowledge = AsyncMock(return_value={"entries": []})
+    p1, p2 = _patch(client)
+    with p1, p2:
+        result = await find_tickets_for(query="rate limiting", project="ai-council")
+
+    assert 'scanned_tickets="0"' in result
+    # The cause is the missing source, not a distillation that has never had an input.
+    assert "no ticket source is bound" in result
+    assert "Distillation is not the reason" in result
+    assert "has not run" not in result
+    # The emptiness is stated once: no second "nothing matched" line about tickets.
+    assert "No tickets or notes matched the query" not in result
+
+
+@pytest.mark.asyncio
+async def test_zero_tickets_from_a_named_tracker_names_the_filter() -> None:
+    """The same emptiness, reached through ``source_id`` — the note names what was limited."""
+    from mcp_server.tools.tickets import find_tickets_for
+
+    client = MagicMock()
+    client.list_tickets = AsyncMock(return_value={"tickets": []})
+    client.list_knowledge = AsyncMock(return_value={"entries": []})
+    p1, p2 = _patch(client)
+    with p1, p2:
+        result = await find_tickets_for(
+            query="SAML", project="ai-council", source_id="github",
+        )
+
+    assert 'source_id="github"' in result
+    assert "has not run" not in result
 
 
 @pytest.mark.asyncio

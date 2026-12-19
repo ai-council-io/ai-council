@@ -14,9 +14,7 @@ import { EARLIER_TEXT, projectOf, reviewBadges, reviewMarks, saysEarlierText, ty
  * supersedes — the marks an agent is told, in the page's words. Orange for what to trust less, neutral
  * for the rest.
  *
- * What it does not do: offer anything to press — a mark is read, not judged here (KR-32); draw a block
- * for an entry review found to hold, or when the answer carries no `claim` (a read without a position on
- * the reader's line).
+ * A mark is read, not judged here (KR-32). Each headline stays visible while its explanation can fold.
  */
 export function ReviewMarksNotice({ claim }: { claim: ReviewClaim | null | undefined }) {
   const marks = reviewMarks(claim)
@@ -27,7 +25,7 @@ export function ReviewMarksNotice({ claim }: { claim: ReviewClaim | null | undef
         <MarkRow key={m.id} mark={m} />
       ))}
       {saysEarlierText(claim) && <p className="text-xs text-muted-foreground">{EARLIER_TEXT}</p>}
-      <p className="text-xs text-muted-foreground">Found by knowledge review.</p>
+      <p className="sr-only">Found by knowledge review.</p>
     </div>
   )
 }
@@ -56,12 +54,22 @@ function MarkRow({ mark }: { mark: ReviewMark }) {
           <MarkHead mark={mark} />
         </span>
       </p>
-      {mark.lines.map((line) => (
-        <p key={line} className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">
-          {line}
-        </p>
-      ))}
+      <MarkExplanation lines={mark.lines} />
     </div>
+  )
+}
+
+function MarkExplanation({ lines }: { lines: ReviewMark['lines'] }) {
+  if (!lines.length) return null
+  return (
+    <details className="mt-1">
+      <summary className="w-fit cursor-pointer rounded-sm text-xs font-medium focus-visible:outline-2 focus-visible:outline-ring">
+        Review details
+      </summary>
+      {lines.map((line) => (
+        <p key={line} className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">{line}</p>
+      ))}
+    </details>
   )
 }
 

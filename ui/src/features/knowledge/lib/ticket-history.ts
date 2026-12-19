@@ -13,10 +13,20 @@ export function ticketNumbers(history: TicketHistory | null | undefined): string
   return history.tickets.filter((t) => t.number).map((t) => t.number)
 }
 
-/** "#4412 (updated 2026-09-14), #12" — or null when no ticket is known by number. */
-export function ticketsPhrase(history: TicketHistory): string | null {
+export function ticketsPhrase(history: TicketHistory, withDate = true): string | null {
   const named = history.tickets
     .filter((t) => t.number)
-    .map((t) => `#${t.number}${t.date ? ` (updated ${t.date})` : ''}`)
+    .map((t) => {
+      const facts = [
+        t.status,
+        withDate && t.date && `updated ${t.date}`,
+        t.ticket_newer && 'ticket updated after note',
+        t.secondary && 'not the primary note',
+        t.closed_with_proposed_tag && 'closed ticket still tagged proposed',
+        t.distill_state === 'pending' && 'note refresh pending',
+        t.distill_state === 'stale' && 'ticket unavailable',
+      ].filter(Boolean)
+      return `#${t.number}${facts.length ? ` (${facts.join(', ')})` : ''}`
+    })
   return named.length > 0 ? named.join(', ') : null
 }

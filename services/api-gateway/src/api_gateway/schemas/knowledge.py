@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
+from pathlib import PurePosixPath
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from api_gateway.schemas.contradictions import ContradictionItemSchema
 from api_gateway.schemas.conventions import AuthorInfo
@@ -44,6 +45,20 @@ class KnowledgeMove(BaseModel):
             "offers this line and every anchor is on it; a move that lands lifts the hold. Empty: an ordinary move."
         ),
     )
+
+
+class KnowledgeCreateAnchorIn(KnowledgeAnchorIn):
+    path: Annotated[str | None, Field(description="Exact file path relative to the analyzed project root.")] = None
+
+    @field_validator("path")
+    @classmethod
+    def project_relative_path(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        path = PurePosixPath(value)
+        if not path.parts or path.is_absolute() or ".." in path.parts or "\0" in value:
+            raise ValueError("Knowledge anchor path must name a project-relative file")
+        return path.as_posix()
 
 
 class KnowledgeCreate(BaseModel):
@@ -91,13 +106,13 @@ class KnowledgeCreate(BaseModel):
             "moved since is refused (409) instead of silently overwritten."
         ),
     )
-    anchors: list[KnowledgeAnchorIn] = Field(
+    anchors: list[KnowledgeCreateAnchorIn] = Field(
         default_factory=list,
         description=(
             "Branches this entry belongs to. Left empty the server binds it to "
             "the project's default branches — where an entry is visible today — "
             "so a caller that knows nothing about branches keeps behaving as it "
-            "always has."
+            "always has. An optional path adds an exact file binding to affected_patterns."
         ),
     )
     # HK-D25's writer rule, set by mcp-server from what it measured of the writing session. A REST caller that sets

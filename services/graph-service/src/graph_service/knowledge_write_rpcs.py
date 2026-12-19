@@ -212,16 +212,12 @@ class KnowledgeWriteRpcs(ImportAuditRpcs):
                 work_ref=req.provenance_work_ref,
                 applies_when=req.applies_when,
                 rationale=rationale,
-                # Empty list means "the caller knows nothing about branches" —
-                # the domain then falls back to the project's default branches,
-                # which is exactly where an entry is visible today. There is no
-                # way to say "deliberately no branch" and there should not be:
-                # an unanchored entry answers nobody.
+                # Pending anchors belong to the writer's stand (ADR-061 §4).
+                # No explicit anchors means the domain uses the project's default branches.
                 anchors=[
                     anchors.BranchAnchor(
-                        repo_id=a.repo_id,
-                        branch=a.branch,
-                        commit_sha=a.commit_sha,
+                        repo_id=a.repo_id, branch=a.branch,
+                        commit_sha=a.commit_sha, task_id=req.task_id,
                     )
                     for a in req.anchors
                 ] or None,

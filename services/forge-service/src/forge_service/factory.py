@@ -24,7 +24,7 @@ T1.11.b.b: provider credentials are no longer pulled from boot-time
 forge's credentials are **per-user** (M3): ``client_id`` / ``client_secret`` /
 ``base_url`` resolve through an injected :class:`ForgeCredentialResolver` keyed on
 ``(provider, user_id)``.
-Both layers cache upstream to keep state-service load bounded.  Missing
+Adapter lookups revalidate the credential even on a cache hit.  Missing
 credentials surface as ``RuntimeError("provider not configured")``; the
 servicer converts that to ``FAILED_PRECONDITION``.
 
@@ -56,6 +56,7 @@ from forge_service.credential_resolver import ForgeCredentialResolver, UserForge
 from forge_service.crypto import TokenCipher
 from forge_service.errors import not_set_up
 from forge_service.forge_build import ForgeBuild
+from forge_service.forge_http import ForgeHTTP, binding
 from forge_service.github.provider import GitHubInstallationTokenProvider
 from forge_service.pasted_token import PastedTokenProvider
 from forge_service.provider_table import ForgeTable
@@ -120,10 +121,8 @@ class ForgeProviderFactory:
         user-scoped forge — ``client_id`` / ``client_secret`` / ``base_url`` —
         keyed on ``(provider, user_id)`` (M3).
 
-        HTTP clients may be injected (for tests with ``MockTransport``)
-        or left as ``None`` to let the factory construct them from
-        ``build.settings``.  The factory then owns their lifecycle and closes
-        them in :meth:`close`.
+        Only tests inject clients with their own transports. In production the
+        factory owns separate pools for GitHub and user-scoped forges.
         """
         self._build = build
         self._cipher = cipher
@@ -133,20 +132,7 @@ class ForgeProviderFactory:
         # Track which clients we own vs. borrow — only close owned ones.
         self._owns_user_forge_http = user_forge_http_client is None
         self._owns_github_http = github_http_client is None
-        # These clients carry the token-refresh + push-credential API calls
-        # (an adapter's get_push_credential → provider token refresh). They hit
-        # the SAME self-hosted forge over the SAME flaky link as the OAuth-flow
-        # client (flow_provider), so they get the SAME resilience: a generous
-        # cold-connect timeout + transport-level retries. Without the retries a
-        # single stale-pool / cold-connect blip surfaces as UNAVAILABLE and a
-        # workspace task abandons before it ever reaches ``git clone`` (observed
-        # 2026-06-05: GetPushCredential ConnectTimeout to a self-hosted GitLab while MR
-        # polling on the same host succeeded). 2 retries with httpx's built-in
-        # exponential backoff; rare-enough calls that the worst-case tail is fine.
-        self._user_forge_http = user_forge_http_client or httpx.AsyncClient(
-            timeout=httpx.Timeout(connect=60.0, read=30.0, write=30.0, pool=30.0),
-            transport=httpx.AsyncHTTPTransport(retries=2),
-        )
+        self._user_forge_http = user_forge_http_client or ForgeHTTP()
         self._github_http = github_http_client or httpx.AsyncClient(
             timeout=httpx.Timeout(connect=60.0, read=30.0, write=30.0, pool=30.0),
             transport=httpx.AsyncHTTPTransport(retries=2),
@@ -173,17 +159,26 @@ class ForgeProviderFactory:
     async def user_token_provider(
         self, provider: str, user_id: str,
     ) -> UserTokenProvider:
-        """Build the token provider for ``user_id`` on the user-scoped forge ``provider``.
+        """Build a provider from the current credential without resolving an adapter."""
+        creds = await self.adapter_credentials(provider, user_id)
+        return self.token_provider_for(user_id, creds, self.user_forge_at(provider, creds.base_url))
 
-        How the user connected decides which (ADR-213): their own OAuth application gets a
-        token refreshed under a lock shared by every provider built for the same user and
-        forge; a pasted token is used as given. The credential resolves through the resolver
-        (cached upstream); an unconfigured user → :class:`RuntimeError` naming what to set.
-        """
+    async def adapter_credentials(self, provider: str, user_id: str) -> UserForgeCredential:
+        """Revalidate before cache lookup. A different process may have replaced the application."""
         self._ensure_open()
-        creds = await self._read_user_creds(provider, user_id)
+        creds = await self._credential_resolver.revalidate(user_id, provider)
+        if creds is None:
+            raise RuntimeError(not_set_up(provider))
+        return creds
+
+    def token_provider_for(
+        self, user_id: str, creds: UserForgeCredential, at: ForgeInstance,
+    ) -> UserTokenProvider:
+        self._ensure_open()
+        provider = at.dialect.provider
         store = TokenStore(
             state_client=self._state, cipher=self._cipher, http_client=self._user_forge_http,
+            revision=creds.revision, identity=binding(at, user_id, creds.client_id),
         )
         if creds.auth_method is AuthMethod.PERSONAL_TOKEN:
             return PastedTokenProvider(
@@ -192,7 +187,7 @@ class ForgeProviderFactory:
         return RefreshingOAuthTokenProvider(
             user_id=user_id,
             app=creds.app,
-            dialect=self.user_forge_at(provider, creds.base_url).dialect,
+            dialect=at.dialect,
             store=store,
             refresh_lock=self._user_locks.setdefault((provider, user_id), asyncio.Lock()),
         )
@@ -277,12 +272,6 @@ class ForgeProviderFactory:
     def _ensure_open(self) -> None:
         if self._closed:
             raise RuntimeError("ForgeProviderFactory is closed")
-
-    async def _read_user_creds(self, provider: str, user_id: str) -> UserForgeCredential:
-        creds = await self._credential_resolver.get_credential(user_id, provider)
-        if creds is None:
-            raise RuntimeError(not_set_up(provider))
-        return creds
 
     async def _read_github_creds(self) -> _GitHubCreds:
         app_id = await self._system_config("forge.github.app_id")

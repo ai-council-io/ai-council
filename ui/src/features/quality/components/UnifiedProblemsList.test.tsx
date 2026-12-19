@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
-import type { UnifiedProblem } from '../lib/unified-problems'
+import { toUnifiedProblems, type UnifiedProblem } from '../lib/unified-problems'
 
 const searchState = { params: '' }
 const setSearchParams = vi.fn()
@@ -39,6 +39,26 @@ const PROBLEMS: UnifiedProblem[] = [
 beforeEach(() => {
   searchState.params = ''
   setSearchParams.mockReset()
+})
+
+it('marks only the finding whose scan is of another commit', () => {
+  const finding = {
+    source: 'sonarqube', severity: 'high', category: 'bug', rule_id: 'S1',
+    rule_name: null, message: null, file_path: 'file.py', line: 1,
+    revision: '0123456789abcdef', analyzed_at: '2026-12-15T10:00:00Z',
+  }
+  const problems = toUnifiedProblems([], [
+    { ...finding, current: false, rule_id: 'S1' },
+    { ...finding, current: true, rule_id: 'S2' },
+    { ...finding, current: null, revision: null, rule_id: 'S3' },
+    { ...finding, rule_id: 'S4' },
+  ], { sonarqube: 'SonarQube' })
+
+  render(<UnifiedProblemsList projectId="p1" problems={problems} />)
+
+  const [notice] = screen.getAllByText(/SonarQube scan of another commit \(0123456\)/)
+  expect(notice).toHaveAttribute('title', finding.revision)
+  expect(screen.getAllByText(/scan of another commit/)).toHaveLength(1)
 })
 
 describe('UnifiedProblemsList severity filter', () => {

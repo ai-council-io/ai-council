@@ -270,7 +270,7 @@ fn rules_body(turn: &Turn, project: &Project, records: Option<&Records>) -> Valu
         .get("AI_COUNCIL_DELIVERY_LIMITS_TTL_S")
         .and_then(|v| v.parse().ok());
     let spent = records.map_or(0, |r| render::spent_so_far(&r.session_dir));
-    rules_render::body(&Ask {
+    let mut body = rules_render::body(&Ask {
         project: &project.id,
         budget: budget_chars(turn.hook),
         channel: "rules_per_prompt",
@@ -279,7 +279,11 @@ fn rules_body(turn: &Turn, project: &Project, records: Option<&Records>) -> Valu
         cursor: records.map(|r| r.cursor.as_path()),
         window: records.and_then(|r| r.window.as_deref()),
         held: records.and_then(|r| r.held.as_deref()),
-    })
+    });
+    if !turn.event.session_id.is_empty() {
+        body["session_id"] = Value::String(turn.event.session_id.clone());
+    }
+    body
 }
 
 /// 8 000 characters, or fewer where the agent's channel is measured in bytes and would cut a longer

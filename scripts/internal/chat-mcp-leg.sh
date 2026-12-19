@@ -22,7 +22,7 @@
 # Since the amendment of 2026-10-01 to ADR-090 the bridge reads no registration at all: its config
 # dials AI_COUNCIL_BRIDGE_MCP_SERVER_URL. This leg runs each hop for real, in production order:
 #
-#   install-hooks.sh            a copy of this checkout, into a throwaway HOME, registering the
+#   install-hooks.sh            served by the stand, into a throwaway HOME, registering the
 #                               REAL mcp-server — reachable, so the installer's own probe passes
 #                               and the stdio form really lands
 #     -> write_user_mcp_config  the bridge's own writer (claude_bridge.user_mcp_config), with the
@@ -126,12 +126,16 @@ PY
 chat_mcp_leg() {
   local auth_header="${1:-}"
   local repo_root tmp="" port upstream endpoint secret="" claims="" recorder_pid=0
+  local ui="${SMOKE_UI_URL:-http://localhost}" installer=""
   repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
   # The mcp-server the registration names and the recorder forwards to: the bridge's own default
   # unless the stand says otherwise — one definition of "where mcp-server is", not a second literal.
-  upstream="${SMOKE_MCP_URL:-$(cd "$repo_root" && uv run python -c \
-    'from claude_bridge.config import BridgeSettings; print(BridgeSettings.model_fields["mcp_server_url"].default)' \
-    2>/dev/null || true)}"
+  upstream="${SMOKE_MCP_URL:-}"
+  if [ -z "$upstream" ]; then
+    upstream="$(cd "$repo_root" && uv run python -c \
+      'from claude_bridge.config import BridgeSettings; print(BridgeSettings.model_fields["mcp_server_url"].default)' \
+      2>/dev/null)" || upstream=""
+  fi
   if [ -z "$upstream" ]; then
     warn "could not read the bridge's default MCP endpoint — AI Chat MCP leg skipped" \
       "the chat's Council tools are UNVERIFIED in this run"
@@ -224,6 +228,14 @@ PY
     return 0
   }
 
+  installer="$tmp/install-hooks.sh"
+  if ! curl -fsSL --max-time 60 -o "$installer" "${ui%/}/install-hooks.sh" 2>"$tmp/installer-fetch.log"; then
+    warn "the stand's hook installer could not be downloaded — AI Chat MCP leg skipped" \
+      "$(tail -n 2 "$tmp/installer-fetch.log")"
+    _chat_cleanup
+    return 0
+  fi
+
   # One recorder for both MCP legs: 16l's proxy, which also counts the tools a tools/list
   # answer carries.
   # shellcheck source=scripts/internal/mcp-attribution-leg.sh
@@ -247,15 +259,12 @@ PY
   _chat_cell() {
     local cell="$1" transport="$2" dir ws rendered pre
     dir="$tmp/$cell"
-    mkdir -p "$dir/checkout" "$dir/home" "$dir/work"
-    # A copy, because link mode writes slash-command links into its own checkout.
-    cp -a "$repo_root/scripts" "$dir/checkout/" 2>/dev/null || true
+    mkdir -p "$dir/home" "$dir/work"
 
-    (cd "$dir/checkout" && \
-      env -u AI_COUNCIL_API_TOKEN -u AI_COUNCIL_MCP_TRANSPORT -u CLAUDE_CONFIG_DIR \
-          HOME="$dir/home" AI_COUNCIL_MCP_URL="$upstream" \
-          ${transport:+AI_COUNCIL_MCP_TRANSPORT=$transport} \
-        bash "$dir/checkout/scripts/install-hooks.sh" >"$dir/install.log" 2>&1) || true
+    env -u AI_COUNCIL_API_TOKEN -u AI_COUNCIL_MCP_TRANSPORT -u CLAUDE_CONFIG_DIR \
+        HOME="$dir/home" AI_COUNCIL_URL="$ui" AI_COUNCIL_MCP_URL="$upstream" \
+        ${transport:+AI_COUNCIL_MCP_TRANSPORT=$transport} \
+      bash "$installer" >"$dir/install.log" 2>&1 || true
     python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["mcpServers"]["ai-council"].get("type",""))' \
       "$dir/home/.claude.json" >"$dir/form" 2>/dev/null || echo "" >"$dir/form"
 

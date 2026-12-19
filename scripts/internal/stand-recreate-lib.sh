@@ -42,6 +42,31 @@ _sr_begin() {
   SR_FILES=() SR_PRIOR=() SR_NOW=()
 }
 
+_sr_open_hosted_forge_fixture() {
+  local api="$1" allow=""
+  local -a found=()
+  SR_GO=""
+  if [[ ! "$api" =~ ^https?://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?/?$ ]]; then
+    SR_WHY="the smoke API does not use a local endpoint"
+    return 0
+  fi
+  mapfile -t found < <(docker ps -q --filter "label=com.docker.compose.service=forge-service" 2>/dev/null || true)
+  if [ "${#found[@]}" -ne 1 ]; then
+    SR_WHY="expected one local forge-service container, found ${#found[@]}"
+    return 0
+  fi
+  allow=$(docker exec "${found[0]}" printenv AI_COUNCIL_OUTBOUND_ALLOWED_INTERNAL 2>/dev/null || true)
+  if [[ ",$allow," == *,host.docker.internal,* ]]; then
+    SR_GO=1
+    return 0
+  fi
+  _sr_identity "${found[0]}"
+  if [ "$SR_GO" = 1 ]; then
+    allow="${SR_PRIOR[0]}"
+    _sr_open "${allow:+$allow,}host.docker.internal"
+  fi
+}
+
 # `_sr_label <container> <label>` — one label of a container, or nothing.
 _sr_label() {
   docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1" 2>/dev/null || true

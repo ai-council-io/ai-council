@@ -198,7 +198,7 @@ async def test_the_answer_arrives_with_its_values(answer: KnowledgeReviewSetting
     for name in ("waiting", "probes_waiting", "spent_today", "probes_today", "budget_left"):
         sent["queue"].setdefault(name, None)
     assert body == sent
-    assert review.reads == [GetKnowledgeReviewSettingsRequest(project_id=_PROJECT)]
+    assert review.reads == [GetKnowledgeReviewSettingsRequest(project_id=_PROJECT, include_queue_diagnostics=True)]
     sonnet = next(m for m in body["models"] if m["id"] == "claude-sonnet-5")
     assert (sonnet["measured"], sonnet["second_opinion_needed"]) == (False, None)
     assert not {"precision_lower", "tpr_lower", "fpr_upper"} & set(sonnet), "KR-33: no bound reaches the page"
@@ -211,7 +211,9 @@ async def test_the_write_carries_exactly_the_model() -> None:
         response = await client.put(_URL, json={"model": "claude-opus-5-5"})
 
     assert response.status_code == 200, response.text
-    assert review.writes == [SetKnowledgeReviewSettingsRequest(project_id=_PROJECT, model="claude-opus-5-5")]
+    assert review.writes == [SetKnowledgeReviewSettingsRequest(
+        project_id=_PROJECT, model="claude-opus-5-5", include_queue_diagnostics=True,
+    )]
 
 
 @pytest.mark.asyncio
@@ -237,7 +239,9 @@ async def test_a_write_carries_what_it_names_and_leaves_the_rest_unset(
         response = await client.put(_URL, json=body)
 
     assert response.status_code == 200, response.text
-    assert review.writes == [SetKnowledgeReviewSettingsRequest(project_id=_PROJECT, **wire)]
+    assert review.writes == [SetKnowledgeReviewSettingsRequest(
+        project_id=_PROJECT, include_queue_diagnostics=True, **wire,
+    )]
     [sent] = review.writes
     for name in {"enabled", "second_opinion", "daily_budget", "no_limit"} - set(wire):
         assert getattr(sent, name) is None, f"{name} was sent although the page did not name it"

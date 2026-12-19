@@ -504,21 +504,11 @@ class TestCreateVM:
         assert body["vm"]["enrollment_status"] == "pending"
         assert body["expires_at"] == future_epoch
         assert body["token"]  # non-empty
-        # T-WD: install snippet is wrapped in `sudo bash -c "..."`
-        # (script asserts root) and carries the token, host, and
-        # COUNCIL_SCHEME so dev installs on http don't quietly default
-        # to https.
-        assert body["install_command"].startswith('sudo bash -c "')
+        assert body["install_command"].startswith("sudo bash -c '")
         assert "AI_COUNCIL_API_TOKEN=" in body["install_command"]
         assert "COUNCIL_HOST=" in body["install_command"]
         assert "COUNCIL_SCHEME=" in body["install_command"]
         assert body["token"] in body["install_command"]
-        # The inner `$` MUST be escaped so the operator's paste shell
-        # defers the curl command-substitution to the privileged inner
-        # shell (the one carrying COUNCIL_HOST).  An un-escaped `$` runs
-        # curl in the outer shell with none of the env set.
-        assert r'bash -c \"\$(curl' in body["install_command"]
-        assert r'bash -c \"$(curl' not in body["install_command"]
 
         # Forwarded correctly + authenticated user as owner.
         call = pool.state.create_developer_vm.await_args.args[0]

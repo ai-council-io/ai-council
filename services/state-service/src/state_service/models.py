@@ -531,6 +531,7 @@ class UserOAuthToken(Base):
     """
 
     __tablename__ = "user_oauth_token"
+    forge_binding: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     # Company tenancy (ADR-041, phase 1.2) — nullable now; backfilled in phase 1.4.
     company_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), nullable=True)
@@ -606,6 +607,7 @@ class ForgeCredential(Base):
     """
 
     __tablename__ = "forge_credential"
+    forge_revision: Mapped[str] = mapped_column(UUID(as_uuid=False), server_default=func.gen_random_uuid())
 
     # Company tenancy (ADR-041) — nullable, mirrors ``user_oauth_token``.
     company_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), nullable=True)
@@ -627,9 +629,7 @@ class ForgeCredential(Base):
         primary_key=True,
     )
     provider: Mapped[str] = mapped_column(String(32), primary_key=True)
-    auth_method: Mapped[str] = mapped_column(
-        String(32), nullable=False, server_default="oauth_app",
-    )
+    auth_method: Mapped[str] = mapped_column(String(32), nullable=False, server_default="oauth_app")
     client_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     client_secret_enc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     # Not a secret — it is the address of a forge, printed in every authorize

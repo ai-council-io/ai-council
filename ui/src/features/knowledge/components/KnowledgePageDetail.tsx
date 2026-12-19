@@ -1,3 +1,4 @@
+import type { Ref } from 'react'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { CopyToProjectDialog } from '@/features/transfer/components/CopyToProjectDialog'
 import type { EntryDeletion, KnowledgePageModel } from '../lib/use-knowledge-page'
@@ -12,17 +13,18 @@ interface PageProps {
  * by its address, and another branch, a filter or a page not loaded yet are ordinary reasons the
  * listing cannot. Whether it is deleted is known from its card — the detail read does not say.
  */
-export function EntryPane({ page }: PageProps) {
+export function EntryPane({ page, focusRef }: PageProps & { focusRef: Ref<HTMLDivElement> }) {
   const { selectedFqn, detail, editing, deletion, lifecycle } = page
   const card = selectedFqn ? page.listing.entryByFqn.get(selectedFqn) : undefined
   return (
-    <div className="min-h-0 flex-1 overflow-hidden p-1">
+    <div ref={focusRef} tabIndex={-1} className="h-full min-h-0 min-w-0">
       <DetailPanel
         detail={detail.detail}
         isLoading={detail.isLoading}
         pendingTitle={card?.title}
         isDeleted={!!card?.deleted_at}
-        editing={editing.editing}
+        editing={page.canEdit && editing.editing}
+        readOnly={!page.canEdit}
         isSaving={editing.isSaving}
         saveError={editing.saveError}
         error={detail.errorText}

@@ -21,8 +21,10 @@ from ai_council_proto.ai_council.state.v1 import (
     UpsertUserOAuthTokenResponse,
     UserOAuthToken,
 )
+from ai_council_shared.forge_errors import ForgeFailure
 from cryptography.fernet import Fernet
 from forge_service.config import Settings
+from forge_service.connection_diagnostics import ForgeConnectionError
 from forge_service.crypto import TokenCipher
 from forge_service.errors import ForgeReauthRequiredError
 from forge_service.oauth_dialect import AppCredentials
@@ -292,7 +294,7 @@ class TestRefreshAccessToken:
 
     async def test_a_4xx_that_names_neither_the_grant_nor_the_client_stays_runtime_error(self) -> None:
         """Neither the refresh token nor the application is the person's to fix — an
-        operator/config error keeps the generic RuntimeError and the forge's words."""
+        provider failure keeps the status and a safe reason."""
         cipher = _cipher()
         expired = _stored_token(
             cipher, expires_at=datetime.now(UTC) - timedelta(minutes=5),
@@ -304,9 +306,10 @@ class TestRefreshAccessToken:
                 400, text='{"error":"invalid_request"}',
             ),
         )
-        with pytest.raises(RuntimeError, match="HTTP 400") as exc:
+        with pytest.raises(ForgeConnectionError) as error:
             await provider.refresh_access_token()
-        assert not isinstance(exc.value, ForgeReauthRequiredError)
+        assert error.value.reason is ForgeFailure.PROVIDER_ERROR
+        assert error.value.status_code == 400
 
     async def test_a_refused_client_asks_for_the_application_s_current_pair(self) -> None:
         """``invalid_client``: the user's own application (ADR-041) was regenerated or
@@ -322,8 +325,9 @@ class TestRefreshAccessToken:
                 401, text='{"error":"invalid_client"}',
             ),
         )
-        with pytest.raises(ForgeReauthRequiredError, match="client id or secret"):
+        with pytest.raises(ForgeConnectionError) as error:
             await provider.refresh_access_token()
+        assert error.value.reason is ForgeFailure.OAUTH_CLIENT
 
     async def test_raises_on_malformed_token_response(self) -> None:
         cipher = _cipher()
@@ -335,8 +339,9 @@ class TestRefreshAccessToken:
             cipher=cipher,
             handler=lambda _r: httpx.Response(200, json={"nope": True}),
         )
-        with pytest.raises(RuntimeError, match="malformed"):
+        with pytest.raises(ForgeConnectionError) as error:
             await provider.refresh_access_token()
+        assert error.value.reason is ForgeFailure.TOKEN_RESPONSE
 
     async def test_raises_when_stored_row_has_no_refresh_token(self) -> None:
         cipher = _cipher()

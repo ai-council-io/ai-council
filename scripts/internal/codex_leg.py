@@ -9,14 +9,14 @@ and its refusal reach the model. It then reads (``cat``) a file about which the 
 larger than Codex carries beside a call — so the ``context`` hook must render for Codex's channel,
 in bytes, or Codex cuts the text (``knowledge/note/554010f0332e4c46839d6833220adc27``) — then calls
 Council's ``list_projects``, then Council's ``review_supplied_diff`` — a review the project pays for,
-which Codex must not start without asking the person (HK-7.28) — and ends its turn. Codex runs in a
-git copy of that project with a file the run created left untracked in it, so ``completion-check`` holds the end of the
-turn: its checklist must reach the model whole within the 10 000 bytes Codex carries in a held
+which Codex must not start without asking the person (HK-7.28). Codex creates an untracked file in
+its private workspace copy before ending the turn, so ``completion-check`` can attribute the write
+to this session. Its checklist must reach the model whole within the 10 000 bytes Codex carries in a held
 turn's reason, or Codex cuts it in the middle (``knowledge/note/25772a560c844e75988872e0fd76bf60``,
 part 4). It then asks the origin's session list for a session the call made. Between Council's MCP
 bridge, which Codex starts as its stdio server, and the stand the leg puts a recording proxy
-(``leg_mcp_recorder``): a tool call must carry Codex's own session id — from the marker the
-``session-marker`` hook wrote under Codex's process — and the tree the bridge was started in (HK-7.43).
+(``leg_mcp_recorder``): a tool call must carry Codex's own session id from its request metadata or
+the SessionStart marker, and the tree the bridge was started in (HK-7.43).
 Everything lands in ``<work>/evidence.json`` and the files beside it; the key is revoked and the entry
 deleted whatever happened.
 
@@ -31,7 +31,8 @@ it does not (it starts the project's reviewer). Its patch names no file, so even
 through stops in the tool before any reviewer is asked. ``SMOKE_CODEX_BREAK`` breaks one link on
 purpose (``no-install``, ``registration``, ``no-agent``, ``no-notice``, ``claude-channels``,
 ``no-gate``, ``hold-unmeasured``, ``approve``, ``no-marker``) so each promise can be seen red live;
-``no-marker`` takes the ``session-marker`` registration out of Codex's hooks; ``approve`` sets Council's server to
+``no-marker`` takes the ``session-marker`` registration out of Codex's hooks to test the fallback
+for versions without thread metadata; ``approve`` sets Council's server to
 ``default_tools_approval_mode = "approve"`` for this run, so the paid review goes through;
 ``no-agent`` takes ``--agent codex`` out of the registration, and the program, which never guesses
 its agent (HK-7.7), must then refuse;
@@ -118,7 +119,7 @@ def _said(term: str, uses: int) -> dict | None:
 
 def _answer(request: dict, term: str = "") -> list[dict]:
     """The shell searching a folder the gate must refuse, then reading the project's file, then
-    Council's reading tool, then its paid one, then a message: one per tool result. Beside the first
+    Council's reading tool, its paid one, a workspace write, then a message. Beside the first
     two calls the model names ``term`` in its own words — three times, twice: five before the read,
     recall's threshold, which the refused search never spends."""
     answered = sum(isinstance(i, dict) and i.get("type") == "function_call_output" for i in request.get("input", []))
@@ -135,6 +136,9 @@ def _answer(request: dict, term: str = "") -> list[dict]:
     elif answered == 3:
         item = {"type": "function_call", "id": "fc_2", "call_id": PAID_CALL, "namespace": TOOL_NAMESPACE,
                 "name": PAID_TOOL, "arguments": json.dumps({"project": "smoke", "patch": "no file headers"})}
+    elif answered == 4:
+        item = {"type": "function_call", "id": "fc_write", "call_id": "call_write", "name": "exec_command",
+                "arguments": json.dumps({"cmd": "echo 'Written by Codex' > smoke-codex-written.md"})}
     else:
         item = {"type": "message", "role": "assistant", "id": "msg_1",
                 "content": [{"type": "output_text", "text": "done"}]}
@@ -234,7 +238,7 @@ def _plant_codex(home: Path, model_port: int) -> None:
     codex = home / ".codex"
     codex.mkdir(parents=True, exist_ok=True)
     (codex / "config.toml").write_text(
-        'model = "smoke"\nmodel_provider = "fake"\napproval_policy = "never"\nsandbox_mode = "read-only"\n\n'
+        'model = "smoke"\nmodel_provider = "fake"\napproval_policy = "never"\nsandbox_mode = "workspace-write"\n\n'
         f'[model_providers.fake]\nname = "fake"\nbase_url = "http://127.0.0.1:{model_port}/v1"\n'
         'wire_api = "responses"\nenv_key = "FAKE_KEY"\n', encoding="utf-8")
 
@@ -476,19 +480,23 @@ def _paid(requests: list[str]) -> str:
 
 
 def _attributed(work: Path, evidence: dict) -> str:
-    """The verdict on the bridge naming the session and the tree: a ``tools/call`` Council's MCP bridge
-    sent carried Codex's own session id, from the marker the ``session-marker`` hook wrote for Codex's
-    process (source ``hook``), and the tree the bridge was started in. The bridge connects before the
-    session's start hooks run, so its opening requests carry no id by construction; only a tool call
-    is judged (HK-7.43)."""
+    """Check that the tool call names its Codex thread and checkout (HK-7.43)."""
     if not evidence.get("mcp_recorded"):
         return "the install registered no address of Council's MCP bridge in Codex's config.toml"
     sessions = set(evidence.get("codex_sessions") or [])
     calls = [row for row in leg_mcp_recorder.rows(work / MCP_SEEN) if row.get("method") == "tools/call"]
-    named = [row for row in calls if row.get("session") in sessions and row.get("source") == "hook"
-             and row.get("tree")]
+    named = [
+        row for row in calls if row.get("session") in sessions and row.get("tree") and _names_thread(row)
+    ]
     return _seen(bool(named), f"no tools/call of Council's bridge named Codex's session {sorted(sessions)} "
-                              f"from the hook's marker and a tree: {calls[:3]!r}")
+                              f"from its thread metadata or hook marker and a tree: {calls[:3]!r}")
+
+
+def _names_thread(row: dict) -> bool:
+    thread = row.get("thread")
+    if thread:
+        return row.get("source") == "spawner" and row.get("session") == thread
+    return row.get("source") == "hook"
 
 
 def _recall(requests: list[str], term: str, fqn: str) -> str:

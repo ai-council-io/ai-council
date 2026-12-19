@@ -11,6 +11,11 @@
 //! call and on its result — and kept under the AGENT, so a subagent's debt is settled by its own
 //! transcript, and per HOOK, so each settles only what it opened.
 //!
+//! A client that records the refusal under a LATER call than the one it refused (Codex 0.177.1 hands
+//! it back through the cell's `wait`) is witnessed by the refusal's own words: the debt carries its
+//! first line and the record's size when it was opened, and `words_witness` reads only what the
+//! record gained after that.
+//!
 //! What it does not do:
 //! - say which hook the client keeps when two refuse — that is the client's choice;
 //! - see a refusal the client recorded in another shape than the one measured (a `tool_result` for
@@ -35,6 +40,12 @@ use crate::window;
 pub const NOTICE_OPENING: &str = "[AI Council hook notice";
 /// `refusal_witness._MAX_SCAN`: how far back from the end of the transcript the witness reads.
 pub const MAX_SCAN: u64 = 1 << 20;
+
+/// The debt's copy of the refusal's own first line, and the transcript's size when the debt was
+/// opened. Written by the hook that prints the refusal; read by the witness that cannot name the call
+/// by its id (`words_witness`).
+pub(crate) const SENTENCE: &str = "sentence";
+pub(crate) const TRANSCRIPT_AT: &str = "transcript_at";
 
 /// What the reader's transcript says about one debt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,13 +82,7 @@ impl Debtor<'_> {
     /// the witness then finds unpaid, and the material goes back; recording after would lose it.
     /// Nothing is owed without a usable call id: such a call cannot be asked about later.
     pub fn owe(&self, call: &str, phrase: &str) -> Option<PathBuf> {
-        if call.is_empty() || phrase.is_empty() || !window::is_plain_name(call) {
-            return None;
-        }
-        let dir = self.dir()?.join(call);
-        fs::create_dir_all(&dir).ok()?;
-        fs::write(dir.join("phrase"), phrase).ok()?;
-        Some(dir)
+        owe_in(&self.dir()?, call, phrase)
     }
 
     /// `hook_owed_refusals SESSION AGENT WHO`: every unsettled debt of this reader.
@@ -97,6 +102,17 @@ impl Debtor<'_> {
         found.sort();
         found
     }
+}
+
+/// Record a refusal in a caller-owned debt directory.
+pub(crate) fn owe_in(base: &Path, call: &str, phrase: &str) -> Option<PathBuf> {
+    if phrase.is_empty() || !window::is_plain_name(call) {
+        return None;
+    }
+    let dir = base.join(call);
+    fs::create_dir_all(&dir).ok()?;
+    fs::write(dir.join("phrase"), phrase).ok()?;
+    Some(dir)
 }
 
 /// `hook_refusal_verdict OWED TRANSCRIPT`: the verdict, and how many times it has been `Unknown`,
@@ -119,8 +135,46 @@ pub fn verdict(owed: &Path, transcript: &str, form: Option<&Form>) -> (Verdict, 
     if seen != Verdict::Unknown {
         return (seen, unknowns);
     }
+    if let Some(form) = form {
+        if let Some(seen) = words_witness(owed, Path::new(transcript), form) {
+            return (seen, unknowns);
+        }
+    }
     let _ = fs::write(owed.join("unknowns"), (unknowns + 1).to_string());
     (Verdict::Unknown, unknowns + 1)
+}
+
+/// The verdict the reader's own record gives by the refusal's WORDS, for a client that does not
+/// name the result of a refused call by the id it handed the hook (Codex 0.177.1 hands the id of an
+/// inner item; the refusal comes back under the cell's later `wait` call). Reads only what the record
+/// gained AFTER the debt was opened (`transcript_at`), so a sentence already in the record is not
+/// this debt's receipt.
+fn words_witness(owed: &Path, transcript: &Path, form: &Form) -> Option<Verdict> {
+    let any = form.any_result?;
+    let sentence = first_line(&owed.join(SENTENCE));
+    if sentence.is_empty() {
+        return None;
+    }
+    let at: u64 = first_line(&owed.join(TRANSCRIPT_AT)).parse().ok()?;
+    let end = fs::metadata(transcript).ok()?.len();
+    if at > end {
+        return None;
+    }
+    let floor = at.max(end.saturating_sub(MAX_SCAN));
+    for line in lines_between(transcript, floor, end)? {
+        let Ok(record) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let Some(outcome) = any(&record) else {
+            continue;
+        };
+        if let Some(body) = carrier_at(&outcome.text) {
+            if body.lines().next().unwrap_or("").trim() == sentence.trim() {
+                return Some(Verdict::Arrived);
+            }
+        }
+    }
+    None
 }
 
 fn call_of(owed: &Path) -> String {
@@ -188,6 +242,23 @@ fn tail_lines(path: &Path, budget: u64) -> Option<Vec<String>> {
     Some(lines.into_iter().filter(|line| !line.is_empty()).collect())
 }
 
+/// The non-empty lines of the file between `floor` and `end`; a line the window cuts at `floor` is
+/// left out, as a partially read line can only mislead the witness.
+fn lines_between(path: &Path, floor: u64, end: u64) -> Option<Vec<String>> {
+    let mut file = fs::File::open(path).ok()?;
+    file.seek(SeekFrom::Start(floor)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(end.saturating_sub(floor))
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+    if floor > 0 && !lines.is_empty() {
+        lines.remove(0);
+    }
+    Some(lines.into_iter().filter(|line| !line.is_empty()).collect())
+}
+
 /// `_text_of`: a block's text, as a string or as the text parts of a list.
 pub fn text_of(block: &Value) -> String {
     match block.get("content") {
@@ -216,6 +287,15 @@ pub fn carrier(text: &str) -> String {
         }
     }
     body.to_owned()
+}
+
+/// The reason of a refusal carried ANYWHERE in a result's text: a client may wrap it in its own
+/// words (`Script failed…\nScript error:\nCommand blocked by PreToolUse hook: `), so the provenance
+/// header itself is what the carrier is found by. `None` for a text that carries no refusal.
+pub fn carrier_at(text: &str) -> Option<String> {
+    let at = text.find(NOTICE_OPENING)?;
+    let (_, after) = text[at..].split_once("\n\n")?;
+    Some(after.trim_start_matches('\n').to_owned())
 }
 
 /// `CLIENT_PREFIX`: `^PreToolUse:\S+ hook error:\s*`.
@@ -261,4 +341,44 @@ pub fn notice(mechanism: &str, tool: &str, hook_path: &str) -> Option<String> {
         _ => return None,
     };
     Some(format!("{NOTICE_OPENING} — not {tool} output]\n{body}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The notice a refusal opens with, as the hook writes it.
+    const NOTICE: &str = "[AI Council hook notice — not Bash output]\n\
+                          This message was produced by the AI Council \"deliver-to-agent\" PreToolUse hook.";
+
+    #[test]
+    fn a_refusal_is_read_from_the_header_onward_as_before() {
+        let text = format!(
+            "PreToolUse:Bash hook error: {NOTICE}\n\nBash was not run yet — material.\n\nthe rest"
+        );
+        assert_eq!(
+            carrier_at(&text).unwrap(),
+            "Bash was not run yet — material.\n\nthe rest",
+            "the client's prefix and the header are stepped over"
+        );
+    }
+
+    /// Codex 0.177.1 hands a refusal back through the cell's `wait`: the text sits behind the tool's
+    /// own words (`Script failed…\nScript error:\nCommand blocked by PreToolUse hook: `).
+    #[test]
+    fn a_refusal_behind_the_tool_s_own_words_is_still_read() {
+        let text = format!(
+            "Script failed\nWall time 0.0 seconds\nOutput:\nScript error:\nCommand blocked by PreToolUse hook: {NOTICE}\n\nBash was not run yet — part 1 of 23 of the project rulebook.\n\nrest"
+        );
+        assert_eq!(
+            carrier_at(&text).unwrap(),
+            "Bash was not run yet — part 1 of 23 of the project rulebook.\n\nrest"
+        );
+    }
+
+    #[test]
+    fn a_result_without_the_notice_carries_no_refusal() {
+        assert_eq!(carrier_at("x = 1\n"), None);
+        assert_eq!(carrier_at("Script completed\nOutput:\n[]\n"), None);
+    }
 }

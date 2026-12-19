@@ -128,3 +128,18 @@ class HostProcessesResponse(BaseModel):
     )
     unreachable_reason: str = Field(default="", description="Why it did not answer. Empty when reachable.")
     processes: list[HostProcessView] = Field(default_factory=list)
+
+
+class ForgeDestinationView(BaseModel):
+    provider: str
+    role: str
+    host: str
+    verdict: str
+    refused_ip: str
+
+
+class ForgePreflightResponse(BaseModel):
+    checked_at: str
+    complete: bool
+    issues: list[str]
+    checks: list[ForgeDestinationView]

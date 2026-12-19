@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -49,8 +50,7 @@ export function CreateConventionDialog({ onSubmit, isPending }: CreateConvention
       category: values.category,
       scope: values.scope,
       audience: values.audience,
-      // Conditions are an entity rule's only way to bind; the form shows the field for
-      // entity scope alone, and the server refuses them on any other (ADR-140).
+      // The server accepts binding conditions only for entity scope (ADR-140).
       binding_conditions:
         values.scope === 'entity' ? parseBindingConditions(values.bindingJson) : null,
       path_globs: values.scope === 'path' ? parseGlobs(values.pathGlobsText) : [],
@@ -88,8 +88,8 @@ export function CreateConventionDialog({ onSubmit, isPending }: CreateConvention
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>Create Convention</DialogTitle>
+          <DialogDescription className="sr-only">Entity scope requires binding conditions. Use Project or Path scope to apply the convention more broadly.</DialogDescription>
         </DialogHeader>
-
         <ConventionForm
           key={formKey}
           idPrefix="create"
@@ -106,9 +106,7 @@ export function CreateConventionDialog({ onSubmit, isPending }: CreateConvention
         )}
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => handleOpenChange(false)}>
-            Cancel
-          </Button>
+          <Button variant="outline" onClick={() => handleOpenChange(false)}>Cancel</Button>
           <Button onClick={() => void handleSubmit()} disabled={!isValid || isPending}>
             {isPending ? 'Creating...' : 'Create'}
           </Button>

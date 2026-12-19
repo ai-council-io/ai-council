@@ -14,7 +14,12 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from ai_council_shared.mcp_config import SESSION_ID_HEADER, SESSION_SOURCE_HEADER, TREE_HEADER
+from ai_council_shared.mcp_config import (
+    BRANCH_HEADER,
+    SESSION_ID_HEADER,
+    SESSION_SOURCE_HEADER,
+    TREE_HEADER,
+)
 from mcp_server.incoming import _REQUEST
 from starlette.datastructures import Headers
 
@@ -27,7 +32,9 @@ class _Request:
 
 
 @contextmanager
-def calling_as(*, session_id: str = "", source: str = "", tree: str = "") -> Iterator[None]:
+def calling_as(
+    *, session_id: str = "", source: str = "", tree: str = "", branch: str = "",
+) -> Iterator[None]:
     """Make the current task look like a served tool call from this caller."""
     headers: dict[str, str] = {}
     if session_id:
@@ -36,6 +43,8 @@ def calling_as(*, session_id: str = "", source: str = "", tree: str = "") -> Ite
         headers[SESSION_SOURCE_HEADER] = source
     if tree:
         headers[TREE_HEADER] = tree
+    if branch:
+        headers[BRANCH_HEADER] = branch
     token = _REQUEST.set(_Request(headers))  # type: ignore[arg-type]
     try:
         yield

@@ -20,6 +20,18 @@ use std::process::{Command, Output, Stdio};
 use council_hooks::env::Env;
 use regex::Regex;
 
+pub fn report_edit(sandbox: &Sandbox, dir: &Path, session: &str, path: &str) {
+    let payload = serde_json::json!({
+        "hook_event_name": "PostToolUse", "session_id": session, "cwd": dir,
+        "tool_name": "Edit", "tool_input": {"file_path": dir.join(path)}
+    });
+    let out = sandbox.hook(
+        &["--agent", "claude-code", "agent-telemetry"],
+        &payload.to_string(),
+    );
+    assert!(out.status.success());
+}
+
 pub fn hook_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/hooks/ai-council-conventions")
 }

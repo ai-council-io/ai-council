@@ -112,6 +112,7 @@ from orchestrator_service.ticket_graph import (
     build_distilled_from_edge,
     build_ticket_distill_state_node,
     build_ticket_graph,
+    retain_distillation,
     ticket_fqn,
 )
 
@@ -328,6 +329,7 @@ def _unchanged_since_sync(
     stored_secs = record.updated_on.seconds if record.updated_on else 0
     return (
         stored_secs != 0
+        and record.distill_status != "stale"
         and stored_secs == listing_updated_on
         and record.reading_version >= reading_version
     )
@@ -851,6 +853,24 @@ async def _advisory_tail(
     await _reconcile_ticket_mentions(source.project_id, graph_stub)
 
 
+async def _mark_stale(
+    source_id: str, external_id: str, record: TicketRecord | None,
+    state_stub: StateServiceStub, graph_stub: GraphServiceStub,
+) -> None:
+    marked = await state_stub.mark_ticket_records_stale(
+        MarkTicketRecordsStaleRequest(source_id=source_id, external_ids=[external_id]),
+    )
+    if not marked.marked or not record or not record.graph_fqn:
+        return
+    stamp = build_ticket_distill_state_node(record.graph_fqn, "stale", record.knowledge_fqn)
+    try:
+        written = await upsert_rows(graph_stub, nodes=[stamp])
+        if not written.nodes:
+            logger.warning("ticket sync: no ticket node to mark stale for %s", record.graph_fqn)
+    except (GRPCError, OSError, TimeoutError):
+        logger.warning("ticket sync: stale graph stamp failed for %s", record.graph_fqn, exc_info=True)
+
+
 async def _sync_one_ticket(
     source: TicketSourceToPoll,
     summary: TicketSummary,
@@ -892,11 +912,7 @@ async def _sync_one_ticket(
     if not got.found:
         # Deleted / access revoked: mark the local record stale (knowledge kept,
         # NOT deleted — a human/curator decides), never treat as an error.
-        await state_stub.mark_ticket_records_stale(
-            MarkTicketRecordsStaleRequest(
-                source_id=source.source_id, external_ids=[external_id],
-            ),
-        )
+        await _mark_stale(source.source_id, external_id, stored, state_stub, graph_stub)
         result.tickets_stale += 1
         await _record_run(
             state_stub, source.source_id, external_id, subject,
@@ -914,26 +930,15 @@ async def _sync_one_ticket(
     # next sweep. This keeps the content-hash — not updated_on — the final re-distill
     # authority (ADR-056), and guards providers whose updated_on drifts more coarsely
     # than the body. A brand-new ticket (``stored is None``) always falls through.
-    if (
-        stored is not None
-        and stored.fingerprint
-        and stored.fingerprint == ticket.fingerprint
-    ):
-        try:
-            await _write_ticket_node(source, ticket, graph_stub)
-        except _ProjectionFailed as exc:
-            # The watermark stays where it was, so the next sweep reads the ticket again.
-            result.tickets_failed += 1
-            result.errors.append(f"{external_id}: {exc.step}: {exc.message}")
-            await _record_run(
-                state_stub, source.source_id, external_id, subject, "failed", exc.message,
-            )
-            return False
-        await _advance_updated_on_watermark(stored, ticket, state_stub)
-        result.tickets_skipped += 1
-        return True
-
     try:
+        if (
+            stored is not None and stored.distill_status != "stale"
+            and stored.fingerprint and stored.fingerprint == ticket.fingerprint
+        ):
+            await _write_ticket_node(source, ticket, graph_stub, unchanged=stored)
+            await _advance_updated_on_watermark(stored, ticket, state_stub)
+            result.tickets_skipped += 1
+            return True
         graph_fqn = await _project(source, ticket, state_stub, graph_stub)
     except _ProjectionFailed as exc:
         result.tickets_failed += 1
@@ -966,9 +971,8 @@ class _ProjectionFailed(Exception):  # noqa: N818 — named for what the caller 
 
 
 async def _write_ticket_node(
-    source: TicketSourceToPoll,
-    ticket: Ticket,
-    graph_stub: GraphServiceStub,
+    source: TicketSourceToPoll, ticket: Ticket, graph_stub: GraphServiceStub,
+    *, unchanged: TicketRecord | None = None,
 ) -> str:
     """Write one ticket's ``:Ticket`` node and its edges from the body just read; its FQN.
 
@@ -982,14 +986,11 @@ async def _write_ticket_node(
     Raises :class:`_ProjectionFailed` naming the write that failed — a graph-service that
     answers without applying the batch included (``graph_batch.BatchNotAppliedError``).
     """
-    nodes, edges = build_ticket_graph(
-        source.project_id, source.provider, source.provider, source.base_url, ticket,
-    )
+    nodes, edges = build_ticket_graph(source.project_id, source.provider, source.provider, source.base_url, ticket)
+    if unchanged is not None and unchanged.distill_status == _DISTILLED_STATE:
+        retain_distillation(nodes, edges, unchanged)
     try:
-        # Nodes first, then edges: RELATES_TO endpoints must exist as nodes
-        # (mirrors external_findings' node-then-edge batching).
-        await upsert_rows(graph_stub, nodes=nodes)
-        await upsert_rows(graph_stub, edges=edges)
+        await upsert_rows(graph_stub, nodes=nodes, edges=edges)
     except GRPCError as exc:
         raise _ProjectionFailed("graph write", str(exc.message)) from exc
     return ticket_fqn(source.project_id, source.provider, ticket.external_id)
@@ -1247,12 +1248,7 @@ async def _collect_pending_redistill(
             # Deleted upstream while pending — mark stale (knowledge kept, never
             # auto-deleted) so it stops being re-fetched every sweep.
             try:
-                await state_stub.mark_ticket_records_stale(
-                    MarkTicketRecordsStaleRequest(
-                        source_id=source.source_id,
-                        external_ids=[record.external_id],
-                    ),
-                )
+                await _mark_stale(source.source_id, record.external_id, record, state_stub, graph_stub)
             except GRPCError as exc:
                 logger.warning(
                     "ticket sync: could not mark stale %s/%s: %s",

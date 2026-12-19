@@ -207,14 +207,14 @@ class TestConnectWithToken:
         with pytest.raises(grpclib.GRPCError) as exc:
             await road.connect_with_token(_connect(base_url="https://inside.example.test"))
         assert exc.value.status == grpclib.const.Status.INVALID_ARGUMENT
-        assert "10.0.0.5" in str(exc.value.message)
+        assert exc.value.message == "forge_internal_address"
         assert world["asked"] == []
 
     @pytest.mark.parametrize(("answer", "status", "words"), [
         (TokenRefusedError("GitLab refused the token (HTTP 401)"),
-         grpclib.const.Status.INVALID_ARGUMENT, "refused the token (HTTP 401)"),
+         grpclib.const.Status.INVALID_ARGUMENT, "forge_token_refused"),
         (TokenIdentity(account_username=""), grpclib.const.Status.INVALID_ARGUMENT, "anonymous"),
-        (httpx.ConnectTimeout("slow"), grpclib.const.Status.UNAVAILABLE, "did not answer"),
+        (httpx.ConnectTimeout("slow"), grpclib.const.Status.UNAVAILABLE, "provider_unavailable"),
     ])
     async def test_a_token_the_forge_does_not_vouch_for_is_not_kept(
         self, world: dict[str, object], answer: object, status: grpclib.const.Status, words: str,

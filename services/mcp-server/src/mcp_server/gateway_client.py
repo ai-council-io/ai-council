@@ -10,10 +10,11 @@ import httpx
 from ai_council_shared.convention_state import is_operator_deleted
 
 from mcp_server.gateway_defects import DefectsMixin
+from mcp_server.gateway_errors import gateway_connection_error, gateway_timeout_error
 from mcp_server.gateway_review import ReviewMixin
 from mcp_server.incoming import incoming_authorization
 from mcp_server.outgoing import stamp_outgoing
-from mcp_server.project_checks import recorded_checks
+from mcp_server.project_checks import checkpoint_checks
 from mcp_server.writer_line import NO_LINE, ReaderLine, WriterLine
 
 logger = logging.getLogger(__name__)
@@ -25,7 +26,7 @@ DEFAULT_TIMEOUT = 60.0
 # never reached the server (httpx.ConnectError). ReadTimeout is NOT retried
 # because the request may have been received and partially processed —
 # auto-retrying could double-create knowledge entries / conventions.
-_TRANSIENT_CONNECT_ERRORS: tuple[type[BaseException], ...] = (
+_TRANSIENT_CONNECT_ERRORS = (
     httpx.ConnectError,
     httpx.ConnectTimeout,
 )
@@ -106,23 +107,11 @@ class _AuthenticatedClientBase:
             try:
                 return await client.request(method, path, headers=headers, **kwargs)
             except _TRANSIENT_CONNECT_ERRORS as exc2:
-                raise RuntimeError(
-                    f"AI Council gateway unreachable ({method} {path}): {exc2}. "
-                    "The write was NOT applied. Please retry the MCP tool call "
-                    "or check that api-gateway is running.",
-                ) from exc2
+                raise RuntimeError(gateway_connection_error(method, path, exc2)) from exc2
             except (httpx.ReadTimeout, httpx.WriteTimeout) as exc3:
-                raise RuntimeError(
-                    f"AI Council gateway timed out after retry ({method} {path}): {exc3}. "
-                    "The write may or may not have been applied. "
-                    "Verify with list_knowledge / list_conventions before retrying.",
-                ) from exc3
+                raise RuntimeError(gateway_timeout_error(method, path, exc3, after_retry=True)) from exc3
         except (httpx.ReadTimeout, httpx.WriteTimeout) as exc:
-            raise RuntimeError(
-                f"AI Council gateway timed out ({method} {path}): {exc}. "
-                "The write may or may not have been applied. "
-                "Verify with list_knowledge / list_conventions before retrying.",
-            ) from exc
+            raise RuntimeError(gateway_timeout_error(method, path, exc)) from exc
 
     async def close(self) -> None:
         """Close the HTTP client."""
@@ -334,13 +323,13 @@ class _GraphMixin:
         return response.json()
 
     async def get_entity_context(
-        self, project_id: str, fqn: str, snippet_lines: int = 30,
+        self, project_id: str, fqn: str, snippet_lines: int = 30, *, line: ReaderLine = NO_LINE,
     ) -> dict[str, Any]:
         """Get full context for a code entity by FQN."""
         encoded_fqn = quote(fqn, safe="/:")
         # Always send the cap: omitting it silently switched to the
         # gateway default (50), diverging from this signature's 30 (M8).
-        params: dict[str, str] = {"snippet_lines": str(snippet_lines)}
+        params = {**line.params(), "snippet_lines": str(snippet_lines)}
         response = await self._request(
             "GET", f"/api/v1/projects/{project_id}/entity-context/{encoded_fqn}",
             params=params,
@@ -375,14 +364,14 @@ class _GraphMixin:
         return response.json()
 
     async def find_usages(
-        self, project_id: str, fqn: str, *, limit: int = 50,
+        self, project_id: str, fqn: str, *, limit: int = 50, exclude_tests: bool = False,
     ) -> dict[str, Any]:
         """Find all usages of a code entity."""
         encoded_fqn = quote(fqn, safe="/:")
         response = await self._request(
             "GET",
             f"/api/v1/projects/{project_id}/usages/{encoded_fqn}",
-            params={"limit": str(limit)},
+            params={"limit": str(limit), "exclude_tests": "true" if exclude_tests else "false"},
         )
         response.raise_for_status()
         return response.json()
@@ -439,18 +428,18 @@ class _QualityMixin:
         return response.json()
 
     async def get_problem_kinds(
-        self, project_id: str, *, branch: str = "", repo: str = "",
+        self, project_id: str, *, branch: str | None = "", repo: str = "",
     ) -> dict[str, Any]:
-        """Unified problem kinds (native + external sources, source-first ADR-040)."""
+        """Unified problem kinds. For this feed, None means branch measurement failed; "" requests the base."""
         response = await self._request(
             "GET", f"/api/v1/projects/{project_id}/problem-kinds",
-            params={"branch": branch, "repo": repo},
+            params={"branch": branch or "", "repo": repo, "branch_unmeasured": branch is None},
         )
         response.raise_for_status()
         return response.json()
 
     async def get_problems_by_kind(
-        self, project_id: str, kind: str, *, branch: str = "", repo: str = "",
+        self, project_id: str, kind: str, *, branch: str | None = "", repo: str = "",
         page: tuple[int, int] = (0, 0),
     ) -> dict[str, Any]:
         """One page of the problems of one kind, unified shape; ``page`` is ``(offset, limit)``.
@@ -458,21 +447,21 @@ class _QualityMixin:
         A limit of 0 takes graph-service's default page. The answer names the kind's ``total`` and
         the offset and limit the server actually read.
         """
-        offset, limit = page
         response = await self._request(
             "GET", f"/api/v1/projects/{project_id}/problems-by-kind",
-            params={"kind": kind, "branch": branch, "repo": repo, "offset": offset, "limit": limit},
+            params={"kind": kind, "offset": page[0], "limit": page[1],
+                    "branch": branch or "", "repo": repo, "branch_unmeasured": branch is None},
         )
         response.raise_for_status()
         return response.json()
 
     async def get_riskiest_problems(
-        self, project_id: str, limit: int = 15, *, branch: str = "", repo: str = "",
+        self, project_id: str, limit: int = 15, *, branch: str | None = "", repo: str = "",
     ) -> dict[str, Any]:
         """Problems ranked by refactor-danger (severity x blast-radius), unified."""
         response = await self._request(
             "GET", f"/api/v1/projects/{project_id}/riskiest-problems",
-            params={"limit": limit, "branch": branch, "repo": repo},
+            params={"limit": limit, "branch": branch or "", "repo": repo, "branch_unmeasured": branch is None},
         )
         response.raise_for_status()
         return response.json()
@@ -1071,15 +1060,8 @@ class _ReflectionMixin:
                         if key_from_envelope in data:
                             context[f"smells_envelope_{key_from_envelope}"] = data[key_from_envelope]
             elif key == "project":
-                project = data if isinstance(data, dict) else {}
-                commands, evidence = recorded_checks(project.get("settings"))
-                # Absent stays absent. An empty list would still be falsy in the template, but
-                # the key's absence is what says "nobody recorded any" to anything that reads
-                # the context itself, and a failed fetch above lands here as `[]` too.
-                if commands:
-                    context["check_commands"] = commands
-                if evidence:
-                    context["check_commands_evidence"] = evidence
+                settings = data.get("settings") if isinstance(data, dict) else None
+                context["check_groups"] = checkpoint_checks(settings, edited_files)
 
         return context
 
@@ -1350,7 +1332,7 @@ class _TicketMixin:
         return response.json()
 
     async def get_ticket(
-        self, project_id: str, external_id: str,
+        self, project_id: str, external_id: str, *, line: ReaderLine = NO_LINE,
     ) -> dict[str, Any]:
         """Fetch one ``:Ticket`` node in full (``description`` included).
 
@@ -1361,7 +1343,7 @@ class _TicketMixin:
         """
         encoded = quote(external_id, safe="")
         response = await self._request(
-            "GET", f"/api/v1/projects/{project_id}/tickets/{encoded}",
+            "GET", f"/api/v1/projects/{project_id}/tickets/{encoded}", params=line.params() or None,
         )
         if response.status_code == 404:  # noqa: PLR2004 — projection has no such ticket
             return {"status": "not_found"}
@@ -1420,13 +1402,10 @@ class _HookDeliveryMixin:
 
     _request: Any  # provided by _AuthenticatedClientBase
 
-    async def project_scope_conventions(self, project_id: str) -> object:
-        """The project's rules in force, as the hooks deliver them (`conventions/project-scope`).
-
-        Returned as decoded; the renderer judges whether it is a rulebook at all.
-        """
+    async def project_scope_conventions(self, project_id: str, query: dict[str, str]) -> object:
+        """Report a prompt's session when present and fetch the requested project rules."""
         response = await self._request(
-            "GET", f"/api/v1/projects/{project_id}/conventions/project-scope"
+            "GET", f"/api/v1/projects/{project_id}/conventions/project-scope", params=query,
         )
         response.raise_for_status()
         return response.json()

@@ -59,11 +59,11 @@ _COMPANY = "33333333-3333-3333-3333-333333333333"
 _MEMBER = "44444444-4444-4444-4444-444444444444"
 MARKERS = (
     "limits[stored]", "limits[admin-reads-the-same]",
-    "limits[control-unbounded]", "limits[prompt-bounded]",
+    "limits[control-unbounded]", "limits[prompt-bounded]", "prompt[first-project]",
     "limits[window-control]", "limits[window-honoured]", "limits[unseen-not-held]",
 )
-#: The four that need no analysed tree — what a run without one must still prove.
-PROMPT_MARKERS = MARKERS[:4]
+#: What a run without an analysed tree must still prove.
+PROMPT_MARKERS = MARKERS[:5]
 #: graph-service's own default for a reader who names no window (`knowledge_redelivery_window_minutes`).
 INSTALLATION_WINDOW = 20
 #: The file of the smoke fixture the leg's entry is anchored to.
@@ -201,12 +201,26 @@ elif method == "POST" and path.endswith("/mcp/hooks/project-rules"):
         for n in range(size)
     ]
     sent = json.loads(data)
+    if sent.get("session_id") and mutation != "lost-prompt-project":
+        (state / "prompt.json").write_text(json.dumps(sent))
     if mutation == "hook-names-another-channel" and sent.get("channel") == "rules_per_prompt":
         sent["channel"] = "rulebook_at_start"
     _, rules_request = project_rules.request_from_wire(sent)
     person = DeliveryLimits() if mutation == "rules-route-ignores-the-limits" else person_limits(sent)
     limited = project_rules.under_limits(rules_request, person, account_from_wire(sent).spent)
     code, body = 200, json.dumps(limited.answer(rulebook))
+elif method == "POST" and path.rstrip("/") == "/mcp":
+    import asyncio
+    from mcp_server.project_scope import ProjectScope, note_project, with_project_scope
+    prompt = read_json("prompt.json", {})
+    params = json.loads(data)["params"]
+    assert params["name"] == "get_project_overview" and params["arguments"] == {}
+    @with_project_scope
+    async def overview():
+        if prompt.get("session_id") == os.environ["STUB_SESSION"]:
+            note_project(ProjectScope(prompt["project"], "fixture", "session"))
+        return "overview"
+    code, body = 200, json.dumps({"result": {"content": [{"text": asyncio.run(overview())}]}})
 elif method == "POST" and path == project_path + "/knowledge":
     # Parsed with the route's own request model: a body the real route would refuse fails here.
     entry = KnowledgeCreate(**json.loads(data))
@@ -278,7 +292,8 @@ def _forwarding(gateway: Path, env: dict[str, str], scratch: Path) -> type[BaseH
             code = subprocess.run(  # noqa: S603 — the stand-in, as a curl call runs it
                 [sys.executable, str(gateway), "-X", method, "-d", f"@{sent}", "-o", str(answer),
                  "-w", "%{http_code}", f"http://{self.headers.get('Host', 'stub')}{self.path}"],
-                capture_output=True, text=True, env=env, check=False, timeout=60,
+                capture_output=True, text=True, check=False, timeout=60,
+                env={**env, "STUB_SESSION": self.headers.get("X-AI-Council-Session-ID", "")},
             ).stdout.strip()
             reply = answer.read_bytes() if answer.exists() else b""
             self.send_response(int(code) if code.isdigit() else 502)
@@ -325,6 +340,9 @@ def _run(tmp_path: Path, *, mutation: str = "",
         "STUB_INSTALLATION_WINDOW": str(INSTALLATION_WINDOW),
         "SMOKE_CONTEXT_DELIVERY_LIMIT": "1500",
         "SMOKE_HOOK_PROGRAM": str(program()) if hook_program is None else hook_program,
+        # The stand-in starts a Python process per request; on a loaded gate that can outlast the
+        # hook's 5 s default and put the service in the machine's away memory for 30 s.
+        "AI_COUNCIL_TIMEOUT": "30",
     })
     http = _Http(tmp_path / "gateway.py", env, state)
     if mcp:
@@ -380,7 +398,13 @@ def _only_red(out: str, marker: str) -> None:
 def test_control_a_gateway_that_keeps_its_promise_is_green(tmp_path: Path) -> None:
     out = _run(tmp_path)
     assert _verdicts(out) == dict.fromkeys(MARKERS, "PASS"), out
-    assert "TOTALS pass=7 fail=0 warn=0" in out
+    assert "TOTALS pass=8 fail=0 warn=0" in out
+
+
+def test_a_prompt_without_its_project_reddens_the_first_call(tmp_path: Path) -> None:
+    out = _run(tmp_path, mutation="lost-prompt-project")
+    _only_red(out, "prompt[first-project]")
+    assert "FAIL  prompt[first-project]" in out or "FAIL prompt[first-project]" in out
 
 
 def test_a_remote_gate_without_its_mcp_endpoint_says_the_prompt_markers_are_not_verified(
@@ -392,8 +416,8 @@ def test_a_remote_gate_without_its_mcp_endpoint_says_the_prompt_markers_are_not_
     out = _run(tmp_path, mcp=False)
 
     verdicts = _verdicts(out)
-    rendered_there = ("limits[control-unbounded]", "limits[prompt-bounded]", "limits[window-control]",
-                      "limits[window-honoured]", "limits[unseen-not-held]")
+    rendered_there = ("prompt[first-project]", "limits[control-unbounded]", "limits[prompt-bounded]",
+                      "limits[window-control]", "limits[window-honoured]", "limits[unseen-not-held]")
     assert not set(rendered_there) & set(verdicts), out
     assert all(verdicts[m] == "PASS" for m in verdicts), out
     assert len(verdicts) == len(MARKERS) - len(rendered_there), out

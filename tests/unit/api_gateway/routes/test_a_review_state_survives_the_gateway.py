@@ -1883,6 +1883,8 @@ def _activities() -> dict[str, ReviewActivity]:
     ))
     return {
         "a run going": running,
+        "a run with an unresolved outcome": ReviewActivity(incomplete_run_id="interrupted-run"),
+        "a newer attempt resolved the outcome": ReviewActivity(incomplete_run_id=""),
         "a request open": ReviewActivity(request=_request_view(_stored())),
         "a request closed as refused": ReviewActivity(request=_request_view(_stored(
             closed_at=1_790_000_600, closed_because=ReviewRequestClosure.REFUSED,
@@ -1930,7 +1932,7 @@ async def test_every_value_of_the_activity_arrives_with_that_value(name: str) ->
         body = (await client.get(_URL)).json()["activity"]
 
     compared = 0
-    for key in ("run_id", "calls_done", "calls_total", "request_unreadable_reason"):
+    for key in ("run_id", "calls_done", "calls_total", "request_unreadable_reason", "incomplete_run_id"):
         assert body[key] == every[key], f"the activity's {key!r} arrives as {body[key]!r}"
         compared += 1
     sent = every.get("request")

@@ -19,6 +19,7 @@ from ai_council_shared.fqn import without_entity_suffix
 from ai_council_plugins.context import AnalysisResult, EdgeData, NodeData
 from ai_council_plugins.graph_analytics import compute_graph_metrics
 from ai_council_plugins.hookspecs import hookimpl
+from ai_council_plugins.l8_smells.grpc_cycles import grpc_service_dependencies, package_dependencies
 from ai_council_plugins.node_identity import readable_names
 
 if TYPE_CHECKING:
@@ -123,7 +124,7 @@ class SmellDetectionPlugin:
     """L8: Detect architecture and code smells from L2+L3+L4 data.
 
     Architecture smells (from L2):
-      - cyclic_dependency: DFS cycle detection in DEPENDS_ON graph
+      - cyclic_dependency: DFS on package dependencies and resolved gRPC service routes
       - god_component: Ca > threshold
       - hub_like_dependency: Ca >= threshold AND Ce >= threshold
       - dense_structure: graph density > threshold
@@ -330,18 +331,14 @@ def _detect_architecture_smells(
     nodes: list[NodeData],
     edges: list[EdgeData],
 ) -> None:
-    """Detect architecture-level smells from L2 data."""
-    # Build DEPENDS_ON adjacency list
-    adj: dict[str, set[str]] = {}
-    for edge in l2.edges:
-        if edge.edge_type == "DEPENDS_ON":
-            adj.setdefault(edge.source_fqn, set()).add(edge.target_fqn)
-            adj.setdefault(edge.target_fqn, set())
+    """Detect architecture-level smells from L2 and resolved service routes."""
+    adj = package_dependencies(l2)
 
     # Collect coupling metrics from L2 nodes
     coupling_nodes = [n for n in l2.nodes if "afferent_coupling" in n.properties]
 
     _detect_cyclic_deps(context, adj, nodes, edges)
+    _detect_cyclic_deps(context, grpc_service_dependencies(context), nodes, edges)
     _detect_god_components(context, coupling_nodes, cfg, nodes, edges)
     _detect_hub_like_deps(context, coupling_nodes, cfg, nodes, edges)
     _detect_hub_dependencies(context, l2, cfg, nodes, edges)
@@ -1056,7 +1053,7 @@ def _is_parent_child_cycle(cycle: list[str]) -> bool:
     We detect this by extracting the path portion of FQNs and checking if
     one is a prefix of another (e.g. "pkg.foo" is parent of "pkg.foo.bar").
     """
-    paths = [_path_from_fqn(fqn) for fqn in cycle]
+    paths = [_path_from_fqn(fqn) for fqn in cycle if "::directory/" not in fqn]
     for i, p1 in enumerate(paths):
         for j, p2 in enumerate(paths):
             if i != j and (p2.startswith(p1 + ".") or p1.startswith(p2 + ".")):

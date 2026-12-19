@@ -24,9 +24,8 @@ from __future__ import annotations
 
 from mcp_server.client import get_client, resolve_project
 from mcp_server.project_checks import (
-    COMMANDS_KEY,
-    EVIDENCE_KEY,
     recorded_checks,
+    scoped_check_patch,
 )
 from mcp_server.server import mcp
 
@@ -59,9 +58,6 @@ def _render(
             "`record_deployment_recipe` so the next task starts from it.",
         )
 
-    # How the project is CHECKED — a different question from how it is started, and the only
-    # place the completion checklist may take a command from. Rendered here too, so an agent
-    # that reaches for the recipe before working gets both answers in one read.
     lines.append("\n\n## How this project is checked\n")
     if checks:
         lines.extend(f"\n- {check}" for check in checks)
@@ -72,10 +68,8 @@ def _render(
         )
     else:
         lines.append(
-            "\nNobody has recorded this yet, so the completion checklist asks for this "
-            "project's tests and linters without naming a command — a command guessed from a "
-            "build file is an instruction nobody verified. Once you have commands you have "
-            "actually RUN, record them with `record_check_commands`.",
+            "\nNobody has recorded project-wide reference checks. Once you run checks for a "
+            "directory, record them for the completion checklist with `record_check_commands`.",
         )
 
     files = [s for s in secrets if s.get("kind") == "file"]
@@ -186,48 +180,38 @@ async def record_check_commands(
     commands: list[str],
     evidence: str,
     project: str | None = None,
+    *,
+    directory: str,
 ) -> str:
-    """Call AFTER running this project's own tests, linter or type checker, to record how.
+    """Call after running the checks for a directory to record what worked.
 
-    The completion checklist every session gets at the end of a turn names a command only if
-    somebody recorded it for THIS project. Until then it asks for the project's tests and
-    linters without naming anything, because a command inferred from a build file is an
-    instruction nobody verified: knowing that a project uses Maven does not say whether its
-    tests are run with ``./mvnw test``, ``./mvnw -pl <module> test`` or a script beside it.
-
-    Write each entry as the checklist line you want the next session to see — a short claim and
-    the command that settles it, e.g. ``the affected tests pass — `./mvnw -pl core test` ``.
-    What you pass is printed verbatim, on the agent's side AND on the person's screen.
-
-    ``evidence`` is what you OBSERVED, in your own words: the run and what came back. Say so
-    plainly if you did not run them — it is stored verbatim beside the commands and shown to
-    whoever reads them next, so an unproved recording stays useful without pretending.
+    The completion checklist shows these checks when a changed file is under that directory.
+    Recording replaces the checks for the same directory. Use '.' only for checks intended for
+    all changes in the project.
 
     Args:
         commands: One check per entry, as the line to print. Blank entries are dropped.
         evidence: What you observed when you ran them. Say so if you did not run them.
         project: Project UUID or name. Omit to use the task's project.
+        directory: Repository-relative directory covered by the commands. Use '.' for the whole project.
     """
     cleaned = [line.strip() for line in commands if line.strip()]
     if not cleaned:
-        # Writing the empty list would erase whatever a person recorded on the settings page,
-        # and an agent calling this with nothing has worked nothing out. Refuse in words.
         return (
             "Nothing was recorded: every entry was blank. Pass one check per entry, each the "
             "line you want the next session's checklist to show, and say in `evidence` what "
             "you observed when you ran them."
         )
 
+    try:
+        patch = scoped_check_patch(directory, cleaned, evidence)
+    except ValueError as exc:
+        return f"Nothing was recorded: {exc}"
     project_id = await resolve_project(project)
-    client = get_client()
-    await client.update_project_settings(
-        project_id,
-        {COMMANDS_KEY: cleaned, EVIDENCE_KEY: evidence},
-    )
+    await get_client().update_project_settings(project_id, patch)
     return (
-        f"Recorded {len(cleaned)} check(s) for {project_id}, with your evidence attached. "
-        f"Every completion checklist in this project now names them; an operator can edit them "
-        f"on the project's Deployment settings page."
+        f"Recorded {len(cleaned)} check(s) for directory {directory!r} in {project_id}, "
+        "with your evidence attached."
     )
 
 

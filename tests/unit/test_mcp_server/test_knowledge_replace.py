@@ -17,6 +17,7 @@ retry after a timeout applied twice.
 from __future__ import annotations
 
 import re
+import xml.etree.ElementTree as ET
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -164,13 +165,13 @@ async def test_a_three_hundred_thousand_character_entry_changes_only_the_piece()
 
 @pytest.mark.asyncio
 async def test_a_piece_copied_from_the_rendered_answer_finds_the_stored_text() -> None:
-    """AF-229: get_knowledge renders `>` as `&gt;` and a stored `&gt;` as `&amp;gt;`. A piece an
-    agent copies out of that answer must find the body's own text after one decoding step."""
     body = "Before.\n\nIf a > b then x &gt; y.\n\nAfter.\n"
     client = _client(body)
     piece = "If a > b then x &gt; y."
+    xml = f"<content>{xml_text(piece)}</content>"
+    parsed = ET.fromstring(xml).text  # noqa: S314 — our own output
 
-    await _update(client, old_text=xml_text(piece), new_text=xml_text("If a ≥ b."))
+    await _update(client, old_text=parsed, new_text="If a ≥ b.")
 
     assert _sent(client)["content"] == "Before.\n\nIf a ≥ b.\n\nAfter.\n"
 

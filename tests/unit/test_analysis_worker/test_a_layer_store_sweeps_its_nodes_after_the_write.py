@@ -4,15 +4,14 @@ Measured 2026-10-23/24 on the dev stand: to delete the nodes a run did not emit 
 back the fqn of every node of each label the layer owns (`_stored_fqns`) and diffed them in the worker.
 For keycloak's `Function` that was 80 040 rows in one 11.4 MB reply, decoded by betterproto inside
 the worker's event loop — 7.5 s in its image — and a 27.7 s `/metrics` gap during the L3 store when
-three more layer processes shared the worker's two cores. The store now stamps every node it writes
-(`LAYER_STORE_PROPERTY`, the stamp its edges carry since ADR-193) and, after the write, asks
-graph-service to delete the layer's nodes without that stamp and to collapse twins — statements that
+three more layer processes shared the worker's two cores. The store stamps owned nodes and asks
+graph-service to delete the layer's nodes without a live stamp and to collapse twins — statements that
 answer with a count. What these tests pin, against a double of graph-service that records every call
 in order (the deletions themselves are held on a real Neo4j by
 `tests/integration/test_a_layer_store_reads_nothing_back_that_grows_with_the_graph_neo4j.py`):
 
 * a full store sends no read at all — every reply it decodes is a count;
-* every node row carries this store's stamp, the one its edges carry;
+* the sweep preserves every stamp carried by an owned node or edge;
 * each label the layer owns is swept, after the last batch and before the layer's edges are swept;
 * a store whose edges could not be written sweeps no node, an incremental store sweeps none;
 * the sweep says what it removed per label in one line, zero included, a count it could not read
@@ -33,7 +32,7 @@ import pytest
 from ai_council_plugins.context import EdgeData, NodeData
 from ai_council_proto.ai_council.graph.v1 import BatchUpsertResponse, QueryResponse
 from ai_council_shared.graph_batch import LAYER_STORE_PROPERTY, decode_rows
-from analysis_worker import storage
+from analysis_worker import node_sweep, storage
 from grpclib.const import Status
 from grpclib.exceptions import GRPCError
 
@@ -148,7 +147,7 @@ async def test_a_full_store_sends_no_read(monkeypatch: pytest.MonkeyPatch) -> No
 
 
 @pytest.mark.asyncio
-async def test_every_node_row_carries_the_stamp_its_edges_carry(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_the_sweep_keeps_every_current_node_and_edge_stamp(monkeypatch: pytest.MonkeyPatch) -> None:
     graph = _Graph()
 
     await _store(monkeypatch, graph)
@@ -156,8 +155,11 @@ async def test_every_node_row_carries_the_stamp_its_edges_carry(monkeypatch: pyt
     rows = [rows for _, rows in graph.batches()]
     node_stamps = {node.properties.get(LAYER_STORE_PROPERTY) for nodes, _ in rows for node in nodes}
     edge_stamps = {edge.properties.get(LAYER_STORE_PROPERTY) for _, edges in rows for edge in edges}
-    assert len(node_stamps) == 1 and None not in node_stamps and "" not in node_stamps, node_stamps
-    assert node_stamps == edge_stamps, "one store, one stamp"
+    assert node_stamps and edge_stamps
+    expected = node_stamps | edge_stamps
+    assert all(stamp and stamp.startswith("L3_metrics:") for stamp in expected)
+    for _, request in graph.queries(lambda c: _is_node_sweep(c) or "DELETE r" in c):
+        assert set(json.loads(request.parameters["live_stamps"])) == expected
 
 
 @pytest.mark.parametrize("layer_key", sorted(storage.LAYER_CLEANUP_LABELS))
@@ -175,8 +177,13 @@ async def test_each_label_the_layer_owns_is_swept_after_the_write(
     )
     last_batch = max(i for i, _ in graph.batches())
     assert all(i > last_batch for i, _ in sweeps), "a node was deleted before the layer was written"
-    [stamp] = {node.properties[LAYER_STORE_PROPERTY] for _, (nodes, _e) in graph.batches() for node in nodes}
-    assert all(r.parameters.get("layer_store") == stamp for _, r in sweeps), "the sweep is told which store it is"
+    live = json.loads(sweeps[0][1].parameters["live_stamps"])
+    for _, (nodes, _) in graph.batches():
+        for node in nodes:
+            if node.label in storage.LAYER_CLEANUP_LABELS[layer_key]:
+                assert node.properties[LAYER_STORE_PROPERTY] in live
+            else:
+                assert LAYER_STORE_PROPERTY not in node.properties
     edge_sweeps = graph.queries(lambda c: "DELETE r" in c)
     assert all(i > max(j for j, _ in sweeps) for i, _ in edge_sweeps), (
         "the layer's edges are swept after its nodes, among the nodes that stay"
@@ -215,7 +222,7 @@ async def test_an_incremental_store_sweeps_no_node(
     """Control: a hook's file set does not own the layer."""
     graph = _Graph()
 
-    with caplog.at_level(logging.INFO, logger=storage.logger.name):
+    with caplog.at_level(logging.INFO, logger=node_sweep.logger.name):
         await _store(monkeypatch, graph, incremental_cleanup_fqns={f"{PID}::java_class/org.acme.Gzip"})
 
     assert graph.batches(), "the layer was written"
@@ -229,7 +236,7 @@ async def test_the_sweep_names_what_it_removed_per_label_zero_included(
 ) -> None:
     graph = _Graph(sweeps=[{"Function": 2}])
 
-    with caplog.at_level(logging.INFO, logger=storage.logger.name):
+    with caplog.at_level(logging.INFO, logger=node_sweep.logger.name):
         await _store(monkeypatch, graph)
 
     [line] = _removal_lines(caplog)
@@ -243,7 +250,7 @@ async def test_a_count_the_reply_did_not_carry_is_unknown(
 ) -> None:
     graph = _Graph(sweeps=[None])
 
-    with caplog.at_level(logging.INFO, logger=storage.logger.name):
+    with caplog.at_level(logging.INFO, logger=node_sweep.logger.name):
         await _store(monkeypatch, graph)
 
     [line] = _removal_lines(caplog)
@@ -256,10 +263,10 @@ async def test_a_sweep_that_removed_a_whole_statement_s_worth_asks_again(
 ) -> None:
     """One statement deletes at most `_DELETE_CHUNK` nodes, so its transaction stays bounded however
     many a run dropped; a full statement means there may be more."""
-    chunk = storage._DELETE_CHUNK
+    chunk = node_sweep._DELETE_CHUNK
     graph = _Graph(sweeps=[{"Function": chunk}, {"Class": chunk - 500, "Function": 500}, {"Function": 3}])
 
-    with caplog.at_level(logging.INFO, logger=storage.logger.name):
+    with caplog.at_level(logging.INFO, logger=node_sweep.logger.name):
         await _store(monkeypatch, graph)
 
     sweeps = [r for _, r in graph.queries(_is_node_sweep)]
@@ -276,7 +283,7 @@ async def test_twins_are_collapsed_after_the_sweep_and_said(
     twin = f"{PID}::java_function/org.acme.Gzip.encode"
     graph = _Graph(twins={"Function": (1, 2, [twin])})
 
-    with caplog.at_level(logging.INFO, logger=storage.logger.name):
+    with caplog.at_level(logging.INFO, logger=node_sweep.logger.name):
         await _store(monkeypatch, graph)
 
     [(collapsed_at, collapse)] = graph.queries(_is_twin_collapse)

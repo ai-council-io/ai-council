@@ -76,7 +76,7 @@ test('Knowledge — an unmeasured and a held entry say so, and the filter finds 
   const card = (title: string) => page.getByTestId('knowledge-list').getByText(title, { exact: true })
   /** The listing row of an entry: its card (`bg-card`), found by its title. */
   const row = (title: string) => page.getByTestId('knowledge-list').locator('.bg-card').filter({ hasText: title }).first()
-  const search = page.getByPlaceholder(/search/i).first()
+  const search = page.getByPlaceholder('Search titles or tags...', { exact: true })
 
   try {
     await seed(unmeasuredTitle, { line_unmeasured: unmeasuredReason })
@@ -102,7 +102,8 @@ test('Knowledge — an unmeasured and a held entry say so, and the filter finds 
     await shown(row(unmeasuredTitle).getByText('branch not measured', { exact: true })).toBeVisible()
 
     // The filter: both, each with its own badge.
-    await page.getByRole('button', { name: 'Branch not measured' }).click()
+    await page.getByRole('button', { name: 'Filters', exact: true }).click({ timeout: 20_000 })
+    await page.getByTestId('knowledge-filters').getByRole('button', { name: 'Branch not measured' }).click({ timeout: 20_000 })
     await shown(card(unmeasuredTitle)).toBeVisible()
     await shown(card(heldTitle)).toBeVisible()
     await shown(row(heldTitle).getByText('held', { exact: true })).toBeVisible()

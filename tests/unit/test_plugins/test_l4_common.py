@@ -400,6 +400,31 @@ class TestArchitecturePatternPlugin:
             previous_results={"L1_structure": l1, "L2_dependencies": l2},
         )
 
+    def test_php_modules_without_recognized_layers_have_unclassified_style(self) -> None:
+        module_names = ("Authentication", "Currency", "Data", "DateTime")
+        namespaces = ("App", *(f"App.{name}" for name in module_names))
+        l1 = AnalysisResult(
+            layer="L1_structure",
+            language=Language.PHP,
+            metadata={"namespace_fqns": {name: f"proj::php_namespace/{name}" for name in namespaces}},
+        )
+        l2 = AnalysisResult(layer="L2_dependencies", language=Language.PHP)
+        ctx = AnalysisContext(
+            project_id="proj",
+            project_path=Path("/tmp"),
+            language=Language.PHP,
+            previous_results={"L1_structure": l1, "L2_dependencies": l2},
+        )
+
+        result = ArchitecturePatternPlugin().detect_architecture_patterns(ctx)
+
+        assert result is not None
+        assert result.metadata["architecture_style"] == "unclassified"
+        groups = [node for node in result.nodes if node.label == "ArchGroup"]
+        assert {group.properties["name"] for group in groups} == set(module_names)
+        assert {group.properties["style"] for group in groups} == {"unclassified"}
+        assert {group.properties["layer_level"] for group in groups} == {-1}
+
     def test_detects_clean_architecture(self) -> None:
         components = {
             "proj::pkg/root.domain": "domain",

@@ -1,7 +1,10 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
-import { Settings2, Ticket } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
+import { ArrowLeft, Settings2, Ticket } from 'lucide-react'
+import { ListPane } from '@/components/common/ListPane'
+import { SplitView, WorkPage, WorkPageHeader } from '@/components/common/WorkPage'
+import { useListReturn } from '@/components/common/use-list-return'
+import { useMediaQuery } from '@/lib/use-media-query'
 import { Button } from '@/components/ui/button'
 import { LoadingSpinner } from '@/components/common/LoadingSpinner'
 import { EmptyState } from '@/components/common/EmptyState'
@@ -36,6 +39,8 @@ const TicketRow = memo(function TicketRow({
   return (
     <button
       type="button"
+      data-list-entry={ticket.external_id}
+      aria-current={selected || undefined}
       onClick={() => onSelect(ticket.external_id)}
       className={`w-full rounded-md border p-3 text-left transition-colors ${
         selected
@@ -71,7 +76,6 @@ const TicketRow = memo(function TicketRow({
 const TicketList = memo(function TicketList({
   tickets,
   selectedId,
-  beside,
   total,
   hasMore,
   isLoadingMore,
@@ -80,7 +84,6 @@ const TicketList = memo(function TicketList({
 }: Readonly<{
   tickets: TicketSummary[]
   selectedId: string | null
-  beside: boolean
   total: number
   hasMore: boolean
   isLoadingMore: boolean
@@ -88,8 +91,7 @@ const TicketList = memo(function TicketList({
   onSelect: (externalId: string) => void
 }>) {
   return (
-    // `p-1` beside the panel insets the rows so a selected row's `ring-2` isn't clipped.
-    <div className={beside ? 'space-y-2 p-1 pr-3' : 'space-y-2'}>
+    <div className="space-y-2">
       {tickets.map((t) => (
         <TicketRow
           key={t.fqn || t.external_id}
@@ -183,7 +185,8 @@ function TicketsBrowser({
   const fallbackSummary = selectedId
     ? tickets.find((t) => t.external_id === selectedId) ?? null
     : null
-  const hasDetail = selectedId !== null
+  const wide = useMediaQuery('(min-width: 64rem)', true)
+  const { viewportRef, headingRef, detailRef } = useListReturn(selectedId, wide, isLoading || isRefreshing)
 
   // An old link (`?ticket=<id>`) is replaced by the ticket's own path; other parameters are kept.
   if (legacyTicket) {
@@ -194,46 +197,30 @@ function TicketsBrowser({
     return <Navigate to={queryString ? `${target}?${queryString}` : target} replace />
   }
 
-  if (isLoading && !first) {
-    return (
-      <div className="flex h-64 items-center justify-center">
-        <LoadingSpinner />
-      </div>
-    )
-  }
-
-  return (
-    <div className="flex h-full flex-col overflow-hidden">
-      {/* Fixed top zone — header + toolbar + optional sources panel stay pinned
-          while the list/detail region below scrolls independently. */}
-      <div className="shrink-0 space-y-4 px-6 pt-6 pb-4">
-        {/* On a phone the search takes its own full-width line and Manage sources wraps under
-            it; in one row the button ran past the right edge, out of reach. */}
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-          <div className="flex items-center gap-2">
-            <Ticket className="h-5 w-5" />
-            <h1 className="text-2xl font-bold">Tickets</h1>
-          </div>
-          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-            <DebouncedSearchBox
-              query={query}
-              onCommit={setQuery}
-              // Fits the field (w-80 less its icon and clear button, 254 px): the longer
-              // "Search by #number or key, …" measured 299 px in Chrome and was cut.
-              placeholder="Key, #number, subject or assignee…"
-              className="w-full sm:w-80"
-            />
-            <Button
-              variant={showSources ? 'secondary' : 'outline'}
-              size="sm"
-              onClick={() => setShowSources((v) => !v)}
-              className="gap-1"
-            >
-              <Settings2 className="h-3.5 w-3.5" />
-              Manage sources
-            </Button>
-          </div>
-        </div>
+  const tools = (
+    <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+      <DebouncedSearchBox
+        query={query}
+        onCommit={setQuery}
+        // Fits the field (w-80 less its icon and clear button, 254 px): the longer
+        // "Search by #number or key, …" measured 299 px in Chrome and was cut.
+        placeholder="Key, #number, subject or assignee…"
+        className="w-full sm:w-80"
+      />
+      <Button
+        variant={showSources ? 'secondary' : 'outline'}
+        size="sm"
+        onClick={() => setShowSources((v) => !v)}
+        className="gap-1"
+      >
+        <Settings2 className="h-3.5 w-3.5" />
+        Manage sources
+      </Button>
+    </div>
+  )
+  const header = (
+    <WorkPageHeader title="Tickets" icon={<Ticket className="h-5 w-5 shrink-0" />}
+      detailOpen={!!selectedId} focusRef={headingRef} tools={tools}>
 
         {/* Counts + status chips, all counted by the server over every ticket of the project.
             The chips are the base's statuses in the base's order with the search's counts, so
@@ -248,26 +235,30 @@ function TicketsBrowser({
                 : `${baseTotal.toLocaleString()} tickets`}
             </span>
 
-            <Badge
+            <Button
+              size="sm"
+              aria-pressed={statusFilter === null}
               variant={statusFilter === null ? 'default' : 'outline'}
-              className="cursor-pointer text-xs"
+              className="h-7 px-2 text-xs"
               onClick={() => setStatusFilter(null)}
             >
               All
-            </Badge>
+            </Button>
             {statuses.map((s) => (
-              <Badge
+              <Button
                 key={s.status}
+                size="sm"
+                aria-pressed={statusFilter === s.status}
                 variant={statusFilter === s.status ? 'default' : 'outline'}
                 className={cn(
-                  'cursor-pointer gap-1.5 text-xs',
+                  'h-7 gap-1.5 px-2 text-xs',
                   s.tickets === 0 && statusFilter !== s.status && 'opacity-60',
                 )}
                 onClick={() => setStatusFilter(statusFilter === s.status ? null : s.status)}
               >
                 {s.status}
                 <span className="tabular-nums opacity-70">{s.tickets.toLocaleString()}</span>
-              </Badge>
+              </Button>
             ))}
           </div>
         )}
@@ -279,61 +270,43 @@ function TicketsBrowser({
             <TicketSourcesSection projectId={projectId} />
           </div>
         )}
-      </div>
+    </WorkPageHeader>
+  )
 
-      {/* Content region — master (list) + detail, each with its own scroll. */}
+  const clearFilters = () => {
+    setQuery('')
+    setStatusFilter(null)
+  }
+  const list = (
+    <ListPane label="Tickets list" viewportRef={viewportRef} busy={isLoading || isRefreshing}>
+      {isLoading && !first ? <LoadingSpinner /> : tickets.length === 0 ? (
+        <EmptyState
+          icon={<Ticket className="h-12 w-12" />}
+          title={baseTotal === 0 ? 'No tickets yet' : 'No matching tickets'}
+          description={baseTotal === 0 ? <BindUnderManageSources />
+            : 'Search by number, key, subject or assignee, or clear the filters.'}
+          action={narrowed && <Button variant="outline" onClick={clearFilters}>Clear filters</Button>}
+        />
+      ) : (
+        <TicketList tickets={tickets} selectedId={selectedId} total={total} hasMore={hasMore}
+          isLoadingMore={isLoadingMore} onShowMore={showMore} onSelect={selectTicket} />
+      )}
+    </ListPane>
+  )
+  const detailPane = selectedId && (
+    <div ref={detailRef} tabIndex={-1} className="flex h-full min-h-0 flex-col gap-2">
+      <Button variant="ghost" size="sm" onClick={() => selectTicket(null)} aria-label="Back to tickets"
+        data-list-back className="h-10 shrink-0 self-start lg:hidden">
+        <ArrowLeft className="h-4 w-4" /> Tickets
+      </Button>
       <div className="min-h-0 flex-1">
-        <div className="flex h-full gap-4 overflow-hidden px-6 py-6">
-          <div
-            className={cn(
-              'min-h-0 overflow-y-auto transition-opacity',
-              hasDetail ? 'hidden shrink-0 lg:block lg:w-2/5 xl:w-[34%]' : 'flex-1',
-              // The rows belong to the previous search until the new answer lands.
-              isRefreshing && 'opacity-60',
-            )}
-            aria-busy={isRefreshing || undefined}
-          >
-            {tickets.length === 0 ? (
-              <EmptyState
-                icon={<Ticket className="h-12 w-12" />}
-                title={baseTotal === 0 ? 'No tickets yet' : 'No matching tickets'}
-                description={
-                  baseTotal === 0
-                    ? <BindUnderManageSources />
-                    : `None of the ${baseTotal.toLocaleString()} tickets matches. Search by number (#53368) or key (KC-12), subject or assignee, or clear the filters.`
-                }
-              />
-            ) : (
-              <TicketList
-                tickets={tickets}
-                selectedId={selectedId}
-                beside={hasDetail}
-                total={total}
-                hasMore={hasMore}
-                isLoadingMore={isLoadingMore}
-                onShowMore={showMore}
-                onSelect={selectTicket}
-              />
-            )}
-          </div>
-
-          {hasDetail && (
-            <div className="min-h-0 flex-1 overflow-hidden p-1">
-              <TicketDetailPanel
-                projectId={projectId ?? ''}
-                externalId={selectedId}
-                detail={detail}
-                fallback={fallbackSummary}
-                isLoading={detailLoading}
-                error={detailError}
-                onClose={() => selectTicket(null)}
-              />
-            </div>
-          )}
-        </div>
+        <TicketDetailPanel projectId={projectId ?? ''} externalId={selectedId} detail={detail}
+          fallback={fallbackSummary} isLoading={detailLoading} error={detailError}
+          onClose={() => selectTicket(null)} />
       </div>
     </div>
   )
+  return <WorkPage header={header}><SplitView list={list} detail={detailPane} /></WorkPage>
 }
 
 export default TicketsPage

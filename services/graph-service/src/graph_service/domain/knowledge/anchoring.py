@@ -24,6 +24,7 @@ from graph_service.domain.anchors import (
 )
 from graph_service.domain.held import HELD_REASON, HOLD_RELEASED, RELEASE_BY_LINE_CYPHER, RELEASED_FROM
 from graph_service.domain.knowledge.linking import _link_and_record
+from graph_service.domain.knowledge.project_scope import RESTRICT_TO_BRANCHES
 from graph_service.domain.knowledge.rows import _parse_tags
 
 if TYPE_CHECKING:
@@ -135,11 +136,14 @@ async def _place_revived_entry(
         )
         if not chosen:
             return None
-        return await move_entry_anchors(
+        moved = await move_entry_anchors(
             repo, project_id=project_id, entry_fqn=fqn, anchors=chosen,
             # The write path's rule: a branch is invented only when a WRITER measured it.
             create_missing=anchors is not None,
         )
+        if anchors and moved.complete:
+            await repo.query(RESTRICT_TO_BRANCHES, fqn=fqn)
+        return moved
     except Exception:
         logger.exception("could not re-place revived knowledge entry %s", fqn)
         return None

@@ -19,16 +19,20 @@ A delete of a forge credential or an installation writes its audit row through
 """
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from uuid import uuid4
 
+from ai_council_proto.ai_council.state.v1 import ListForgeDestinationsResponse
+from ai_council_shared.forge_destination import forge_origin
 from ai_council_shared.forge_providers import AuthMethod
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import Insert, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from state_service.audit_storage import AuditStorage
+from state_service.forge_destinations import destination_pages
 from state_service.models import (
     AuditLog,
     ForgeCredential,
@@ -53,6 +57,14 @@ class StoredToken:
     scopes: Sequence[str]
     account_username: str | None = None
     token_login: str | None = None
+    forge_binding: str = ""
+    expected_revision: str = ""
+    expected_access_token_enc: bytes = b""
+
+
+class ForgeConnectionChangedError(Exception):
+    """The transaction no longer belongs to the connection that started the exchange."""
+
 
 
 class ConnectionStorage(AuditStorage):
@@ -60,35 +72,36 @@ class ConnectionStorage(AuditStorage):
 
     _session_factory: async_sessionmaker[AsyncSession]
 
+    def forge_destination_pages(self) -> AsyncIterator[ListForgeDestinationsResponse]:
+        return destination_pages(self._session_factory)
+
     async def get_user_oauth_token(
         self,
         user_id: str,
         provider: str,
+        expected_revision: str = "",
     ) -> UserOAuthToken | None:
-        """Fetch the encrypted OAuth token row for a user+provider pair.
-
-        Returns ``None`` when no row exists (user hasn't connected this
-        forge).  Plain read — cross-refresh race protection belongs in
-        forge-service (T1.5.c) with a distinct locking primitive, not
-        in this repository.
-        """
+        """A bound lookup reads both halves in the same statement."""
+        stmt = _token_row(user_id, provider)
+        if expected_revision:
+            stmt = stmt.where(select(ForgeCredential.user_id).where(
+                ForgeCredential.user_id == user_id, ForgeCredential.provider == provider,
+                ForgeCredential.forge_revision == expected_revision,
+            ).exists())
         async with self._session_factory() as session:
-            result = await session.execute(
-                select(UserOAuthToken).where(
-                    UserOAuthToken.user_id == user_id,
-                    UserOAuthToken.provider == provider,
-                ),
-            )
-            return result.scalar_one_or_none()
+            return (await session.execute(stmt)).scalar_one_or_none()
 
     async def upsert_user_oauth_token(
         self, *, user_id: str, provider: str, token: StoredToken,
     ) -> UserOAuthToken:
         """Insert or update the sealed token row for a user+provider; the row as stored."""
         async with self._session_factory() as session:
-            await session.execute(_token_upsert(user_id, provider, token))
+            if token.expected_revision:
+                await _require_current(session, (user_id, provider), token)
+            result = await session.execute(_token_upsert(user_id, provider, token).returning(UserOAuthToken))
+            row = result.scalar_one()
             await session.commit()
-            return (await session.execute(_token_row(user_id, provider))).scalar_one()
+            return row
 
     async def get_forge_credential(
         self,
@@ -115,23 +128,24 @@ class ConnectionStorage(AuditStorage):
     ) -> ForgeCredential:
         """The person's own OAuth application, with the instance that issued it.
 
-        A token the person had PASTED for this forge goes in the same transaction: it is not
-        this application's token, and the next refresh would run the application's exchange
-        over a token it never issued. A token the application itself issued stays.
+        Only a repeat save of the same application keeps its token.
         """
         values = {
             "auth_method": AuthMethod.OAUTH_APP.value, "client_id": client_id,
-            "client_secret_enc": client_secret_enc, "base_url": base_url,
+            "client_secret_enc": client_secret_enc, "base_url": base_url, "forge_revision": str(uuid4()),
         }
         async with self._session_factory() as session:
             existing = await _credential_row(session, user_id, provider)
-            if existing is not None and existing.auth_method != AuthMethod.OAUTH_APP:
+            keep_token = _same_application(existing, client_id, base_url)
+            # Even competing first writes must acquire the unique key before clearing a token.
+            await _write_credential(session, (user_id, provider), values, existing)
+            if not keep_token:
                 await session.execute(delete(UserOAuthToken).where(
                     UserOAuthToken.user_id == user_id, UserOAuthToken.provider == provider,
                 ))
-            await _write_credential(session, (user_id, provider), values, existing)
+            credential = await _stored_credential(session, user_id, provider)
             await session.commit()
-            return await _stored_credential(session, user_id, provider)
+            return credential
 
     async def upsert_forge_token_connection(
         self, *, user_id: str, provider: str, base_url: str | None, token: StoredToken,
@@ -140,16 +154,16 @@ class ConnectionStorage(AuditStorage):
         the sealed token beside it, in ONE transaction — written apart, a failure between the
         two would leave a credential with no token or a token under an application's row."""
         values = {
-            "auth_method": AuthMethod.PERSONAL_TOKEN.value, "client_id": None,
+            "forge_revision": str(uuid4()), "auth_method": AuthMethod.PERSONAL_TOKEN.value, "client_id": None,
             "client_secret_enc": None, "base_url": base_url,
         }
         async with self._session_factory() as session:
             existing = await _credential_row(session, user_id, provider)
             await _write_credential(session, (user_id, provider), values, existing)
-            await session.execute(_token_upsert(user_id, provider, token))
-            await session.commit()
+            result = await session.execute(_token_upsert(user_id, provider, token).returning(UserOAuthToken))
+            stored = result.scalar_one()
             credential = await _stored_credential(session, user_id, provider)
-            stored = (await session.execute(_token_row(user_id, provider))).scalar_one()
+            await session.commit()
             return credential, stored
 
     @staticmethod
@@ -172,12 +186,18 @@ class ConnectionStorage(AuditStorage):
         user_id: str,
         provider: str,
     ) -> bool:
-        """Delete the token row for a user+provider; returns True if found. Audited."""
+        """Also invalidate pending exchanges, even if the first callback has not landed."""
+        async def disconnect(session: AsyncSession) -> UserOAuthToken | None:
+            current = await _credential_row(session, user_id, provider)
+            if current is not None:
+                current.forge_revision = str(uuid4())
+            row = (await session.execute(_token_row(user_id, provider).with_for_update())).scalar_one_or_none()
+            if current is not None and row is None:
+                await session.commit()
+            return row
+
         return await self._delete_audited(
-            stmt=select(UserOAuthToken).where(
-                UserOAuthToken.user_id == user_id,
-                UserOAuthToken.provider == provider,
-            ),
+            stmt=disconnect,
             entity_type="user_oauth_token",
             entity_id=f"{user_id}:{provider}",
             actor_id=user_id,
@@ -419,6 +439,7 @@ def _token_upsert(user_id: str, provider: str, token: StoredToken) -> Insert:
         access_token_enc=token.access_token_enc, refresh_token_enc=token.refresh_token_enc,
         expires_at=token.expires_at, scopes=list(token.scopes),
         account_username=token.account_username, token_login=token.token_login,
+        forge_binding=token.forge_binding or None,
     )
     return stmt.on_conflict_do_update(
         index_elements=["user_id", "provider"],
@@ -431,9 +452,29 @@ def _token_upsert(user_id: str, provider: str, token: StoredToken) -> Insert:
                 stmt.excluded.account_username, UserOAuthToken.account_username,
             ),
             "token_login": stmt.excluded.token_login,
+            "forge_binding": stmt.excluded.forge_binding,
             "updated_at": func.now(),
         },
     )
+
+
+def _same_application(existing: ForgeCredential | None, client_id: str, base: str | None) -> bool:
+    if existing is None or existing.auth_method != AuthMethod.OAUTH_APP or existing.client_id != client_id:
+        return False
+    try:
+        return forge_origin(existing.base_url or "") == forge_origin(base or "")
+    except ValueError:
+        return False
+
+
+async def _require_current(session: AsyncSession, key: tuple[str, str], token: StoredToken) -> None:
+    app = await _credential_row(session, *key)
+    if app is None or app.auth_method != AuthMethod.OAUTH_APP or app.forge_revision != token.expected_revision:
+        raise ForgeConnectionChangedError
+    if token.expected_access_token_enc:
+        current = (await session.execute(_token_row(*key).with_for_update())).scalar_one_or_none()
+        if current is None or current.access_token_enc != token.expected_access_token_enc:
+            raise ForgeConnectionChangedError
 
 
 async def _credential_row(
@@ -441,7 +482,7 @@ async def _credential_row(
 ) -> ForgeCredential | None:
     return (await session.execute(select(ForgeCredential).where(
         ForgeCredential.user_id == user_id, ForgeCredential.provider == provider,
-    ))).scalar_one_or_none()
+    ).with_for_update())).scalar_one_or_none()
 
 
 async def _stored_credential(session: AsyncSession, user_id: str, provider: str) -> ForgeCredential:

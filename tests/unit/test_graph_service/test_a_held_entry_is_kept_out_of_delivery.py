@@ -102,10 +102,12 @@ class TestTheListing:
 
     def test_asking_for_held_entries_lists_them(self) -> None:
         from graph_service.domain.knowledge.listing import ListingLayers
+        from graph_service.domain.knowledge.project_scope import project_knowledge
 
         page, count = self._build(layers=ListingLayers(include_held=True))
-        assert f"k.{HELD_REASON} IS NULL" not in page
-        assert f"k.{HELD_REASON} IS NULL" not in count
+        proof = project_knowledge()
+        assert f"k.{HELD_REASON} IS NULL" not in page.replace(proof, "")
+        assert f"k.{HELD_REASON} IS NULL" not in count.replace(proof, "")
 
     def test_the_reader_is_told_why_an_entry_is_held(self) -> None:
         """A held entry listed or read by address carries its reason — the column asked for reaches the entry."""

@@ -6,7 +6,7 @@ from pydantic import BaseModel
 
 
 class ReanalyzeFileRequest(BaseModel):
-    """Request to re-analyze a single file."""
+    """Notification that a file changed."""
 
     file_path: str
 
@@ -20,3 +20,4 @@ class ReanalyzeFileResponse(BaseModel):
 
     status: str
     message: str = ""
+    job_id: str | None = None

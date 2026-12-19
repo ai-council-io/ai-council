@@ -24,6 +24,7 @@ from ai_council_plugins.data_layer.source_text import (
     string_literal,
     top_level_split,
 )
+from ai_council_plugins.node_identity import entity_suffix
 
 
 def parse_ts_orm_files(
@@ -49,6 +50,7 @@ def _collect_prisma_models(
     for prisma_file in project_path.rglob("schema.prisma"):
         for table in _parse_prisma_schema(prisma_file, project_id):
             table.source_path = source_path_of(prisma_file, project_path)
+            table.class_fqn += entity_suffix(table.source_path)
             tables.append(table)
 
 

@@ -22,7 +22,7 @@ from api_gateway import branch_memo
 from api_gateway.reader_at import ReaderAt
 from api_gateway.routes import conventions
 from mcp_server.gateway_client import AsyncHTTPClient
-from mcp_server.tools import knowledge_tool
+from mcp_server.tools import graph, knowledge_tool, tickets
 from mcp_server.tools.knowledge_tool import list_knowledge, update_knowledge
 from mcp_server.writer_line import ReaderLine, WriterLine
 
@@ -145,6 +145,32 @@ def _recording_client(seen: list[httpx.Request], answer: dict[str, Any]) -> Asyn
         base_url="http://gateway", transport=httpx.MockTransport(_answer),
     )
     return client
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("module", "tool", "target", "path", "extra_params"),
+    [(graph, "explore_entity", "file/a.py", "entity-context/file/a.py", {"snippet_lines": "30"}),
+     (tickets, "get_ticket", "42", "tickets/42", {})],
+)
+async def test_context_and_ticket_send_the_measured_line(
+    monkeypatch: pytest.MonkeyPatch, module: Any, tool: str, target: str,  # noqa: ANN401
+    path: str, extra_params: dict[str, str],
+) -> None:
+    seen: list[httpx.Request] = []
+    client = _recording_client(seen, {"entity": {"fqn": "file/a.py"}, "external_id": "42"})
+    branch = await _gateway_answer(monkeypatch, base=_BASE)
+    with (
+        patch.object(module, "resolve_project", new=AsyncMock(return_value=_PID)),
+        patch.object(module, "get_client", return_value=client),
+        patch.object(client, "get_session_branch", new=AsyncMock(return_value=branch)),
+        patch("mcp_server.gateway_client.incoming_authorization", return_value="Bearer t"),
+        calling_as(session_id="s-1"),
+    ):
+        await getattr(module, tool)(target, project=_PID, repo=_REPO)
+
+    assert [request.url.path for request in seen] == [f"/api/v1/projects/{_PID}/{path}"]
+    assert dict(seen[0].url.params) == {"branch": "feat/x", "repo_id": _REPO, "base": _BASE, **extra_params}
 
 
 @pytest.mark.asyncio

@@ -40,7 +40,7 @@ const BREAKDOWN_LABELS: Array<{ key: 'maintainability' | 'reliability' | 'securi
   { key: 'maintainability', label: 'Maintainability' },
   { key: 'reliability', label: 'Reliability' },
   { key: 'security', label: 'Security' },
-  { key: 'structure', label: 'Structure' },
+  { key: 'structure', label: 'Packages outside DSM cyclic groups' },
 ]
 
 // A dimension nothing measured (security without SonarQube: nothing native inspects code for

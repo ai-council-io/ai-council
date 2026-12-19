@@ -19,7 +19,7 @@ from api_gateway.schemas.usages import UsagesResponse
 from graph_service.domain.call_coverage import LANGUAGES_OF_CYPHER, PROJECT_WRITTEN_CYPHER, WRITTEN_CYPHER
 from graph_service.domain.graph_view import get_project_graph
 from graph_service.domain.paths import find_path
-from graph_service.domain.search import find_usages
+from graph_service.domain.search import USAGES_CYPHER, find_usages
 from mcp_server.tools.formatters import format_graph, format_path, format_usages
 from mcp_server.xml_text import xml_text
 
@@ -33,6 +33,8 @@ _WRITTEN = (("java", "exact", 2), ("kotlin", "not_built", 1))
 
 class _Repo:
     async def query(self, cypher: str, **params: Any) -> list[dict[str, Any]]:
+        if cypher == USAGES_CYPHER:
+            return [{"usages": [], "total": 0, "hidden_test_usages": 0}]
         if cypher == LANGUAGES_OF_CYPHER:
             return [{"language": _LANGUAGE[f]} for f in params["fqns"] if f in _LANGUAGE]
         if cypher in (WRITTEN_CYPHER, PROJECT_WRITTEN_CYPHER):

@@ -99,8 +99,6 @@ def _build(
         "file_fqns": file_fqns,
         "file_modules": dict(modules.file_modules),
         "file_crate_roots": dict(modules.file_crate_roots),
-        # A dict, not a list: the edit hook's per-file run merges its own L1's dicts into the full
-        # run's (`reanalyze._with_own_l1`), so a module of another file stays declared there.
         "declared_modules": dict(modules.declaring_file),
         "crate_fqns": crate_fqns,
     }

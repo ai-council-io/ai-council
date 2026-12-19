@@ -74,7 +74,7 @@ describe('SeedPanel', () => {
       data: { runs: [run({ captured: 3, already_captured: 2 })] },
     } as never)
 
-    wrap(<SeedPanel projectId="p-1" />)
+    wrap(<SeedPanel projectId="p-1" canEdit />)
 
     await waitFor(() => {
       expect(screen.getByText(/3 new/)).toBeInTheDocument()
@@ -87,7 +87,7 @@ describe('SeedPanel', () => {
       data: { runs: [run({ captured: 100, history_truncated: true })] },
     } as never)
 
-    wrap(<SeedPanel projectId="p-1" />)
+    wrap(<SeedPanel projectId="p-1" canEdit />)
 
     await waitFor(() => {
       expect(screen.getByText(/stopped at the cap/)).toBeInTheDocument()
@@ -104,7 +104,7 @@ describe('SeedPanel', () => {
       data: { runs: [run({ history_truncated: false })] },
     } as never)
 
-    wrap(<SeedPanel projectId="p-1" />)
+    wrap(<SeedPanel projectId="p-1" canEdit />)
 
     await waitFor(() => expect(screen.getByText(/3 new/)).toBeInTheDocument())
     expect(screen.queryByText(/stopped at the cap/)).not.toBeInTheDocument()
@@ -119,7 +119,7 @@ describe('SeedPanel', () => {
       data: { runs: [run({ history_truncated: null })] },
     } as never)
 
-    wrap(<SeedPanel projectId="p-1" />)
+    wrap(<SeedPanel projectId="p-1" canEdit />)
 
     await waitFor(() => {
       expect(screen.getByText(/coverage not measured/)).toBeInTheDocument()
@@ -134,7 +134,7 @@ describe('SeedPanel', () => {
       },
     } as never)
 
-    wrap(<SeedPanel projectId="p-1" />)
+    wrap(<SeedPanel projectId="p-1" canEdit />)
 
     await waitFor(() => {
       expect(screen.getByText(/forge unreachable/)).toBeInTheDocument()
@@ -146,7 +146,7 @@ describe('SeedPanel', () => {
       data: { workflow_id: 'w', started: false, repositories: 2 },
     } as never)
 
-    wrap(<SeedPanel projectId="p-1" />)
+    wrap(<SeedPanel projectId="p-1" canEdit />)
     fireEvent.click(screen.getByRole('button', { name: /fill from history/i }))
 
     await waitFor(() => expect(toasts.success).toHaveLength(1))
@@ -177,7 +177,7 @@ describe('SeedPanel', () => {
     )
     vi.mocked(apiClient.post).mockRejectedValue(refusal as never)
 
-    wrap(<SeedPanel projectId="p-1" />)
+    wrap(<SeedPanel projectId="p-1" canEdit />)
     fireEvent.click(screen.getByRole('button', { name: /fill from history/i }))
 
     await waitFor(() => expect(toasts.error).toHaveLength(1))

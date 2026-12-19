@@ -2044,13 +2044,9 @@ async def projects_missing_defaults(
 # Deriving the comparison from the write-map itself keeps it honest if a
 # future field joins the import payload.
 #
-# The comparison MUST be null-safe (``node[k] IS NOT NULL AND …``, wrapped in
-# ``coalesce(…, false)``).  A property the node does not carry yet — an
-# adopted foreign node has no ``imported_source_fqn`` — makes ``node[k] = …``
-# evaluate to NULL, and ``all()`` over a NULL predicate returns NULL, not
-# false.  ``NOT NULL`` is NULL, so the FOREACH guard below would silently
-# choose the empty list and write NOTHING: the node was reported adopted while
-# its provenance stamp never landed, and every later import re-adopted it.
+# A null in the write map removes the property and matches only an absent
+# property on the node. The comparison must also detect a missing property
+# when the import supplies a value, such as ``imported_source_fqn`` on adoption.
 #
 # NO auto-binding here: ``rebind_conventions`` runs separately after
 # every imported convention lands, so cross-references resolve.
@@ -2090,8 +2086,8 @@ WITH node, final_fqn,
        node IS NOT NULL AND final_fqn = node.fqn
        AND all(k IN keys($on_match_props)
                WHERE k = 'updated_at'
-                  OR (node[k] IS NOT NULL
-                      AND node[k] = $on_match_props[k])),
+                  OR coalesce(node[k] = $on_match_props[k],
+                              node[k] IS NULL AND $on_match_props[k] IS NULL)),
        false
      ) AS was_unchanged
 MERGE (c:{label} {{fqn: final_fqn}})

@@ -1,4 +1,4 @@
-import { useRef, useCallback, useEffect } from 'react'
+import { useRef, useCallback, useLayoutEffect } from 'react'
 import CytoscapeComponent from 'react-cytoscapejs'
 import type cytoscape from 'cytoscape'
 import { graphStyles, nodeColor } from '../lib/graph-styles'
@@ -94,13 +94,11 @@ export function GraphCanvas({
     [onNodeClick, onNodeDoubleClick, onCyReady],
   )
 
-  // Re-run layout when layout changes
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (cyRef.current && nodes.length > 0) {
       cyRef.current.layout(layout).run()
     }
-  }, [layout, nodes.length])
-
+  }, [instanceKey, layout, nodes.length])
 
   if (nodes.length === 0) return null
 
@@ -111,7 +109,6 @@ export function GraphCanvas({
       key={instanceKey}
       elements={elements}
       stylesheet={graphStyles}
-      layout={layout}
       cy={handleCyReady}
       className="h-full w-full"
       minZoom={0.2}

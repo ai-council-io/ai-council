@@ -26,7 +26,7 @@
 #
 # This file is the only source: the loader reads no override file, and the
 # mcp-server container mounts no project source to read one from. Per-project
-# text therefore arrives as DATA (`check_commands`, `conventions`) — see
+# text therefore arrives as DATA (`check_groups`, `conventions`) — see
 # `mcp_server/prompts/__init__.py`.
 
 think_about_whether_you_are_done:
@@ -39,33 +39,31 @@ think_about_whether_you_are_done:
     Before declaring the task done, verify each item.
 
     ### Code Quality
-    {#- A command is printed only when somebody recorded it for THIS project (an operator on the
-        Deployment settings page, or an agent through `record_check_commands`). Nothing is
-        guessed from the detected stack: "Maven" does not tell anyone which command runs the
-        tests here. The `{%- … %}` form throughout keeps the list tight — this block is the part
-        the Stop hook puts on the PERSON's screen. #}
-    {%- if check_commands %}
-    The checks recorded for THIS project:
-    {%- for command in check_commands %}
-    - [ ] {{ command }}
-    {%- endfor %}
-    {%- if check_commands_evidence %}
-
-    _How these were established: {{ check_commands_evidence }}_
-    {% endif %}
-    {%- else %}
     - [ ] The project's own **tests pass** — the ones that cover this change
     - [ ] Its **linter and type checker** are clean, if it has them
+    {%- if check_groups %}
+    {%- for group in check_groups %}
+
+    Checks recorded for {{ "the whole project" if group.directory == "." else group.directory }}:
+    {%- for command in group.commands %}
+    - [ ] {{ command }}
+    {%- endfor %}
+    {%- if group.evidence %}
+
+    _How these were established: {{ group.evidence }}_
     {%- endif %}
+    {%- endfor %}
+    {%- else %}
+
+    No recorded checks apply to the files in this change. Use the project's targeted checks.
+    {%- endif %}
+
     - [ ] No **security vulnerabilities** introduced (OWASP top 10)
 
     <!--AGENT-ONLY-->
-    {% if not check_commands %}
+    {% if not check_groups %}
 
-    Nobody has recorded how this project is checked, which is why the item above names no
-    command: a command guessed from a build file is an instruction nobody verified. If you
-    worked the commands out and RAN them, record them with `record_check_commands` — every
-    later checkpoint in this project then names them instead of asking in the abstract.
+    Once you have run a targeted check, use `record_check_commands` with the directory it covers.
     {% endif %}
     {#- What the window holds is the hook's record of what it was handed, never "a rulebook went
         out": a rulebook larger than its channel leaves rules out (`mcp_server.reflection_core`). #}

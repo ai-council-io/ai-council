@@ -10,7 +10,11 @@ if TYPE_CHECKING:
 else:
     from pydantic.dataclasses import dataclass
 
-from typing import Dict
+from typing import (
+    Dict,
+    List,
+    Optional,
+)
 
 import betterproto
 from pydantic.dataclasses import rebuild_dataclass
@@ -33,6 +37,97 @@ class ErrorCode(betterproto.Enum):
         from pydantic_core import core_schema
 
         return core_schema.int_schema(ge=0)
+
+
+@dataclass(eq=False, repr=False)
+class KnowledgeReviewQueueDiagnostics(betterproto.Message):
+    """
+    Review queue aggregates at a UTC instant. A missing event count means no dated event survived.
+    """
+
+    as_of: str = betterproto.string_field(1)
+    stock: Dict[str, "ReviewQueueStock"] = betterproto.map_field(
+        2, betterproto.TYPE_STRING, betterproto.TYPE_MESSAGE
+    )
+    days: List["ReviewQueueDay"] = betterproto.message_field(3)
+    last_answer_in_window: Dict[str, str] = betterproto.map_field(
+        4, betterproto.TYPE_STRING, betterproto.TYPE_STRING
+    )
+    last_take_in_window: Dict[str, str] = betterproto.map_field(
+        5, betterproto.TYPE_STRING, betterproto.TYPE_STRING
+    )
+    balance: Optional["ReviewQueueBalance"] = betterproto.message_field(
+        6, optional=True
+    )
+    today_spent: int = betterproto.int32_field(7)
+    unique_entries: int = betterproto.int32_field(8)
+    account_hold_until: Optional[str] = betterproto.string_field(9, optional=True)
+    worker_unreached_at: Optional[str] = betterproto.string_field(10, optional=True)
+    probe_share: Optional["ReviewQueueProbeShare"] = betterproto.message_field(
+        11, optional=True
+    )
+
+
+@dataclass(eq=False, repr=False)
+class ReviewQueueProbeShare(betterproto.Message):
+    """
+    The automatic calibration share measured against the budget last used to allocate today's work.
+    """
+
+    daily_budget: int = betterproto.int32_field(1)
+    allowance: int = betterproto.int32_field(2)
+    exhausted_while_competing: bool = betterproto.bool_field(3)
+
+
+@dataclass(eq=False, repr=False)
+class ReviewQueueStock(betterproto.Message):
+    pending: int = betterproto.int32_field(1)
+    leased: int = betterproto.int32_field(2)
+    ready: int = betterproto.int32_field(3)
+    deferred: int = betterproto.int32_field(4)
+    due_to_close: int = betterproto.int32_field(5)
+    held: int = betterproto.int32_field(6)
+    owner_requested: int = betterproto.int32_field(7)
+    waiting_for_worker: int = betterproto.int32_field(8)
+    waiting_for_retry: int = betterproto.int32_field(9)
+    unknown_dates: int = betterproto.int32_field(10)
+    shown_waiting_over_72_h: int = betterproto.int32_field(11)
+    oldest_ready_age_s: Optional[int] = betterproto.int64_field(12, optional=True)
+    quiet: int = betterproto.int32_field(13)
+    earliest_eligible_at: Optional[str] = betterproto.string_field(14, optional=True)
+
+
+@dataclass(eq=False, repr=False)
+class ReviewQueueDay(betterproto.Message):
+    date_utc: str = betterproto.string_field(1)
+    partial: bool = betterproto.bool_field(2)
+    by_kind: Dict[str, "ReviewQueueFlow"] = betterproto.map_field(
+        3, betterproto.TYPE_STRING, betterproto.TYPE_MESSAGE
+    )
+    observed_open: Optional[int] = betterproto.int32_field(4, optional=True)
+    observed_at: Optional[str] = betterproto.string_field(5, optional=True)
+
+
+@dataclass(eq=False, repr=False)
+class ReviewQueueFlow(betterproto.Message):
+    created: Optional[int] = betterproto.int32_field(1, optional=True)
+    reopened: Optional[int] = betterproto.int32_field(2, optional=True)
+    closed_without_model: Optional[int] = betterproto.int32_field(3, optional=True)
+    answered: Optional[int] = betterproto.int32_field(4, optional=True)
+    other_exits: Optional[int] = betterproto.int32_field(5, optional=True)
+    recorded_net_change: Optional[int] = betterproto.int32_field(6, optional=True)
+    within_budget: Optional[int] = betterproto.int32_field(7, optional=True)
+    owner_takes: Optional[int] = betterproto.int32_field(8, optional=True)
+    unknown_exit_dates: int = betterproto.int32_field(9)
+
+
+@dataclass(eq=False, repr=False)
+class ReviewQueueBalance(betterproto.Message):
+    baseline_at: str = betterproto.string_field(1)
+    baseline_open: int = betterproto.int32_field(2)
+    observed_change: int = betterproto.int32_field(3)
+    recorded_change: int = betterproto.int32_field(4)
+    residual: int = betterproto.int32_field(5)
 
 
 @dataclass(eq=False, repr=False)
@@ -167,4 +262,6 @@ class DegradedSource(betterproto.Message):
     """
 
 
+rebuild_dataclass(KnowledgeReviewQueueDiagnostics)  # type: ignore
+rebuild_dataclass(ReviewQueueDay)  # type: ignore
 rebuild_dataclass(ErrorDetail)  # type: ignore

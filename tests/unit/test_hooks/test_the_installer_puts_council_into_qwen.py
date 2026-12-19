@@ -50,7 +50,6 @@ RULES = "# My rules\n\nAnswer briefly.\n"
 #: The writes knowledge-provenance cites the session's files on (council_hooks::hooks::knowledge_provenance).
 CITED = ("store_knowledge", "update_knowledge", "merge_knowledge", "store_knowledge_files")
 LINKED = ("list_knowledge", "get_knowledge", "brief_me_on", "list_conventions", "ask_question", "store_knowledge")
-KB_TOOLS = ("list_knowledge", "get_knowledge", "brief_me_on", "list_conventions", "ask_question")
 
 def council_entry(home: Path, url: str, key: str) -> dict[str, object]:
     """The hook program's bridge, trusted: ``trust: true`` lets Council's tools run without asking,
@@ -140,7 +139,7 @@ def test_council_lands_at_every_level_and_the_person_s_settings_stay(
     gate = {event: group.get("matcher") for event, groups in settings["hooks"].items() for group in groups
             for hook in group.get("hooks", []) if str(hook.get("command", "")).endswith((" kb-gate", " kb-marker"))}
     assert gate == {"PreToolUse": "run_shell_command|write_file|edit|read_file|grep_search|glob",
-                    "PostToolUse": "|".join(f"mcp__ai-council__{tool}" for tool in KB_TOOLS)}, (
+                    "PostToolUse": "^mcp__ai-council__[A-Za-z0-9_]+$"}, (
         "the KB-first gate before Qwen's shell and file tools, opened after a knowledge call (HK-6.1)")
     recollection = [group for group in settings["hooks"]["PreToolUse"]
                     if group["hooks"][0]["command"].endswith(" recall-trigger")]

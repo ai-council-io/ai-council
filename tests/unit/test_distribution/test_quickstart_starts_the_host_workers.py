@@ -66,6 +66,8 @@ _FAKE_CLAUDE = r"""#!/usr/bin/env bash
 [[ "$*" == "auth status" ]] && exit "${FAKE_CLAUDE_AUTH_RC:-0}"
 echo "fake claude: unexpected: $*" >&2; exit 1
 """
+_FAKE_NODE = '#!/usr/bin/env bash\nexit 0\n'
+_FAKE_NPM = '#!/usr/bin/env bash\nexit 0\n'
 
 _RECORDING_DEPLOY = '#!/usr/bin/env bash\necho "deploy $*" >> "$ACTIONS_LOG"\n'
 
@@ -91,8 +93,19 @@ def _executable(path: Path, body: str) -> None:
     path.chmod(0o755)
 
 
+@pytest.fixture(scope="module")
+def machine_bin(tmp_path_factory: pytest.TempPathFactory) -> str:
+    """The machine's own programs without node and npm, which the tests put in themselves."""
+    bindir = tmp_path_factory.mktemp("machine-bin")
+    for directory in ("/usr/local/bin", "/usr/bin", "/bin"):
+        for program in Path(directory).iterdir():
+            if program.name not in {"node", "npm"} and not (bindir / program.name).exists():
+                (bindir / program.name).symlink_to(program)
+    return str(bindir)
+
+
 @pytest.fixture
-def checkout(tmp_path: Path) -> dict:
+def checkout(tmp_path: Path, machine_bin: str) -> dict:
     root = tmp_path / "repo"
     (root / "scripts" / "lib").mkdir(parents=True)
     (root / ".git").mkdir()
@@ -110,9 +123,11 @@ def checkout(tmp_path: Path) -> dict:
     tools.mkdir()
     for name, body in (("docker", _FAKE_DOCKER), ("systemctl", _FAKE_SYSTEMCTL), ("loginctl", _FAKE_LOGINCTL)):
         _executable(tools / name, body)
-    # claude and uv each in a directory of its own, so a test can leave either off PATH.
-    vendor = {"claude": tmp_path / "claude-bin", "uv": tmp_path / "uv-bin"}
-    for name, body in (("claude", _FAKE_CLAUDE), ("uv", _FAKE_UV)):
+    # Each tool in a directory of its own, so a test can leave any one off PATH.
+    vendor = {name: tmp_path / f"{name}-bin" for name in ("claude", "uv", "node", "npm")}
+    for name, body in (
+        ("claude", _FAKE_CLAUDE), ("uv", _FAKE_UV), ("node", _FAKE_NODE), ("npm", _FAKE_NPM),
+    ):
         vendor[name].mkdir()
         _executable(vendor[name] / name, body)
 
@@ -125,8 +140,8 @@ def checkout(tmp_path: Path) -> dict:
         FAKE_SESSION=SESSION,
         AIC_ADMIN_EMAIL="owner@example.com",
     )
-    # The machine's own claude and uv must not answer for the fakes: only system directories.
-    system_path = "/usr/bin:/bin"
+    # The machine's own tools must not answer for the fakes.
+    system_path = machine_bin
     return {
         "root": root,
         "env": env,
@@ -140,7 +155,7 @@ def checkout(tmp_path: Path) -> dict:
 
 
 def _run(
-    checkout: dict, *args: str, have: tuple[str, ...] = ("claude", "uv"), **env: str
+    checkout: dict, *args: str, have: tuple[str, ...] = ("claude", "uv", "node", "npm"), **env: str
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["bash", str(checkout["root"] / "scripts" / "quickstart.sh"), *args],
@@ -154,7 +169,7 @@ def _run(
 
 
 def _first(
-    checkout: dict, *extra: str, have: tuple[str, ...] = ("claude", "uv"), **env: str
+    checkout: dict, *extra: str, have: tuple[str, ...] = ("claude", "uv", "node", "npm"), **env: str
 ) -> subprocess.CompletedProcess[str]:
     return _run(checkout, "--registry", "r.example/x", "--tag", "r1", *extra, have=have, **env)
 
@@ -224,9 +239,9 @@ def test_the_administrators_session_travels_in_the_environment_only(checkout: di
     assert f"local_agent_session {SESSION}" in actions
 
 
-@pytest.mark.parametrize("missing", ["claude", "uv"])
+@pytest.mark.parametrize("missing", ["claude", "uv", "node", "npm"])
 def test_without_a_tool_the_host_workers_need_nothing_is_deployed(checkout: dict, missing: str) -> None:
-    present = tuple(t for t in ("claude", "uv") if t != missing)
+    present = tuple(t for t in ("claude", "uv", "node", "npm") if t != missing)
     result = _first(checkout, "--host-workers", have=present)
 
     assert result.returncode != 0
@@ -302,11 +317,11 @@ def test_a_first_install_runs_them_without_being_asked(checkout: dict) -> None:
     assert f"systemctl --user restart {' '.join(UNITS)}" in _actions(checkout)
 
 
-@pytest.mark.parametrize("missing", ["claude", "uv", "user systemd"])
+@pytest.mark.parametrize("missing", ["claude", "uv", "node", "npm", "user systemd"])
 def test_a_first_install_without_what_they_need_deploys_nothing_and_names_the_way_out(
     checkout: dict, missing: str
 ) -> None:
-    have = tuple(t for t in ("claude", "uv") if t != missing)
+    have = tuple(t for t in ("claude", "uv", "node", "npm") if t != missing)
     switch = {"FAKE_NO_USER_SYSTEMD": "1"} if missing == "user systemd" else {}
     result = _first(checkout, have=have, **switch)
 

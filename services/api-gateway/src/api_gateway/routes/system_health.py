@@ -31,11 +31,12 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
+from ai_council_proto.ai_council.forge.v1 import CheckForgeDestinationsRequest
 from ai_council_proto.ai_council.orchestrator.v1 import CheckClaudeConnectionRequest
 from ai_council_shared.agent_budgets import CONNECTION_CHECK_BUDGET_SECONDS
 from ai_council_shared.grpc_client import deadline_for_budget
-from fastapi import APIRouter, Depends, Request
-from grpclib.exceptions import GRPCError
+from fastapi import APIRouter, Depends, HTTPException, Request
+from grpclib.exceptions import GRPCError, StreamTerminatedError
 
 from api_gateway.config import settings
 from api_gateway.dependencies import require_platform_admin
@@ -43,6 +44,7 @@ from api_gateway.grpc_errors import grpc_error_to_http_text
 from api_gateway.schemas.system_health import (
     AlertView,
     ConnectionCheckResponse,
+    ForgePreflightResponse,
     HostProcessesResponse,
     HostProcessView,
     SystemHealthResponse,
@@ -150,6 +152,22 @@ async def host_processes() -> HostProcessesResponse:
         logger.warning("Prometheus unreachable at %s", base, exc_info=True)
         return HostProcessesResponse(reachable=False, unreachable_reason=_unreachable(base, exc))
     return HostProcessesResponse(reachable=True, processes=host_process_views(up, series))
+
+
+@router.post("/forge-destinations")
+async def forge_destinations(request: Request) -> ForgePreflightResponse:
+    """Check saved destinations across all companies without connecting to any forge."""
+    try:
+        answer = await request.app.state.grpc_pool.forge.check_forge_destinations(
+            CheckForgeDestinationsRequest(),
+        )
+    except GRPCError as exc:
+        logger.warning("CheckForgeDestinations call to forge-service failed", exc_info=True)
+        raise grpc_error_to_http_text(exc) from exc
+    except (OSError, RuntimeError, StreamTerminatedError) as exc:
+        logger.warning("CheckForgeDestinations call to forge-service failed", exc_info=True)
+        raise HTTPException(503, "Forge destination check unavailable. Retry later.") from exc
+    return ForgePreflightResponse.model_validate(answer, from_attributes=True)
 
 
 @router.post("/connection-check")

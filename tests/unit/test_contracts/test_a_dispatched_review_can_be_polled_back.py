@@ -1,17 +1,9 @@
 """A poll of a dispatched review must reach the process that dispatched it.
 
-`review_service.run_registry` holds a run as an `asyncio.Task` in ONE interpreter,
-and that is deliberate: a durable store would outlive the run and go on answering
-`RUNNING` about a task that no longer exists — the shape this project already names
-as reporting `accepted` under the word `delivered`. The price of the choice is that
-the map is per-process, so a second replica of review-service would answer `UNKNOWN`
-for runs the other replica is happily working on.
-
-That failure is invisible in every way that matters. It is INTERMITTENT (it needs
-the poll to land on the other replica), it looks exactly like a run that was never
-dispatched, and the caller's honest response to `UNKNOWN` — re-post, which
-re-attaches by content-derived id — turns it into a merely slow review rather than
-a broken one. Nothing goes red anywhere.
+`review_service.run_registry` holds each live `asyncio.Task` in one interpreter.
+The branch review journal retains receipts and outcomes. Its recovery assumes it
+is the only process: a second replica could mark a live run as interrupted.
+The supplied-review registry and rag-service still keep their runs in memory.
 
 So review-service being single-replica stopped being incidental the moment the run
 moved into that map, and this file is what makes it a declaration instead of a

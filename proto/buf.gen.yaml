@@ -2,5 +2,7 @@ version: v2
 plugins:
   - local: protoc-gen-python_betterproto
     out: ../packages/proto-gen/src/ai_council_proto
+    # betterproto emits one Python module per package, including imported packages.
+    strategy: all
     opt:
       - pydantic_dataclasses

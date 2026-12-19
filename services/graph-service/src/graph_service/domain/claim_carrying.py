@@ -123,6 +123,7 @@ UNWIND $rows AS row
 MATCH (r:ClaimReviewRequest {fqn: row.fqn})
 WHERE r.project_id = $pid AND r.status = $pending AND r.carry = $candidate
 SET r.status = $obsolete, r.cause = $cause, r.carry = $carried, r.carry_delta = row.delta, r.obsoleted_at = $now
+REMOVE r.waiting_for
 RETURN count(r) AS closed
 """
 

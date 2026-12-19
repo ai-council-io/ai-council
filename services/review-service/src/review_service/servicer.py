@@ -33,7 +33,8 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-from collections.abc import Awaitable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
+from functools import partial
 from typing import Protocol, TypeVar
 
 from ai_council_proto.ai_council.graph.v1 import OverlayOrderRefused
@@ -199,6 +200,7 @@ from review_service.domain.unit_identity import (
 )
 from review_service.graph_reader import LineIdentity
 from review_service.knowledge_measurements import KnowledgeMeasurements, KnowledgeQueues
+from review_service.knowledge_measurements import work_queue_message as _work_queue
 from review_service.overlay_demand import OverlayDemand
 from review_service.project_settings import ProjectNotFoundError, ProjectSettingsStore
 from review_service.publication import (
@@ -459,7 +461,9 @@ class ReviewServicer(ReviewServiceBase):
         _refuse_unaddressable(project_id=request.project_id)
         blob = await self._project_blob(store, request.project_id, "knowledge review settings")
         measurements = await self._measured(measurements_of, request.project_id)
-        queue = await self._knowledge_queue(request.project_id)
+        queue = await _read_knowledge_queue(
+            self._knowledge_queues, request.project_id, include_diagnostics=request.include_queue_diagnostics,
+        )
         return _knowledge_settings_to_proto(blob, self._offer, measurements, queue)
 
     async def set_knowledge_review_settings(
@@ -489,7 +493,9 @@ class ReviewServicer(ReviewServiceBase):
             )
         except UnusableReviewSettingsError as exc:
             raise GRPCError(Status.INVALID_ARGUMENT, str(exc)) from exc
-        queue = await self._knowledge_queue(request.project_id)
+        queue = await _read_knowledge_queue(
+            self._knowledge_queues, request.project_id, include_diagnostics=request.include_queue_diagnostics,
+        )
         blob = await _write_section(
             store, request.project_id, knowledge_review_settings.SETTINGS_SECTION, section,
             "knowledge review settings",
@@ -509,7 +515,8 @@ class ReviewServicer(ReviewServiceBase):
         store = self._settings_store()
         _refuse_unaddressable(project_id=request.project_id)
         blob = await self._project_blob(store, request.project_id, "ticket distillation settings")
-        queue = await _read_queue(self._ticket_queues, request.project_id, "ticket distillation")
+        read = self._ticket_queues.of if self._ticket_queues else None
+        queue = await _read_queue(read, request.project_id, "ticket distillation")
         return _ticket_settings_to_proto(blob, self._offer, queue)
 
     async def set_ticket_distill_settings(
@@ -529,16 +536,13 @@ class ReviewServicer(ReviewServiceBase):
             )
         except UnusableReviewSettingsError as exc:
             raise GRPCError(Status.INVALID_ARGUMENT, str(exc)) from exc
-        queue = await _read_queue(self._ticket_queues, request.project_id, "ticket distillation")
+        read = self._ticket_queues.of if self._ticket_queues else None
+        queue = await _read_queue(read, request.project_id, "ticket distillation")
         blob = await _write_section(
             store, request.project_id, ticket_distill_settings.SETTINGS_SECTION, section,
             "ticket distillation settings",
         )
         return _ticket_settings_to_proto(blob, self._offer, queue)
-
-    async def _knowledge_queue(self, project_id: str) -> KnowledgeQueue | str:
-        """The project's knowledge review queue, or why it could not be read — never a zero."""
-        return await _read_queue(self._knowledge_queues, project_id, "knowledge review")
 
     def _measurements_reader(self) -> KnowledgeMeasurements:
         if self._knowledge_measurements is None:
@@ -704,7 +708,9 @@ class ReviewServicer(ReviewServiceBase):
         record = self._runs.running_for_line(
             project_id=project_id, repo_id=repo_id, branch=branch,
         )
-        activity = _running(record) if record is not None else ReviewActivity()
+        activity = _running(record) if record is not None else ReviewActivity(
+            incomplete_run_id=await self._runs.incomplete_branch_run_id(project_id, (repo_id, branch)),
+        )
         if self._review_requests is None:
             activity.request_unreadable_reason = _REQUESTS_NOT_KEPT
             return activity
@@ -1034,14 +1040,8 @@ class ReviewServicer(ReviewServiceBase):
             # same request then reviews the head it names.
             return await self._order_analysis(request, address)
 
-        return _handle(self._runs.dispatch(
-            # The head the caller named is a PRECONDITION, checked above, not part of
-            # what is reviewed: once it holds it names the very commit this run
-            # reviews, so the page asking for the line (no head) and the MR sweep
-            # asking at that head are one run, and the second re-attaches. Digested
-            # with the head, the two got two ids and ran twice over one line. The
-            # person who pressed is left out for the same reason (ADR-184): the page's
-            # press and the sweep serving that press are one run.
+        return _handle(await self._runs.dispatch_branch(
+            # The checked head and the requester do not distinguish concurrent asks (ADR-184).
             run_id=review_run_id(
                 _ROAD_MEASURED,
                 dataclasses.replace(request, head_sha="", requested_by=""),
@@ -1236,20 +1236,11 @@ class ReviewServicer(ReviewServiceBase):
     ) -> GetReviewRunResponse:
         """Where is the run this id names, and what did it find.
 
-        A map lookup, so no proxy timeout on any path can be shorter than it —
-        which is the whole reason the run was dispatched rather than awaited.
-
-        Four states, never a boolean. The expensive confusion is between "we do
-        not know this run" and "it is still coming": a caller that reads the first
-        as the second waits forever, and one that reads the second as the first
-        pays for the entire review again.
+        The live registry owns active execution. The branch journal supplies retained outcomes.
         """
-        _refuse_unaddressable(
-            project_id=request.project_id,
-            run_id=request.run_id,
-        )
+        _refuse_unaddressable(project_id=request.project_id, run_id=request.run_id)
 
-        record = self._runs.get(request.run_id, project_id=request.project_id)
+        record = await self._runs.lookup(request.run_id, project_id=request.project_id)
         if record is None:
             return GetReviewRunResponse(
                 state=ReviewRunState.UNKNOWN,
@@ -1759,17 +1750,20 @@ def _knowledge_settings_to_proto(
     )
 
 
-class _Queues(Protocol[_Queue]):
-    async def of(self, project_id: str) -> _Queue: ...
+async def _read_knowledge_queue(
+    reader: KnowledgeQueues | None, project_id: str, *, include_diagnostics: bool,
+) -> KnowledgeQueue | str:
+    read = partial(reader.of, include_diagnostics=include_diagnostics) if reader else None
+    return await _read_queue(read, project_id, "knowledge review")
 
 
-async def _read_queue(reader: _Queues[_Queue] | None, project_id: str, work: str) -> _Queue | str:
+async def _read_queue(read: Callable[[str], Awaitable[_Queue]] | None, project_id: str, work: str) -> _Queue | str:
     """A project's queue of agent work, or why it could not be read — never a zero. The queue is
     shown beside the settings, never instead of them: a failed read still lets the page answer."""
-    if reader is None:
+    if read is None:
         return f"this review-service was started without the {work} queue reader"
     try:
-        return await reader.of(project_id)
+        return await read(project_id)
     except Exception as exc:  # noqa: BLE001 — the settings still answer
         logger.warning("%s queue read failed for %s", work, project_id, exc_info=True)
         return f"the queue could not be read: {exc}"
@@ -1869,20 +1863,6 @@ def _model_option(offered: ReviewModel, measured: Measurement | None, model_defa
         fixture_holds=measured.fixture_holds, fixture_wrong=measured.fixture_wrong,
         fixture_outdated=measured.fixture_outdated, fixture_outdated_marked=measured.fixture_outdated_marked,
         fixture_control=measured.fixture_control,
-    )
-
-
-def _work_queue(queue: KnowledgeQueue | str, budget: int | None) -> AgentWorkQueue:
-    """The queue the page shows — every count unset, and the reason said, when it could not be read."""
-    if isinstance(queue, str):
-        return AgentWorkQueue(resets_at=BUDGET_RESETS_AT, unknown_reason=queue)
-    return AgentWorkQueue(
-        waiting=queue.waiting, probes_waiting=queue.probes_waiting, spent_today=queue.spent_today,
-        probes_today=queue.probes_today,
-        budget_left=budget_left(budget, queue.spent_today), resets_at=BUDGET_RESETS_AT,
-        requested=queue.requested, read_waiting=queue.read_waiting, read_window_days=queue.read_window_days,
-        waiting_code=queue.waiting_code, waiting_pairs=queue.waiting_pairs,
-        taken_today_code=queue.taken_today_code, taken_today_pairs=queue.taken_today_pairs,
     )
 
 

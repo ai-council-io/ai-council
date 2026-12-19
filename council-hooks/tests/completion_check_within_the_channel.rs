@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use serde_json::{json, Value};
-use support::{stdout, Sandbox};
+use support::{report_edit, stdout, Sandbox};
 
 /// The hold reason Codex 0.169.0 delivers whole, as the adapter declares it.
 const HOLD_BYTES: usize = 9_900;
@@ -101,6 +101,7 @@ fn world(url: &str) -> Sandbox {
     let cache = council_hooks::project::resolution_file(&root, &project, "proj");
     std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
     std::fs::write(cache, "p-1").unwrap();
+    report_edit(&sandbox, &project, "s-1", "a.py");
     sandbox
 }
 

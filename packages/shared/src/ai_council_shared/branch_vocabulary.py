@@ -68,3 +68,6 @@ MERGE_PROOF_SETTLED = "settled"
 TIP_MOVE_FORWARD = "forward"
 TIP_MOVE_REWRITTEN = "rewritten"
 TIP_MOVE_UNKNOWN = "unknown"
+
+#: A cutoff attempt that needs additional commit history.
+SHALLOW_HISTORY_REASON = "shallow history:"

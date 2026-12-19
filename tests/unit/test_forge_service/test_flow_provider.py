@@ -431,8 +431,10 @@ class TestLifecycle:
         provider = _provider()
         # Reach in to inspect the client we own.
         owned = provider._http  # noqa: SLF001
+        github = provider._github_http  # noqa: SLF001
+        assert github is not owned
         await provider.close()
-        assert owned.is_closed
+        assert owned.is_closed and github.is_closed
 
     async def test_close_does_not_close_injected_http_client(self) -> None:
         injected = httpx.AsyncClient()

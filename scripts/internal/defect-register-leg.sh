@@ -33,9 +33,11 @@
 #                                  status tag, and REST finds no entry by its title
 #   defects[status-title-refused]  store_knowledge of a defect with the whole tag set and a status bracket in its
 #                                  title is refused naming the title, and REST finds no entry by its title
+#   defects[literal-text-preserved]  store_knowledge keeps XML entity spellings in an ordinary note's title and body,
+#                                     verified through the REST read
 #
 # The first is the control of the rest: create_defect writes through the same store road as store_knowledge, so a
-# refusal under the last two markers is a refusal of THAT entry, not of every write. A marker whose subject was never
+# refusal under either status-validation marker concerns that entry. A marker whose subject was never
 # filed is a WARN (not judged), so a broken create reddens one marker, not six.
 #
 # ## TO SEE IT RED
@@ -51,12 +53,14 @@
 #     fixed-needs-evidence  the move to fixed carries evidence
 #     statusless-refused    the entry stored carries the whole tag set
 #     status-title-refused  the title stored carries no status bracket
+#     literal-text-preserved  the expected title is changed after the write
 #
 #   Live, the product's own: graph-service with `defect_tags_refusal` answering None for every write reddens
 #   defects[statusless-refused] and defects[status-title-refused]; with `_title_problem` answering "" it reddens
 #   defects[status-title-refused] alone; with `get_component_vocabulary` raising in mcp-server's gateway client it
 #   reddens defects[vocabulary-read] alone; with orchestrator's `commits_fixing` answering no commit it reddens
-#   defects[fix-commit-named] alone. Offline, each marker is reddened by its own product mutation in
+#   defects[fix-commit-named] alone. Decoding the JSON title and body with `from_xml` on write reddens
+#   defects[literal-text-preserved] (f00ba168). Offline, each marker is reddened by its own product mutation in
 #   tests/unit/test_release_gate/test_the_defect_register_leg_sees_its_own_defect.py.
 #
 # ## Switches
@@ -231,6 +235,26 @@ _dr_judge_evidence() { # fqn
   fi
 }
 
+_dr_judge_literal_text() {
+  local marker="defects[literal-text-preserved]" payload answer fqn entry
+  local title="Smoke note $DR_TAG about &lt; and &amp;lt;" content='Literal: &lt; &gt; &quot; &amp; &#60;. Symbols: < > &.'
+  payload="{\"project\":\"$DR_PROJECT\",\"type\":\"note\",\"title\":\"$title\",\"content\":\"$content\"}"
+  answer=$(_dr_call store_knowledge "$payload")
+  fqn=$(printf '%s' "$answer" | _dr_field "(re.search(r'<knowledge_stored fqn=\"([^\"]+)\"', t) or [None, ''])[1]")
+  if [ -z "$fqn" ]; then
+    _dr_fail "$marker" "store_knowledge did not return an entry: ${answer:0:200}"
+    return
+  fi
+  [ "$DR_BREAK" != "literal-text-preserved" ] || title="$title changed"
+  entry=$(_dr_entry "$fqn")
+  if [ "$(printf '%s' "$entry" | _dr_field "str(d.get('title') == arg)" "$title")" = "True" ] &&
+    [ "$(printf '%s' "$entry" | _dr_field "str(d.get('content') == arg)" "$content")" = "True" ]; then
+    _dr_pass "$marker" "the title and body read back exactly as sent to MCP"
+  else
+    _dr_fail "$marker" "the title or body read through REST differs from the text sent to MCP"
+  fi
+}
+
 _dr_judge_statusless() {
   local tags='["defect"]' word title body answer found
   [ "$DR_BREAK" != "statusless-refused" ] \
@@ -389,7 +413,7 @@ _dr_judge_fix_commit() { # fqn
 defect_register_leg() {
   local tag name out code fqn="" filed="" listed="" vocabulary="" marker
   local markers="defects[counted-open] defects[vocabulary-read] defects[fix-commit-named] defects[moved-tags-kept]"
-  markers="$markers defects[fixed-needs-evidence] defects[statusless-refused] defects[status-title-refused]"
+  markers="$markers defects[fixed-needs-evidence] defects[statusless-refused] defects[status-title-refused] defects[literal-text-preserved]"
   if [ "${SMOKE_DEFECT_REGISTER_LEG:-1}" = "0" ]; then
     c yellow "  SKIP  defect register leg (SMOKE_DEFECT_REGISTER_LEG=0) — that the register counts defects and refuses one without a status is NOT verified on this run"
     return 0
@@ -441,10 +465,11 @@ defect_register_leg() {
   [ "$DR_BREAK" != "vocabulary-read" ] \
     || vocabulary=$(_dr_call list_knowledge "{\"project\":\"$DR_PROJECT\",\"tags\":\"defect\"}")
   _dr_judge_vocabulary "$vocabulary"
-  # The two stores before the branch pass below: once the project's branches are known, a store from a writer whose
+  # Keep the stores before the branch pass below: once the project's branches are known, a store from a writer whose
   # branch nobody measured — these calls measure none — is refused for that before the defect rule is asked.
   _dr_judge_statusless
   _dr_judge_status_title
+  _dr_judge_literal_text
   # Before the move: the search asks about open and in-progress defects only, and a knob below may close this one.
   _dr_judge_fix_commit "$fqn"
   _dr_judge_moved "$fqn"

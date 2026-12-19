@@ -95,7 +95,7 @@ class ArchitecturePatternPlugin:
 
         classified = _classify_components(components)
         dep_edges = _build_component_deps(components, l2)
-        style = _detect_style(classified, dep_edges, total_components=len(components))
+        style = _detect_style(classified, dep_edges)
 
         nodes, edges = _build_arch_group_nodes_and_edges(context, components, classified, style)
         violations = _build_violation_edges(dep_edges, classified, components)
@@ -436,10 +436,8 @@ def _map_to_component(fqn: str, components: dict[str, str]) -> str | None:
 def _detect_style(
     classified: dict[str, int],
     dep_edges: set[tuple[str, str]],
-    *,
-    total_components: int = 0,
 ) -> str:
-    """Detect architecture style from classified layers and dependency graph."""
+    """Detect clean or layered architecture from classified layers and dependencies."""
     layer_levels = set(classified.values())
 
     # Clean architecture: 4 distinct layers + domain has no outgoing deps
@@ -449,15 +447,7 @@ def _detect_style(
         if not domain_has_outgoing:
             return "clean"
 
-    # Layered: 3+ distinct classified layers
-    if len(layer_levels) >= 3:
-        return "layered"
-
     if len(layer_levels) >= 2:
         return "layered"
-
-    # Microservices: many components but few/no classified layers
-    if total_components >= 4 and len(classified) <= total_components // 2:
-        return "microservices"
 
     return "unclassified"

@@ -34,6 +34,7 @@ import pytest
 from graph_service.domain.knowledge.defect_tags import defect_tags_refusal, register_counts, title_status
 from mcp_server.tools import defects_tool as dt
 from mcp_server.tools.defect_fix_commits import FixSearch, FixSearchUnread
+from mcp_server.xml_text import from_xml
 from orchestrator_service.activities import defect_fix_commits as fix_activity
 from orchestrator_service.activities.sync_branches import ReposToSync, RepoToSync
 
@@ -46,7 +47,7 @@ FIX_REPO = "ai-council-smoke-defect-fix"
 MARKERS = (
     "defects[filed]", "defects[counted-open]", "defects[vocabulary-read]", "defects[fix-commit-named]",
     "defects[moved-tags-kept]", "defects[fixed-needs-evidence]", "defects[statusless-refused]",
-    "defects[status-title-refused]",
+    "defects[status-title-refused]", "defects[literal-text-preserved]",
 )
 
 
@@ -148,7 +149,10 @@ class Register:
         return f'<knowledge shown="{len(found)}" total="{len(found)}"></knowledge>'
 
     def store_knowledge(self, args: dict[str, Any]) -> str:
-        return self.store(args["title"], args["content"], list(args.get("tags") or []))
+        title, content = args["title"], args["content"]
+        if self.mode == "decodes-literal-text":
+            title, content = from_xml(title), from_xml(content)
+        return self.store(title, content, list(args.get("tags") or []))
 
     def tool(self, name: str) -> Callable[[dict[str, Any]], str]:
         return {"create_defect": self.create_defect, "update_defect": self.update_defect,
@@ -254,7 +258,7 @@ def test_a_register_that_works_passes_every_marker(stand: tuple[Register, str]) 
     out = _run(stand)
 
     assert _verdicts(out) == dict.fromkeys(MARKERS, "PASS"), out
-    assert "TOTALS pass=8 fail=0 warn=0" in out, out
+    assert "TOTALS pass=9 fail=0 warn=0" in out, out
     assert f"OWNED {PROJECT} smoke-defects-" in out, "the project the leg makes is owned until it is gone"
     assert "exit=0" in out, out
 
@@ -276,7 +280,7 @@ def test_a_create_that_writes_no_status_fails_only_the_filed_marker(stand: tuple
 
     assert "FAIL  defects[filed]" in out, out
     assert "create_defect filed nothing" in out, out
-    assert "TOTALS pass=0 fail=1 warn=7" in out, out
+    assert "TOTALS pass=0 fail=1 warn=8" in out, out
 
 
 def test_a_register_that_forgets_an_entry_in_its_count_fails_only_the_count_marker(
@@ -360,6 +364,14 @@ def test_a_product_that_never_reads_the_title_fails_only_the_status_title_marker
     _only_red(out, "defects[status-title-refused]")
 
 
+def test_decoding_literal_text_fails_only_the_roundtrip_marker(stand: tuple[Register, str]) -> None:
+    register, _ = stand
+    register.mode = "decodes-literal-text"
+    out = _run(stand)
+    assert "FAIL  defects[literal-text-preserved]" in out, out
+    _only_red(out, "defects[literal-text-preserved]")
+
+
 @pytest.mark.parametrize("case", [m.removeprefix("defects[").removesuffix("]") for m in MARKERS[1:]])
 def test_each_knob_reddens_its_own_marker_on_the_register_that_works(
     stand: tuple[Register, str], case: str,
@@ -375,7 +387,7 @@ def test_the_filed_knob_reddens_filed_and_judges_nothing_else(stand: tuple[Regis
 
     assert "FAIL  defects[filed]" in out, out
     assert "validation error" in out, out
-    assert "TOTALS pass=0 fail=1 warn=7" in out, out
+    assert "TOTALS pass=0 fail=1 warn=8" in out, out
 
 
 @pytest.mark.parametrize(

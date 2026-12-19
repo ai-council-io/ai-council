@@ -17,7 +17,7 @@
  * Both tests below were seen red against that version: the first found no "not evaluated"
  * text, the second (the control) is the reason the count is two counts rather than one.
  */
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -43,7 +43,7 @@ function detailWith(
 }
 
 function renderPanel(detail: KnowledgeDetail) {
-  return render(
+  render(
     <TooltipProvider>
       <DetailPanel
         detail={detail}
@@ -60,6 +60,7 @@ function renderPanel(detail: KnowledgeDetail) {
       />
     </TooltipProvider>,
   )
+  fireEvent.click(screen.getByRole('button', { name: 'Details' }))
 }
 
 describe('anchors nothing has evaluated', () => {

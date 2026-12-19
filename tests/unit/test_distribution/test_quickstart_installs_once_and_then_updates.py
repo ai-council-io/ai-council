@@ -182,6 +182,120 @@ def test_answers_come_from_the_environment(checkout: dict, tmp_path: Path) -> No
     assert values["AI_COUNCIL_UI_BASE_URL"] == "http://council.example:8080"
 
 
+def test_a_remote_address_derives_the_preview_domain_and_names_the_dns_record(checkout: dict) -> None:
+    result = _run(
+        checkout,
+        "--registry",
+        "r.example/x",
+        "--tag",
+        "r1",
+        AIC_UI_BASE_URL="http://council.example.com",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    values = _env_file(checkout)
+    assert values["AI_COUNCIL_PREVIEW_DOMAIN"] == "preview.council.example.com"
+    said = result.stdout + result.stderr
+    assert "*.preview.council.example.com" in said
+    assert "http://<task>.preview.council.example.com:8081/" in said
+
+
+def test_the_preview_domain_can_be_answered_like_the_first_three_values(checkout: dict) -> None:
+    result = _run(
+        checkout,
+        "--registry",
+        "r.example/x",
+        "--tag",
+        "r1",
+        AIC_UI_BASE_URL="http://council.example.com",
+        AIC_PREVIEW_DOMAIN="preview.tasks.example.net",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    values = _env_file(checkout)
+    assert values["AI_COUNCIL_PREVIEW_DOMAIN"] == "preview.tasks.example.net"
+    assert "*.preview.tasks.example.net" in (result.stdout + result.stderr)
+
+
+def test_a_remote_https_address_derives_the_domain_without_inventing_preview_tls(checkout: dict) -> None:
+    result = _run(
+        checkout,
+        "--registry",
+        "r.example/x",
+        "--tag",
+        "r1",
+        AIC_UI_BASE_URL="https://council.example.com",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    values = _env_file(checkout)
+    assert values["AI_COUNCIL_PREVIEW_DOMAIN"] == "preview.council.example.com"
+    # acme needs a DNS provider token the address cannot carry; internal is blocked in an iframe.
+    assert "AI_COUNCIL_PREVIEW_TLS_MODE" not in values
+    said = result.stdout + result.stderr
+    assert "*.preview.council.example.com" in said
+    assert "acme" in said, "an HTTPS page needs preview TLS for the embedded frame, and the person is told"
+
+
+def test_an_ip_address_keeps_previews_local_and_says_how_to_enable_them(checkout: dict) -> None:
+    result = _run(
+        checkout,
+        "--registry",
+        "r.example/x",
+        "--tag",
+        "r1",
+        AIC_UI_BASE_URL="http://192.0.2.10",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    values = _env_file(checkout)
+    assert "AI_COUNCIL_PREVIEW_DOMAIN" not in values
+    said = result.stdout + result.stderr
+    assert "AI_COUNCIL_PREVIEW_DOMAIN" in said
+    assert "IP address" in said
+
+
+def test_an_ip_address_takes_a_named_preview_domain_and_names_its_dns_record(checkout: dict) -> None:
+    result = _run(
+        checkout,
+        "--registry",
+        "r.example/x",
+        "--tag",
+        "r1",
+        AIC_UI_BASE_URL="http://192.0.2.10",
+        AIC_PREVIEW_DOMAIN="preview.example.com",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    values = _env_file(checkout)
+    assert values["AI_COUNCIL_PREVIEW_DOMAIN"] == "preview.example.com"
+    assert "*.preview.example.com" in (result.stdout + result.stderr)
+
+
+def test_a_local_address_leaves_previews_as_they_were(checkout: dict) -> None:
+    result = _run(checkout, "--registry", "r.example/x", "--tag", "r1")
+    assert result.returncode == 0, result.stdout + result.stderr
+    values = _env_file(checkout)
+    assert "AI_COUNCIL_PREVIEW_DOMAIN" not in values
+    assert "preview." not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "answered",
+    ["http://preview.example.com", "*.preview.example.com", "preview example", "preview..example"],
+)
+def test_a_preview_domain_that_is_not_a_dns_name_stops_before_deploying(checkout: dict, answered: str) -> None:
+    result = _run(
+        checkout,
+        "--registry",
+        "r.example/x",
+        "--tag",
+        "r1",
+        AIC_UI_BASE_URL="http://council.example.com",
+        AIC_PREVIEW_DOMAIN=answered,
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "preview domain" in result.stderr
+    assert _deploys(checkout) == []
+    env_file = checkout["root"] / "infrastructure" / ".env"
+    assert not env_file.exists() or "=" not in env_file.read_text()
+
+
 def test_https_lists_its_overlay_and_absolute_paths(checkout: dict, tmp_path: Path) -> None:
     (tmp_path / "cert.pem").write_text("cert")
     (tmp_path / "key.pem").write_text("key")

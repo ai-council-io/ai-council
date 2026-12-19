@@ -1,8 +1,10 @@
 """Utilities for creating grpclib clients (betterproto stubs)."""
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
+import math
 import os
 import socket
 from collections.abc import Awaitable, Callable
@@ -12,6 +14,7 @@ from grpclib import GRPCError
 from grpclib.client import Channel
 from grpclib.const import Status as GRPCStatus
 from grpclib.exceptions import StreamTerminatedError
+from grpclib.protocol import H2Protocol
 
 from ai_council_shared.rpc_tracing import TracedChannel
 
@@ -88,14 +91,21 @@ def parse_address(address: str) -> tuple[str, int]:
     return parts[0], int(parts[1])
 
 
-def create_channel(address: str) -> Channel:
+def create_channel(address: str, *, peer_wait_s: float = 0.0) -> Channel:
     """Create a grpclib Channel from a 'host:port' string.
 
     The channel is a :class:`~ai_council_shared.rpc_tracing.TracedChannel`: every call through it
     opens a client span and carries ``traceparent`` to the server. This helper being the only way
     channels are opened is what makes that coverage complete.
+
+    A positive ``peer_wait_s`` lets the channel retry refused connections within one window
+    per outage. This only retries opening the connection. The RPC keeps its own deadline.
     """
     host, port = parse_address(address)
+    if not math.isfinite(peer_wait_s) or peer_wait_s < 0:
+        raise ValueError("peer_wait_s must be finite and non-negative")
+    if peer_wait_s:
+        return _RestartWaitingChannel(host, port, peer_wait_s)
     return TracedChannel(host=host, port=port)
 
 
@@ -141,12 +151,14 @@ def create_stub(
     address: str,
     *,
     timeout: float | None = DEFAULT_GRPC_TIMEOUT_S,
+    peer_wait_s: float = 0.0,
 ) -> tuple[T, Channel]:
     """Factory: create a betterproto Stub + Channel.
 
     Args:
         stub_class: A *ServiceStub class from proto-gen.
         address: Address in 'host:port' format.
+        peer_wait_s: Optional connection retry window. See :func:`create_channel`.
         timeout: Default per-call deadline (seconds) applied to every RPC made
             through the stub unless the individual call overrides it. Defaults
             to :data:`DEFAULT_GRPC_TIMEOUT_S` so unary calls cannot hang forever
@@ -186,7 +198,7 @@ def create_stub(
     Returns:
         (stub, channel) -- stub for RPC calls, channel for closing.
     """
-    channel = create_channel(address)
+    channel = create_channel(address, peer_wait_s=peer_wait_s)
     return stub_for_channel(stub_class, channel, timeout=timeout), channel
 
 
@@ -260,6 +272,55 @@ def never_sent(exc: BaseException) -> bool:
     A reset connection or a broken stream is not in the set: the request may already have arrived.
     """
     return isinstance(exc, NEVER_SENT_ERROR_TYPES)
+
+
+class _RestartWaitingChannel(TracedChannel):
+    """Wait for a restarting peer while grpclib holds its connection lock.
+
+    The wait runs before request headers, inside the original RPC deadline. A successful
+    connection resets the window. An established stream or a server failure is never retried.
+    """
+
+    def __init__(self, host: str, port: int, peer_wait_s: float) -> None:
+        super().__init__(host=host, port=port)
+        self._peer_wait_s = peer_wait_s
+        self._refusing_since: float | None = None
+
+    async def _create_connection(self) -> H2Protocol:
+        try:
+            protocol = await super()._create_connection()
+        except OSError as exc:
+            if not never_sent(exc):
+                raise
+            protocol = await self._wait_for_peer(exc)
+        self._refusing_since = None
+        return protocol
+
+    async def _wait_for_peer(self, refusal: OSError) -> H2Protocol:
+        now = asyncio.get_running_loop().time()
+        if self._refusing_since is None:
+            self._refusing_since = now
+        deadline = self._refusing_since + self._peer_wait_s
+        if deadline <= now:
+            raise refusal
+
+        delay = 0.1
+        window = asyncio.timeout_at(deadline)
+        try:
+            async with window:
+                while True:
+                    await asyncio.sleep(delay)
+                    try:
+                        return await super()._create_connection()
+                    except OSError as exc:
+                        if not never_sent(exc):
+                            raise
+                        refusal = exc
+                    delay = min(delay * 2, 1.0)
+        except TimeoutError:
+            if not window.expired():
+                raise
+        raise refusal
 
 
 def is_upstream_fault(exc: GRPCError) -> bool:

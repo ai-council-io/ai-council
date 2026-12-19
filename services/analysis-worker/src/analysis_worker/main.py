@@ -28,7 +28,6 @@ from analysis_worker.health import set_temporal_client
 from analysis_worker.hot import run_hot_analysis
 from analysis_worker.routes.analysis_sources import install_sources
 from analysis_worker.routes.analysis_sources import router as analysis_sources_router
-from analysis_worker.routes.reanalyze import router as reanalyze_router
 from analysis_worker.source_health import run_source_health_loop
 from analysis_worker.task_snapshot import run_task_snapshot_analysis
 
@@ -68,7 +67,6 @@ def create_app(sources: SourceTable) -> FastAPI:
     )
     install_sources(app, sources)
     app.include_router(health_router)
-    app.include_router(reanalyze_router)
     app.include_router(analysis_sources_router)
     app.routes.append(metrics_route())
     instrument_fastapi(app)

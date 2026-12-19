@@ -3,10 +3,8 @@
 Boots a FastAPI health surface and a grpclib gRPC server hosting
 :class:`ReviewServicer`. Mirrors docsource-service's main.
 
-**The service is stateless.** Review state lives in the branch overlay and is
-read through graph-service, so there is no database, no migration and no store
-of its own — deliberately: a second answer to "is this line still alive" is the
-defect `_drop_overlays_of_vanished` already answers once.
+Review state lives in the branch overlay. The branch run journal retains
+dispatch receipts and poll outcomes across process restarts.
 
 ONE graph channel for the process lifetime. A reader that opened its own would
 be a second place deciding the transport deadline, which is how the shortest cap
@@ -46,6 +44,7 @@ from review_service.project_settings import StateProjectSettings
 from review_service.publication import Publisher
 from review_service.review_requests import StateReviewRequests
 from review_service.rules_reader import ReviewRuleSetReader
+from review_service.run_journal import branch_review_journal
 from review_service.run_registry import ReviewRunRegistry
 from review_service.runner import ReviewRunner
 from review_service.second_pass_judge import TemporalSecondPassJudge
@@ -53,6 +52,8 @@ from review_service.servicer import ReviewServicer
 from review_service.ticket_queues import StateTicketQueues
 
 logger = logging.getLogger(__name__)
+
+GRAPH_PEER_WAIT_S = 20.0
 
 
 def create_app() -> FastAPI:
@@ -158,14 +159,7 @@ def build_servicer(
         reader=reader,
         make_runner=make_runner,
         measurer=measurer,
-        # Built HERE, beside the judges, because its lifetime is the process's:
-        # a dispatched run is an `asyncio.Task` in this interpreter, and the
-        # registry is the only thing that can say whether that task is still
-        # going. Passed explicitly rather than left to the servicer's default so
-        # that every collaborator this process serves with is visible in one
-        # place — which is also what lets the wiring gate derive its subjects
-        # from the constructor instead of enumerating them.
-        runs=ReviewRunRegistry(),
+        runs=ReviewRunRegistry(journal=branch_review_journal(settings.run_journal_path)),
         # Orders the analysis of a branch nobody has analysed, so the refusal
         # a review of it gets is followed by the analysis that ends it (ADR-146).
         overlays=GraphOverlayDemand(graph_stub),
@@ -208,10 +202,8 @@ async def main() -> None:
     # Plain unary reads with no budget anywhere in the path: the generic default
     # is the liveness guard, and naming which of the four cases this is here is
     # what the budgeted-RPC rule asks for.
-    graph_stub, graph_channel = create_stub(
-        GraphServiceStub,
-        f"{settings.graph_service_host}:{settings.graph_service_port}",
-    )
+    graph_address = f"{settings.graph_service_host}:{settings.graph_service_port}"
+    graph_stub, graph_channel = create_stub(GraphServiceStub, graph_address, peer_wait_s=GRAPH_PEER_WAIT_S)
     # Case 1 too: listing a merge request's notes and posting one are plain unary
     # calls with no budget in their path, so the generic deadline is the guard.
     forge_stub, forge_channel = create_stub(ForgeServiceStub, settings.forge_service_host)

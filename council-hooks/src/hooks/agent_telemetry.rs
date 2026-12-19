@@ -32,13 +32,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
-use crate::budget::Budget;
 use crate::config::{self, Config};
 use crate::detach;
 use crate::env::Env;
 use crate::event::{Event, Inbound, Moment, ToolCall, ToolKind};
 use crate::hook::{read_stdin, Hook};
-use crate::http::{Failure, Http};
+use crate::hooks::completion_edits;
 use crate::log::HookLog;
 use crate::placement;
 use crate::places::Places;
@@ -46,14 +45,13 @@ use crate::project::{self, Project};
 use crate::state;
 
 const NAME: &str = "agent-telemetry";
-const SIDE_LOG: &str = "telemetry";
 /// What finding the project at the session's start, and placing a file, may take.
 const ALLOWANCE: Duration = Duration::from_secs(3);
 
 pub fn run(hook: &Hook, args: &[String]) -> i32 {
     let occurred_at_ms = now_ms();
     if args.first().map(String::as_str) == Some("--send") {
-        return send(hook.env, &args[1..]);
+        return super::telemetry_send::send(hook.env, &args[1..]);
     }
     let log = HookLog::start(NAME, hook.env);
     let payload = read_stdin();
@@ -94,11 +92,12 @@ struct Touched {
 }
 
 fn hand_off(hook: &Hook, log: &HookLog, event: &Event, occurred_at_ms: u128) {
+    let writes = checkpoint_writes(hook.env, log, event);
     let program = env::current_exe().unwrap_or_else(|_| PathBuf::from("council-hooks"));
     let Some(session) = session_of(hook.env, log, event, &program) else {
         return;
     };
-    let own = own_events(&session, event, &hook.agent.id);
+    let own = own_events(&session, event, &hook.agent.id, writes);
     let waiting = [
         session.state_dir.join(state::EVENT_OUTBOX),
         session.root.join(state::ORPHANED_EVENTS),
@@ -186,10 +185,10 @@ fn not_a_project(log: &HookLog, dir: &Path, outbox: &Path, moment: Moment) {
 
 /// `agent` is the id the registration names: the session's start says which agent it is, so the
 /// server records a Codex session as Codex rather than as the client the hooks first ran under.
-fn own_events(session: &Session, event: &Event, agent: &str) -> Option<Own> {
+fn own_events(session: &Session, event: &Event, agent: &str, writes: Vec<String>) -> Option<Own> {
     let log = session.log;
     match event.moment {
-        Moment::AfterTool => tool_events(session, event),
+        Moment::AfterTool => tool_events(session, event, writes),
         Moment::SessionStart => Some(Own {
             event_type: "session_start",
             payloads: vec![
@@ -224,13 +223,13 @@ fn prompt_event(event: &Event, log: &HookLog) -> Option<Own> {
     })
 }
 
-fn tool_events(session: &Session, event: &Event) -> Option<Own> {
+fn tool_events(session: &Session, event: &Event, writes: Vec<String>) -> Option<Own> {
     let log = session.log;
     let Some(tool) = &event.tool else {
         log.step("ignored tool: ");
         return None;
     };
-    let touched = touched(session, event, tool)?;
+    let touched = touched(session, event, tool, writes)?;
     let payloads = touched
         .files
         .iter()
@@ -243,18 +242,27 @@ fn tool_events(session: &Session, event: &Event) -> Option<Own> {
 }
 
 /// What the tool read or wrote, absolute — or why it names nothing.
-fn touched(session: &Session, event: &Event, tool: &ToolCall) -> Option<Touched> {
+fn touched(
+    session: &Session,
+    event: &Event,
+    tool: &ToolCall,
+    writes: Vec<String>,
+) -> Option<Touched> {
     let log = session.log;
     let mut touched = match &tool.kind {
         ToolKind::Reads { path } => Touched {
             event_type: "file_read",
             files: vec![path.clone()],
         },
-        ToolKind::Writes { paths } => Touched {
+        ToolKind::Writes { .. } => Touched {
             event_type: "file_edit",
-            files: paths.clone(),
+            files: writes,
         },
-        ToolKind::Shell { command } => return shell_touched(session, event, command),
+        ToolKind::Shell { .. } if !writes.is_empty() => Touched {
+            event_type: "file_edit",
+            files: writes,
+        },
+        ToolKind::Shell { command } => return shell_reads(session, event, command),
         ToolKind::Other => {
             log.step(&format!("ignored tool: {}", tool.name));
             return None;
@@ -274,23 +282,18 @@ fn touched(session: &Session, event: &Event, tool: &ToolCall) -> Option<Touched>
 /// destination of a redirect is not a read. Neither reader sees a `$VAR`, a glob, a directory
 /// operand (a recursive `grep -rn … src` names a directory) or a script inside `-c`; those are
 /// recorded as nothing rather than guessed at.
-fn shell_touched(session: &Session, event: &Event, command: &str) -> Option<Touched> {
+fn shell_reads(session: &Session, event: &Event, command: &str) -> Option<Touched> {
     let start = shell_start(session, event);
     let home = session.env.get("HOME").unwrap_or("");
-    let wrote = crate::written::written_files(command, &start, home);
-    if !wrote.is_empty() {
-        return Some(Touched {
-            event_type: "file_edit",
-            files: wrote,
-        });
-    }
     if !crate::written::written_paths(command).is_empty() {
         session.log.step("bash command wrote nothing this can name");
         return None;
     }
     let root = session.dir.to_string_lossy();
-    let read = crate::bash_reads::reads(command, &root)?;
-    let files = files_read(command, &start, home, &read);
+    let code = crate::written::shell_code(command);
+    let directory = crate::written::command_directory(&code, &start, home)?;
+    let read = crate::bash_reads::reads_from(command, &root, &directory)?;
+    let files = files_read(&directory, home, &read);
     if files.is_empty() {
         session
             .log
@@ -303,17 +306,49 @@ fn shell_touched(session: &Session, event: &Event, command: &str) -> Option<Touc
     })
 }
 
+fn tool_directory(env: &Env, event: &Event) -> PathBuf {
+    if event.cwd.is_empty() {
+        project::hook_dir(env, "")
+    } else {
+        PathBuf::from(&event.cwd)
+    }
+}
+
+/// Store checkpoint evidence before project resolution or telemetry delivery can decline it.
+fn checkpoint_writes(env: &Env, log: &HookLog, event: &Event) -> Vec<String> {
+    let writes = tool_writes(env, event);
+    if !writes.is_empty() {
+        let cwd = tool_directory(env, event);
+        let root = Places::resolve(env).state_root;
+        if let Err(error) = completion_edits::record(&root, &event.session_id, &cwd, &writes) {
+            log.step(&format!("could not record checkpoint edits: {error}"));
+        }
+    }
+    writes
+}
+
+fn tool_writes(env: &Env, event: &Event) -> Vec<String> {
+    if event.moment != Moment::AfterTool {
+        return Vec::new();
+    }
+    match event.tool.as_ref().map(|tool| &tool.kind) {
+        Some(ToolKind::Writes { paths }) => paths.clone(),
+        Some(ToolKind::Shell { command }) => crate::written::written_files(
+            command,
+            &tool_directory(env, event).to_string_lossy(),
+            env.get("HOME").unwrap_or(""),
+        ),
+        _ => Vec::new(),
+    }
+}
+
 /// The operands `bash_reads` named, absolute — from the command's own directory, as `written_files`
 /// does — and only the ones that are files now. `*` (a read that names no operand) and a directory
 /// operand are no file and are left out.
-fn files_read(command: &str, start: &str, home: &str, read: &[String]) -> Vec<String> {
-    let code = crate::written::shell_code(command);
-    let Some(directory) = crate::written::command_directory(&code, start, home) else {
-        return Vec::new();
-    };
+fn files_read(directory: &str, home: &str, read: &[String]) -> Vec<String> {
     read.iter()
         .filter_map(|operand| operand.strip_prefix('+'))
-        .map(|operand| crate::written::normal_path(&absolute(operand, &directory, home)))
+        .map(|operand| absolute(operand, directory, home))
         .filter(|file| Path::new(file).is_file())
         .collect()
 }
@@ -321,13 +356,18 @@ fn files_read(command: &str, start: &str, home: &str, read: &[String]) -> Vec<St
 /// One operand as a path: an absolute one as it stands, `~` from the home directory, else from where
 /// the command runs.
 fn absolute(operand: &str, directory: &str, home: &str) -> String {
-    if operand.starts_with('/') {
+    // Git operands already carry their normalized absolute path.
+    if crate::path_text::is_absolute(operand) && !operand.starts_with('/') {
+        return operand.to_owned();
+    }
+    let path = if operand.starts_with('/') {
         operand.to_owned()
     } else if let Some(rest) = operand.strip_prefix("~/") {
         format!("{home}/{rest}")
     } else {
         format!("{directory}/{operand}")
-    }
+    };
+    crate::written::normal_path(&path)
 }
 
 /// Where the command ran: the payload's `cwd`, else the session's directory.
@@ -439,48 +479,4 @@ fn now_ms() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis())
-}
-
-/// The detached copy: each body POSTed in turn, what Council said kept in the side log.
-fn send(env: &Env, args: &[String]) -> i32 {
-    let [file] = args else {
-        return 2;
-    };
-    let program = env::current_exe().unwrap_or_default();
-    let config = Config::load(env, &config::file_beside(&program));
-    let http = Http::new(&config).patient();
-    let url = format!("{}/api/v1/telemetry/hook-events", config.api_url);
-    let text = fs::read_to_string(file).unwrap_or_default();
-    for body in text.lines().filter(|line| !line.is_empty()) {
-        let said = post(&http, &config, &url, body);
-        crate::side_log::append(env, SIDE_LOG, &said);
-    }
-    let _ = fs::remove_file(file);
-    0
-}
-
-/// One body, retried while Council could not take it then; what it last said.
-fn post(http: &Http, config: &Config, url: &str, body: &str) -> String {
-    let mut attempt = 0;
-    loop {
-        let answer = http.post_json(url, body, &Budget::unbounded());
-        let again = match &answer {
-            Ok(a) => matches!(a.status, 429 | 502 | 503 | 504),
-            Err(Failure::Unreached(_)) => true,
-            Err(Failure::NoTimeLeft | Failure::Transport(_)) => false,
-        };
-        if !again || attempt >= config.retries {
-            return said(&answer);
-        }
-        attempt += 1;
-        std::thread::sleep(config.retry_delay);
-    }
-}
-
-fn said(answer: &Result<crate::http::Answer, Failure>) -> String {
-    match answer {
-        Ok(a) if (200..300).contains(&a.status) => a.body.replace(['\n', '\r'], " "),
-        Ok(a) => format!("error: {} {}", a.status, a.body.replace(['\n', '\r'], " ")),
-        Err(failure) => format!("error: {failure:?}"),
-    }
 }

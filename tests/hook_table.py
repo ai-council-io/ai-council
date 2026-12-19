@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -96,26 +97,35 @@ class Registration:
     def on_program(self) -> bool:
         return self.script == PROGRAM
 
-    def tools(self) -> tuple[str, ...] | None:
+    def tools(self, known: Iterable[str] = ()) -> tuple[str, ...] | None:
         """The tool names the matcher names, or None when it takes every call of its event.
 
-        Claude Code reads a matcher as a regular expression; this table writes only names joined by
-        ``|``. Anything else is refused by name rather than enumerated wrongly.
+        A matcher of tool names joined by ``|`` is enumerated directly. Any other regular expression
+        is enumerated against ``known`` — the project's own tool names — and refused when that
+        population is not given, rather than enumerated wrongly.
         """
         if not self.matcher:
             return None
         names = tuple(self.matcher.split("|"))
-        odd = [name for name in names if not _TOOL_NAME.fullmatch(name)]
-        if odd:
-            raise ValueError(f"{self.script}: matcher {self.matcher!r} is not tool names joined by '|': {odd}")
-        return names
+        if all(_TOOL_NAME.fullmatch(name) for name in names):
+            return names
+        if not known:
+            raise ValueError(
+                f"{self.script}: matcher {self.matcher!r} is a regex; pass the known tool names to enumerate it"
+            )
+        pattern = re.compile(self.matcher)
+        matched = tuple(name for name in known if pattern.fullmatch(name))
+        if not matched:
+            raise ValueError(f"{self.script}: matcher {self.matcher!r} matches none of the known tools")
+        return matched
 
     def takes(self, event: str, tool: str) -> bool:
         """Whether Claude Code runs this hook for a call of ``tool`` at ``event``."""
         if event != self.event:
             return False
-        names = self.tools()
-        return names is None or tool in names
+        if not self.matcher:
+            return True
+        return re.fullmatch(self.matcher, tool) is not None
 
 
 def registrations(hooks_root: Path, table: Path | None = None) -> tuple[Registration, ...]:

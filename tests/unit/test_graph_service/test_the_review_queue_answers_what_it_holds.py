@@ -12,7 +12,7 @@ verdict waits for a person, the count of reviews a person asked for outside the 
 from __future__ import annotations
 
 import dataclasses
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -335,8 +335,9 @@ QUEUE = queue.ReviewQueue(
 
 
 async def test_the_queue_a_settings_page_reads_arrives_field_for_field(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def read(repo: object, **kwargs: Any) -> queue.ReviewQueue:  # noqa: ANN401
-        assert kwargs == {"project_id": "p"}
+    async def read(repo: object, *, project_id: str, now: datetime) -> queue.ReviewQueue:
+        assert project_id == "p"
+        assert now.utcoffset() == timedelta(0)
         return QUEUE
 
     monkeypatch.setattr(queue, "knowledge_review_queue", read)

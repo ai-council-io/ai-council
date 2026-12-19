@@ -2,11 +2,8 @@
 
 diagram-validator answers the question "will this diagram render?" — an answer
 that is only worth anything while it is parsing with the exact version the UI
-renders with. ``ui/package.json`` pins mermaid with a caret, so a routine
-``pnpm up`` in the frontend would float the renderer forward while the sidecar
-stayed behind, and the validator would start waving through diagrams that no
-longer parse (or rejecting ones that now do) — silently, and in the one component
-whose whole job is to not be silently wrong.
+renders with. If an update moves either pin independently, the validator can
+accept diagrams the UI cannot render or reject diagrams it renders correctly.
 
 Nothing weaker than an equality check holds here: the drift produces no error,
 no warning, and no failing test anywhere else.

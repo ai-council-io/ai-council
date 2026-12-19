@@ -36,19 +36,26 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from datetime import timedelta
 
 from ai_council_proto.ai_council.state.v1 import (
     GetJobRequest,
     JobStatus,
     StateServiceStub,
 )
-from ai_council_shared.grpc_client import close_channel_safely, create_stub
+from ai_council_shared.grpc_client import (
+    close_channel_safely,
+    create_stub,
+    deadline_for_budget,
+)
 from temporalio import activity
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
+from temporalio.service import RPCError
 
 from orchestrator_service.analysis_request import (
     ENQUEUE_SIGNAL,
+    MAIN_POLL_RETRY_SHA_QUERY,
     QUEUE_WORKFLOW_TYPE,
     AnalysisQueueInput,
     AnalysisRequestSpec,
@@ -56,10 +63,12 @@ from orchestrator_service.analysis_request import (
 )
 from orchestrator_service.config import settings
 from orchestrator_service.health import get_temporal_client
+from orchestrator_service.temporal_errors import is_workflow_not_found
 
 logger = logging.getLogger(__name__)
 
 _POLL_INTERVAL_SECONDS = 10.0
+MAIN_POLL_RETRY_QUERY_TIMEOUT = timedelta(seconds=30)
 
 _TERMINAL_STATUSES: dict[JobStatus, str] = {
     JobStatus.COMPLETED: "completed",
@@ -120,6 +129,26 @@ async def _job_outcome(job_id: str) -> str | None:
 async def enqueue_analysis(spec: AnalysisRequestSpec) -> None:
     """Signal-with-start the project's queue; do not wait for the analysis."""
     await _signal_with_start(spec)
+
+
+@activity.defn
+async def read_main_poll_retry_sha(project_id: str) -> str:
+    """Read the latest failed poll's observed SHA from its queue, if any."""
+    client = _resolve_temporal_client()
+    if client is None:
+        raise RuntimeError(f"Temporal client unavailable for project {project_id}")
+    handle = client.get_workflow_handle(queue_workflow_id(project_id))
+    deadline = deadline_for_budget(MAIN_POLL_RETRY_QUERY_TIMEOUT.total_seconds())
+    try:
+        return await handle.query(
+            MAIN_POLL_RETRY_SHA_QUERY,
+            result_type=str,
+            rpc_timeout=timedelta(seconds=deadline) if deadline is not None else None,
+        )
+    except RPCError as exc:
+        if is_workflow_not_found(exc):
+            return ""
+        raise
 
 
 @activity.defn

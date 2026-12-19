@@ -25,6 +25,7 @@ import { SlowestToolsPanel } from './SlowestToolsPanel'
 import { ToolStatsTab } from './ToolStatsTab'
 import { EffectivenessPanel } from './EffectivenessPanel'
 import { TenantLensNotice } from './TenantLensNotice'
+import { AddressTitle } from './AddressTitle'
 
 function formatMs(ms: number): string {
   if (!ms) return '–'
@@ -446,18 +447,7 @@ function Addresses({
         if (named && 'title' in named) {
           return (
             <span key={address} className="inline-flex items-baseline gap-1 min-w-0">
-              {/*
-                The hover shows the full NAME first: the text is clipped at 42 characters and
-                an operator reading a truncated title wants the rest of it, not the digest
-                they already could not read. The address follows on its own line, for whoever
-                needs to go looking for the entry.
-              */}
-              <span
-                className="truncate max-w-[42ch]"
-                title={`${named.title}\n${shortAddress(address)}`}
-              >
-                {named.title || shortAddress(address)}
-              </span>
+              <AddressTitle named={named} address={shortAddress(address)} />
               <code className="font-mono text-[10px] opacity-60 shrink-0">
                 {named.kind === 'convention' ? 'rule' : named.type || named.kind}
               </code>

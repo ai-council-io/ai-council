@@ -17,6 +17,7 @@ from orchestrator_service.activities.analysis_job_reconciliation import (
 from orchestrator_service.activities.analysis_queue import (
     enqueue_analysis,
     enqueue_and_await_analysis,
+    read_main_poll_retry_sha,
 )
 from orchestrator_service.activities.analysis_queue_reconciliation import (
     sweep_orphan_analysis_queues,
@@ -517,6 +518,7 @@ OPEN_ACTIVITIES: tuple[Callable[..., object], ...] = (
     # resolve that reads the project as it is when the analysis starts.
     enqueue_analysis,
     enqueue_and_await_analysis,
+    read_main_poll_retry_sha,
     resolve_analyze_input,
     # T10.4.c.2.a dev-server lifecycle activities.  Each one is
     # independently invocable by workflows; the per-task signal

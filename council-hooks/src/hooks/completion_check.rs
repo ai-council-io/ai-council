@@ -1,12 +1,11 @@
 //! `completion-check` (end of a turn, injected): the completion checklist mcp-server renders for the
-//! files this tree has uncommitted, delivered by holding the end of the turn once a session, as
-//! `completion-check.sh` did. In order:
+//! files the session's post-tool events report as written and Git still shows as changed.
 //!
 //! 1. only the end of a turn, and not one that straight follows a held one (`Event::held_before`);
 //! 2. once a session (`<session>/completion-check`); a session that already had it is held again
 //!    only when the part queued for its next tool call is still there — it made no call, and the
 //!    queue file still being there is the proof it was not delivered;
-//! 3. a git tree with changes that count as work, newest first, at most 20; the project; the key;
+//! 3. the session's changes that count as work, newest first, at most 20; the project; the key;
 //! 4. which project rules this window was handed — the record the rulebook and the prompts left
 //!    (`held_rules`), never only that a rulebook went out — posted with the files, then the fetch
 //!    within `AI_COUNCIL_COMPLETION_CHECK_WAIT_S` (8 s) and the hook's 19 s;
@@ -18,7 +17,7 @@
 //!    (`completion_check_fit`), and held whole or not at all.
 //!
 //! What it does not do: hold the turn where the agent's dialect cannot (`Hook::render` answers None);
-//! judge what the checklist says (the server does); tell which uncommitted files are this session's.
+//! judge what the checklist says (the server does); infer who wrote a file if no tool reported it.
 
 use std::cmp::Reverse;
 use std::fs;
@@ -35,11 +34,11 @@ use crate::event::{Event, Inbound, Moment, Reply};
 use crate::hook::{read_stdin, Hook};
 use crate::hooks::completion_check_fit::{self as fit, Fitted};
 use crate::hooks::completion_check_miss::{self as miss, Checkpoint, Miss};
+use crate::hooks::completion_edits;
 use crate::http::Http;
 use crate::log::HookLog;
 use crate::places::Places;
 use crate::project::{self, Project};
-use crate::reanalysis::digest_of;
 use crate::{git, rulebook, state, window};
 
 const NAME: &str = "completion-check";
@@ -47,8 +46,6 @@ const NAME: &str = "completion-check";
 pub(crate) const BUDGET: Duration = Duration::from_secs(19);
 const AGENT_ONLY: &str = "<!--AGENT-ONLY-->";
 const MOST_FILES: usize = 20;
-/// The dedup of a session-less checkpoint.
-const NO_SESSION_DEDUP: Duration = Duration::from_secs(30 * 60);
 
 pub fn run(hook: &Hook, _args: &[String]) -> i32 {
     let log = HookLog::start(NAME, hook.env);
@@ -96,7 +93,7 @@ fn turn(hook: &Hook, log: &HookLog, event: &Event) -> Option<Reply> {
         budget: Budget::from_start(Instant::now(), BUDGET, hook.env),
     };
     let dir = project::hook_dir(hook.env, &event.cwd);
-    let marker = match already(&turn, &dir) {
+    let marker = match already(&turn) {
         Already::Held(reply) => return Some(reply),
         Already::Silent => return None,
         Already::No(marker) => marker,
@@ -110,20 +107,13 @@ enum Already {
     No(PathBuf),
 }
 
-/// Whether this session — or, without one, this tree in the last 30 minutes — had its checkpoint.
-fn already(turn: &Turn, dir: &Path) -> Already {
+/// Whether this session had its checkpoint.
+fn already(turn: &Turn) -> Already {
     let root = &turn.places.state_root;
     let session = &turn.event.session_id;
-    if session.is_empty() {
-        let bucket = state::session_dir(root, "");
-        let _ = fs::create_dir_all(&bucket);
-        let name = format!("completion-check-{}", digest_of(&dir.to_string_lossy(), 32));
-        let marker = bucket.join(name);
-        if fresh(&marker) {
-            turn.log.step("dedup skip (30 min, no session id)");
-            return Already::Silent;
-        }
-        return Already::No(marker);
+    if !state::is_session_name(session) {
+        turn.log.step("no usable session id for checkpoint edits");
+        return Already::Silent;
     }
     let Ok(session_dir) = state::ensure_session_dir(root, session) else {
         return Already::Silent;
@@ -133,11 +123,6 @@ fn already(turn: &Turn, dir: &Path) -> Already {
         return Already::No(marker);
     }
     rescued(turn).map_or(Already::Silent, Already::Held)
-}
-
-fn fresh(marker: &Path) -> bool {
-    let modified = fs::metadata(marker).and_then(|m| m.modified());
-    modified.is_ok_and(|at| at.elapsed().is_ok_and(|age| age < NO_SESSION_DEDUP))
 }
 
 /// The queued part of the checkpoint nobody collected, held on the turn's only channel instead.
@@ -163,10 +148,9 @@ fn rescued(turn: &Turn) -> Option<Reply> {
 
 /// The fetch and what follows it, for a turn whose checkpoint is due.
 fn checkpoint(turn: &Turn, dir: &Path, marker: &Path) -> Option<Reply> {
-    git::run(dir, &["rev-parse", "--git-dir"])?;
-    let files = newest_changes(dir, &turn.config.exclude);
+    let files = session_changes(turn, dir)?;
     if files.is_empty() {
-        turn.log.step("no significant changes");
+        turn.log.step("no significant changes from this session");
         return None;
     }
     let Some(project) = find_project(turn, dir) else {
@@ -189,6 +173,23 @@ fn checkpoint(turn: &Turn, dir: &Path, marker: &Path) -> Option<Reply> {
         });
     };
     Some(fitted(turn, &about, marker, hold, (&project, &files)))
+}
+
+fn session_changes(turn: &Turn, dir: &Path) -> Option<Vec<String>> {
+    let edits = completion_edits::directory(&turn.places.state_root, &turn.event.session_id);
+    if !edits.is_dir() {
+        turn.log.step("no writes recorded for the session");
+        return None;
+    }
+    let root = git::run(dir, &["rev-parse", "--show-toplevel"])?;
+    let root = Path::new(root.trim_end_matches(['\r', '\n']));
+    let canonical = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    Some(newest_changes(
+        root,
+        &canonical,
+        &edits,
+        &turn.config.exclude,
+    ))
 }
 
 /// The channel a held turn's reason is cut past, for an agent with no queue to put the rest in.
@@ -229,11 +230,11 @@ fn too_large(turn: &Turn, about: &Checkpoint, marker: &Path, size: u64, hold: Ch
     Reply::hold(fit::stand_in(size, hold))
 }
 
-/// The uncommitted files that count as work, newest first — a session's own edits are the newest
-/// thing in the tree; a deleted file has no time and sorts last.
-fn newest_changes(dir: &Path, exclude: &str) -> Vec<String> {
+/// Apply the session filter before the limit, so foreign edits cannot push its files out.
+fn newest_changes(dir: &Path, canonical: &Path, edits: &Path, exclude: &str) -> Vec<String> {
     let mut dated: Vec<(u64, String)> = git::changed_files(dir, exclude)
         .into_iter()
+        .filter(|path| completion_edits::contains(edits, &canonical.join(path)))
         .map(|path| (seconds_of(&dir.join(&path)), path))
         .collect();
     dated.sort_by_key(|(at, path)| Reverse((*at, path.clone())));

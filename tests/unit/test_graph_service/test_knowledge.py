@@ -8,6 +8,7 @@ from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from ai_council_proto.ai_council.graph.v1 import CreateKnowledgeRequest
 from graph_service.domain.knowledge.entries import create_knowledge
 from graph_service.domain.knowledge.line_edits import EditBasis
 from graph_service.domain.knowledge.merge import (
@@ -32,6 +33,8 @@ from graph_service.domain.pattern_matching import (
 from graph_service.domain.pattern_matching import (
     validate_regex as _validate_regex,
 )
+from grpclib.const import Status
+from grpclib.exceptions import GRPCError
 
 # ---------------------------------------------------------------------------
 # _knowledge_fqn — UUID identity (NOT derived from the title)
@@ -1030,3 +1033,16 @@ class TestCreateKnowledgeUpsert:
         mock_repo.upsert_node.assert_awaited_once()
         assert result.get("is_draft") is True
         assert _UUID_HEX_RE.match(result["fqn"].rsplit("/", 1)[1])
+
+    @pytest.mark.asyncio
+    async def test_a_draft_requires_an_owner_before_any_write(self, mock_repo: AsyncMock) -> None:
+        from graph_service.servicer import GraphServiceImpl
+
+        service = GraphServiceImpl(repository=mock_repo)
+        with pytest.raises(GRPCError, match="draft_owner_id") as caught:
+            await service.create_knowledge(CreateKnowledgeRequest(
+                project_id="proj", title="A draft", content="body", is_draft="true", author_ids='["u1"]',
+            ))
+
+        assert caught.value.status is Status.INVALID_ARGUMENT
+        mock_repo.upsert_node.assert_not_awaited()

@@ -42,6 +42,7 @@ export function DefectCard({ projectId, row, today, fixes, selected }: Readonly<
       <div className="min-w-0 flex-1">
         <Link
           to={href}
+          data-list-entry={row.id}
           replace
           title={row.title}
           aria-current={selected ? 'true' : undefined}

@@ -123,6 +123,10 @@ fn open_debt(root: &Path, world: &World, call: &str, item: &str) {
     );
     if call == "toolu_stale" {
         write(&owed.join("unknowns"), "1");
+        std::fs::File::open(owed.join("phrase"))
+            .unwrap()
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
     }
 }
 
@@ -315,7 +319,7 @@ fn settle_with_marker(sandbox: &Sandbox, marker: &Path, rulebook: bool) -> Vec<S
         transcript: "",
         form: support::claude_code_form(),
     };
-    let log = owed::commit(&owed, &places, "confirmed", 0);
+    let log = owed::commit(&owed, &places, "confirmed", 0, true);
     log.into_iter()
         .filter(|line| line.to_lowercase().contains("marker"))
         .collect()

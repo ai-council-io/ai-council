@@ -25,9 +25,8 @@ on ``(provider, user_id)`` instead of a config key:
 * **Monotonic clock** — wall-clock jumps don't prematurely invalidate or
   hold stale entries.
 * **Manual invalidate / clear** — exposed so a credential rotation can
-  drop the cached tuple without waiting for the TTL.  The 60s TTL matches
-  the adapter-cache TTL in :class:`~forge_service.resolver.FactoryAdapterResolver`
-  so a rotation propagates end-to-end within a bounded window.
+  drop the cached tuple without waiting for the TTL. The adapter resolver
+  revalidates on every lookup, including hits, to see changes by other processes.
 
 Single instance per forge-service process — wired in
 :func:`~forge_service.bootstrap.build_forge_deps` and injected into both
@@ -75,6 +74,7 @@ class UserForgeCredential:
     client_id: str
     client_secret: str
     base_url: str
+    revision: str = ""
 
     @property
     def app(self) -> AppCredentials:
@@ -84,7 +84,7 @@ class UserForgeCredential:
             raise RuntimeError(msg)
         return AppCredentials(
             client_id=self.client_id, client_secret=self.client_secret,
-            instance_url=self.base_url,
+            instance_url=self.base_url, revision=self.revision,
         )
 
 
@@ -153,6 +153,19 @@ class ForgeCredentialResolver:
 
             return await self._fetch_and_cache(key, now)
 
+    async def revalidate(self, user_id: str, provider: str) -> UserForgeCredential | None:
+        """Refresh the shared cache without counting an adapter lookup as a new connection."""
+        key = (provider, user_id)
+        async with self._locks.setdefault(key, asyncio.Lock()):
+            return await self._fetch_and_cache(key, self._clock())
+
+    async def fresh(self, user_id: str, provider: str) -> UserForgeCredential | None:
+        """Serialize with in-flight fills so an older read cannot repopulate the cache."""
+        key = (provider, user_id)
+        async with self._locks.setdefault(key, asyncio.Lock()):
+            self.invalidate(user_id, provider)
+            return await self._fetch_and_cache(key, self._clock())
+
     def invalidate(self, user_id: str, provider: str | None = None) -> None:
         """Drop the cached entry for ``user_id`` on ``provider`` — on every forge when ``None``.
 
@@ -208,7 +221,7 @@ class ForgeCredentialResolver:
             auth_method=method,
             client_id=resp.entry.client_id,
             client_secret=resp.client_secret,
-            base_url=resp.entry.base_url,
+            base_url=resp.entry.base_url, revision=resp.entry.forge_revision,
         )
 
 

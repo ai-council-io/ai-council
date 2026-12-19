@@ -243,20 +243,7 @@ async def _prepare_entry(
     cited_files: str | list[str] | None,
     repo_id: str,
 ) -> PreparedEntry:
-    """Build the create request every writing tool sends.
-
-    Every step here used to exist only on the single-entry path.
-
-    ``content`` arrives as it is to be STORED. A tool whose body the model typed decodes it with
-    ``from_xml`` before calling (AF-229, below); ``store_knowledge_files`` does not, because its body
-    is assembled from files on disk, and a file that says ``&lt;`` must keep saying it.
-    """
-    # AF-229. This server escapes these values on the way OUT (mcp_server.xml_text), and the
-    # agent's normal loop is read → edit → store, so what comes back has been through the
-    # renderer. Decoding one layer here is what makes that loop an identity instead of a
-    # ratchet that added `&lt;` to the stored title on every pass. Before pattern inference
-    # on purpose: a pattern derived from escaped prose is a pattern that matches nothing.
-    title = from_xml(title)
+    """Build the create request from literal entry text."""
     # None and [] are DIFFERENT answers and must stay different all the way to the domain:
     # `_to_list` maps both to [], which is why an author asking for no anchors used to get a
     # guess. Mirrors the `cited_files` rule below.
@@ -348,6 +335,9 @@ async def store_knowledge(
     After storing, existing entries of the same type are shown — review them to avoid
     creating semantically similar entries with different titles.
 
+    Pass titles and body text as literal strings. When reusing an XML response, parse it
+    and pass the extracted text.
+
     For explicit partial updates (changing individual fields of an existing entry),
     use update_knowledge instead.
 
@@ -392,7 +382,7 @@ async def store_knowledge(
 
     prepared = await _prepare_entry(
         client, project_id,
-        type=type, title=title, content=from_xml(content), format=format,
+        type=type, title=title, content=content, format=format,
         tags=tags, affected_patterns=affected_patterns, cited_files=cited_files,
         repo_id=repo_id,
     )
@@ -430,10 +420,6 @@ async def _store_prepared(
         remember_a_stored_entry(project_id, guard, data, result)
     return result, _with_citations_outside(prepared, await _render_stored(
         client, project_id, result,
-        # What was STORED, not what was typed: `_prepare_entry` decodes one layer of
-        # this server's own XML escaping (AF-229), so echoing the argument would report
-        # `&lt;repo&gt;` back at an author whose entry now reads `<repo>` — the report
-        # would be describing a value that no longer exists anywhere.
         title=str(data.get("title", "")),
         content=str(data.get("content", "")),
         entry_type=entry_type,
@@ -953,7 +939,7 @@ async def batch_store_knowledge(
             client, project_id,
             type=str(item.get("type", "note")),
             title=title,
-            content=from_xml(content),
+            content=content,
             format=str(item.get("format", "markdown")),
             tags=cast("Any", item.get("tags")),
             affected_patterns=cast("Any", item.get("affected_patterns")),
@@ -1036,6 +1022,9 @@ async def update_knowledge(
     Use this for targeted edits — e.g. fixing a typo in content, adding tags,
     or changing affected_patterns without rewriting the full entry.
 
+    Pass titles and body text as literal strings. When reusing an XML response, parse it
+    and pass the extracted text.
+
     A body is changed one of three ways: `content` replaces it whole, `append_content` adds to
     its end, and `old_text` + `new_text` replace ONE piece of it in place — the way to fix,
     withdraw or cut a passage of a long entry without resending it. The tool reads the entry,
@@ -1084,8 +1073,8 @@ async def update_knowledge(
             tree exactly as store_knowledge measures it; there is no way to name one. Allowed
             to the entry's author or a project admin. With other fields, the body is updated
             first; if the branch cannot be measured, nothing at all is changed.
-        old_text: A piece of the current body, copied exactly (from a get_knowledge answer is
-            fine — one layer of its escaping is undone), to be replaced by `new_text`. It must
+        old_text: A literal piece of the current body, to be replaced by `new_text`. If copied
+            from get_knowledge, parse the XML and use the text of the content element. It must
             stand in the body exactly once; widen it with neighbouring text until it does. Not
             together with `content` or `append_content`.
         new_text: What takes the place of `old_text`. Pass new_text='' to cut the piece out.
@@ -1106,10 +1095,7 @@ async def update_knowledge(
     if isinstance(move, str):
         return move
 
-    # AF-229: one layer of this server's own XML escaping comes back off every value it
-    # rendered. See `_prepare_entry` for why, and `mcp_server.xml_text` for the pair.
-    title = None if title is None else from_xml(title)
-    plan = await _plan_body(client, project_id, fqn, BodyEdit.decoded(
+    plan = await _plan_body(client, project_id, fqn, BodyEdit(
         content=content, append=append_content, old=old_text, new=new_text,
     ))
     if isinstance(plan, str):
@@ -1183,16 +1169,6 @@ class BodyEdit:
     append: str
     old: str | None
     new: str | None
-
-    @classmethod
-    def decoded(
-        cls, *, content: str | None, append: str, old: str | None, new: str | None,
-    ) -> BodyEdit:
-        """The arguments with one layer of this server's XML escaping taken off (AF-229)."""
-        def back(value: str | None) -> str | None:
-            return None if value is None else from_xml(value)
-
-        return cls(back(content), from_xml(append) if append else append, back(old), back(new))
 
 
 @dataclass(frozen=True)
@@ -1728,7 +1704,7 @@ async def get_knowledge(
         str(data.get("fqn") or fqn), seen_from_entry(data),
     )
     KNOWLEDGE_ORIGIN.remember(project_id, fqn, _as_list(data.get("branches")))
-    read = BodyRead(offset=offset, max_chars=max_chars, find=from_xml(find))
+    read = BodyRead(offset=offset, max_chars=max_chars, find=find)
     return _format_knowledge_entry(fqn, data, read=read, draft_history=draft_history)
 
 
@@ -2471,23 +2447,20 @@ def _ticket_history_left_out(data: dict[str, Any]) -> tuple[str, str]:
 
 
 def _scope_hints(data: dict[str, Any]) -> str:
-    """An empty page's account of the reader's branch scope: what it hid (`_out_of_scope_hint`) and what it read
-    whole rather than as of the reader's commit (`_cutoff_unknown`)."""
+    """An empty page's branch scope and any limits on the available history."""
     cutoff = _cutoff_unknown(data)[1]
     return _out_of_scope_hint(data) + (f"\n{cutoff}" if cutoff else "")
 
 
 def _cutoff_unknown(data: dict[str, Any]) -> tuple[str, str]:
-    """What the listing says when some line of the reader's scope could not be read as of the reader's fork
-    or base (ADR-233) and was read whole: an attribute for whoever reads the header, and the server's reason
-    for the reader. Both empty when every line was cut, or none needed to be."""
+    """Render the server's reason for incomplete branch history (ADR-233)."""
     reason = str(data.get("cutoff_unknown") or "")
     if not reason:
         return "", ""
     return (
         ' cutoff_unknown="true"',
-        "  <cutoff_unknown>Part of your view is read whole rather than as of the commit you stand on, so it "
-        f"may show knowledge written after your branch was cut: {xml_text(reason)}</cutoff_unknown>",
+        "  <cutoff_unknown>Some branch history could not be verified. Your view may omit knowledge, "
+        f"use an earlier cutoff, or include newer knowledge. {xml_text(reason)}</cutoff_unknown>",
     )
 
 
@@ -2507,8 +2480,7 @@ def _empty_page_opening(handed: int, retired: int, history_told: str) -> str:
 
 
 def _branch_scope_lines(hidden_by_branch: int, data: dict[str, Any]) -> list[str]:
-    """A full page's account of the reader's branch scope: that it hid part of the filter's matches, and that part
-    of it is read whole rather than as of the reader's commit (`_cutoff_unknown`).
+    """A full page's account of branch filtering and incomplete history.
 
     On an EMPTY page this is carried by `_scope_hints`, which names the branches. A FULL page had
     nothing at all: the reader holds rows, believes they are the base, and is never told the view is
@@ -3206,6 +3178,9 @@ async def merge_knowledge(
     same append is a no-op, so a retry after a timeout cannot duplicate a
     section. Chunking a very large addition is just several appends in order.
 
+    Pass titles and body text as literal strings. When reusing an XML response, parse it
+    and pass the extracted text.
+
     Args:
         target_fqn: FQN of the entry to keep (from list_knowledge)
         source_fqns: FQNs of entries to merge into target — list, JSON string,
@@ -3223,12 +3198,6 @@ async def merge_knowledge(
     sources = _to_list(source_fqns)
     if not sources:
         return '<knowledge_error>No source FQNs provided.</knowledge_error>'
-
-    # AF-229: a merged body is usually composed FROM bodies this server just rendered, so
-    # it is the write most likely to carry the escaping back. See `_prepare_entry`.
-    merged_content = from_xml(merged_content)
-    merged_title = None if merged_title is None else from_xml(merged_title)
-    append_content = from_xml(append_content) if append_content else append_content
 
     refusal = _append_refusal(
         full_field="merged_content", full_value=merged_content, delta=append_content,

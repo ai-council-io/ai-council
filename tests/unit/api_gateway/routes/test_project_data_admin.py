@@ -30,6 +30,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from ai_council_proto.ai_council.common.v1 import KnowledgeReviewQueueDiagnostics
 from ai_council_proto.ai_council.graph.v1 import (
     KnowledgeReviewCalibration,
     KnowledgeReviewHealthResponse,
@@ -413,6 +414,8 @@ def _off_default(message: type[Any], **fields: Any) -> Any:  # noqa: ANN401
         kind = str(f.type)
         if "KnowledgeReviewCalibration" in kind:
             values[f.name] = _off_default(KnowledgeReviewCalibration)
+        elif "KnowledgeReviewQueueDiagnostics" in kind:
+            values[f.name] = KnowledgeReviewQueueDiagnostics(as_of="2026-10-01T09:00:00+00:00", unique_entries=21)
         elif "bool" in kind:
             values[f.name] = True
         elif "float" in kind:
@@ -447,11 +450,10 @@ class TestTheKnowledgeReviewHealth:
 
         [project] = body["projects"]
         for f in dataclasses.fields(KnowledgeReviewProjectHealth):
-            if f.name != "calibration":
-                assert project[f.name] == getattr(full, f.name), f.name
-        assert full.calibration is not None
-        for f in dataclasses.fields(KnowledgeReviewCalibration):
-            assert project["calibration"][f.name] == getattr(full.calibration, f.name), f.name
+            expected = getattr(full, f.name)
+            if dataclasses.is_dataclass(expected) and not isinstance(expected, type):
+                expected = dataclasses.asdict(expected)
+            assert project[f.name] == expected, f.name
         assert (body["window_seconds"], body["as_of"]) == (604800, "2026-10-01T09:00:00+00:00")
         assert not {"target_seconds", "alarm_seconds"} & body.keys(), "no deadline since KC-2.21"
         assert body["precision_confidence"] == 0.95

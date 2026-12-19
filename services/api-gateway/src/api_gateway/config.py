@@ -161,7 +161,7 @@ class Settings(BaseServiceSettings):
     # override for split-deploy topologies.
     agent_manifest_url: str = "http://ui/agent/manifest.json"
 
-    # Analysis worker HTTP (for per-file re-analysis proxy)
+    # Analysis worker HTTP (analysis source connections and probes).
     analysis_worker_url: str = "analysis-worker:8007"
 
     #: Read-only, and by service name: the admin system-health page proxies this

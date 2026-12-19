@@ -72,10 +72,11 @@ beforeEach(() => {
   }
   mockedGet.mockReset()
   mockedPost.mockReset()
-  mockedGet.mockImplementation(async (url: string, config?: { params?: { offset?: number } }) => {
+  mockedGet.mockImplementation(async (url, config) => {
     if (url.endsWith('/journal')) {
       // The second page is the server's next rows, not the first page again.
-      if ((config?.params?.offset ?? 0) > 0) {
+      const params = config?.params as { offset?: number } | undefined
+      if ((params?.offset ?? 0) > 0) {
         return { data: { deltas: [delta({ fqn: 'd3' })], total: 7, has_more: true, offset: 3 } }
       }
       return { data: journal }

@@ -370,12 +370,12 @@ for cases where the agent's edits must not change the project graph. Unlike the 
 `AI_COUNCIL_AUTO_REANALYSIS_ENABLED`, it applies to one process or one machine, not to
 all clients at once.
 
-**Per-file analysis on write.** Since 2026-10-30 the stack's switch turns it off too:
+**Structural refresh on write.** The stack's switch controls edit notifications too:
 with `AI_COUNCIL_AUTO_REANALYSIS_ENABLED` off, `POST /api/v1/projects/<id>/reanalyze-file`
-returns `202 {"status":"ignored","message":"auto-reanalysis disabled"}` and does not reach analysis-worker;
-the gateway log shows `Auto-reanalysis disabled — ignoring hook-triggered per-file reanalysis`. The pass
-reads the stack's copy of the file, not the edit on the developer's machine, and removes all incoming edges
-of the file (`knowledge/note/3d1c59002e2648268485abf0cfba5312`); a full analysis brings the graph up to date with the code.
+returns `202 {"status":"ignored","message":"auto-reanalysis disabled"}`. With the switch on, the
+notification queues a structural refresh (L1–L3 and L6) over the server's project tree. The response
+includes a `job_id` whose outcome is available at `GET /api/v1/analysis/<job_id>`. Repeat notifications
+from the same requester can be covered by an equivalent job that is still waiting in the queue.
 
 ### 22. Subprocess output capture deadlocks / a process leaks on commands with output >~64 KiB (lint/test/build)
 
@@ -614,33 +614,46 @@ automatically.
 
 ## Tickets and private-network addresses
 
-### 40. A tracker or forge on a private network does not connect: "… resolves to 10.x.x.x, an internal address"
+<a id="private-forge-access"></a>
 
-**Symptom.** **Test connection** in Settings → Ticket Sources, **check** in the ticket binding dialog, or **Test
-connection** in Settings → Git Forges returns "'github.corp' resolves to 10.1.2.3, an internal address,
-and the server does not fetch internal addresses by default…".
+### 40. Restoring access to a private forge or ticket tracker
 
-**Cause.** Users enter the tracker and forge addresses themselves, so AI Council checks each address before sending a
-request and blocks internal addresses by default. No setting unblocks the cloud metadata address
-(169.254.169.254).
+In **Settings → Git Forges**, read the reason shown on the connection or after
+**Test connection**. A platform administrator can review saved web and API hosts
+across companies in **System health → Data → Forge destinations → Check forge hosts**.
 
-**Fix.** An admin allows the organization's internal addresses in the stack's `.env` — hosts and/or CIDRs separated by commas. One line
-applies to both the forge and the tracker:
+| Reason | Action |
+| --- | --- |
+| Internal address | Check the saved URL. If the reported hostname belongs to a trusted corporate service, allow that exact hostname. If the provider uses distinct web and API hosts, review each separately. |
+| Cloud metadata | Correct the saved URL. Cloud metadata is always blocked, including when listed explicitly. |
+| Temporary DNS failure or no usable answer | Check the hostname and DNS as seen by `forge-service`, then repeat the check. Treat an incomplete report as unresolved. |
+| Authorization is no longer valid | Reconnect the account in **Settings → Git Forges**. For a token-based connection, connect with a valid token. An allowed address only confirms the DNS and address policy checks. |
+
+Ticket trackers can report the same internal-address restriction in **Settings → Ticket
+Sources → Test connection** or in the ticket binding dialog. The allowlist is empty by
+default and shared by `forge-service` and `ticketing-service`. In the stack's `.env`,
+add the exact trusted hostname shown in the report. Preserve other approved
+entries and separate them with commas. A fictional example:
 
 ```bash
-AI_COUNCIL_OUTBOUND_ALLOWED_INTERNAL=10.0.0.0/8,github.corp.local
+AI_COUNCIL_OUTBOUND_ALLOWED_INTERNAL=forge.corp.example
 ```
 
-Then recreate the services that check the address, with the same set of `-f` files the stack was brought up with: `up -d`
-sees the changed environment and recreates the container, while `restart` does not.
+Recreate the services so they receive the changed environment. For a source
+installation that uses only the base Compose file, run from the repository root:
 
 ```bash
 docker compose -f infrastructure/docker-compose.yml up -d forge-service ticketing-service
-docker exec ai-council-ticketing-service-1 printenv AI_COUNCIL_OUTBOUND_ALLOWED_INTERNAL   # the value you set
 ```
 
-If the variable is set but `printenv` in ticketing-service is empty, the installation's compose file does not pass it to this
-service. This was the case in releases before 2026-09-29: forge addresses were allowed, tracker addresses were not. The fix is to upgrade the installation.
+Use the full set of overlays for your installation.
+Click **Check again** in **Forge destinations** and confirm the hostname is
+allowed. Then use **Test connection** or reconnect in **Settings → Git Forges**
+and verify access to a repository. The destination check covers DNS and address
+policy. The connection check exercises the actual provider.
+
+To revoke the exception, remove the hostname from the list, or set the value
+to empty to revoke all exceptions. Apply the same Compose command and recheck.
 
 ## Host worker (agent-job-worker)
 

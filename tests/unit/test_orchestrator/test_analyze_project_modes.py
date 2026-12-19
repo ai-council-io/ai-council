@@ -1061,7 +1061,7 @@ class TestTheAnalysisAsksForTheOverlaysItJustInvalidated:
     press a button on the branches screen.
     """
 
-    async def _run_with_child(self, project_id: str) -> Any:
+    async def _run_with_child(self, project_id: str) -> WorkflowExecutionStatus | None:
         async def _serve(w: Worker) -> None:
             with contextlib.suppress(asyncio.CancelledError):
                 await w.run()
@@ -1089,18 +1089,25 @@ class TestTheAnalysisAsksForTheOverlaysItJustInvalidated:
                 asyncio.create_task(_serve(analysis_worker)),
             ]
             try:
-                await env.client.execute_workflow(
-                    AnalyzeProjectWorkflow.run,
-                    _repos_input(project_id),
-                    id=f"test-analyze-refresh-{project_id}",
-                    task_queue=QUEUE,
-                    execution_timeout=timedelta(seconds=_RUN_CEILING_SECONDS),
-                )
-                # Asked AFTER the parent completed: with ParentClosePolicy.ABANDON the child
-                # outlives it. Any other policy — or an awaited child — shows up here.
+                # Waiting for the parent with auto-skipping can advance the child's timer too.
+                with env.auto_time_skipping_disabled():
+                    await env.client.execute_workflow(
+                        AnalyzeProjectWorkflow.run,
+                        _repos_input(project_id),
+                        id=f"test-analyze-refresh-{project_id}",
+                        task_queue=QUEUE,
+                        execution_timeout=timedelta(seconds=_RUN_CEILING_SECONDS),
+                    )
                 handle = env.client.get_workflow_handle(
                     branch_sync_workflow_id(project_id),
                 )
+                # The start event exists even if the worker has yet to run the child's first task.
+                started = await anext(handle.fetch_history_events(page_size=1))
+                child_input, = await env.client.data_converter.decode(
+                    started.workflow_execution_started_event_attributes.input.payloads,
+                    [SyncBranchesInput],
+                )
+                assert child_input.project_id == project_id
                 return (await handle.describe()).status
             finally:
                 for t in tasks:
@@ -1108,11 +1115,8 @@ class TestTheAnalysisAsksForTheOverlaysItJustInvalidated:
                 await asyncio.gather(*tasks, return_exceptions=True)
 
     async def test_the_refresh_is_requested_and_outlives_the_analysis(self) -> None:
-        _refresh_requests.clear()
-
         status = await self._run_with_child("p-refresh")
 
-        assert _refresh_requests == ["p-refresh"]
         # Still running: the analysis started the refresh and walked away. Waiting would add
         # one full branch analysis per stale branch to the run a person is watching.
         assert status == WorkflowExecutionStatus.RUNNING

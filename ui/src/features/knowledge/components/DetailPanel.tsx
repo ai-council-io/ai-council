@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
@@ -22,6 +23,7 @@ import {
 } from 'lucide-react'
 import { AuthorBadges } from '@/components/common/AuthorBadges'
 import { formatAbsoluteDate } from '@/lib/format-date'
+import { copyText } from '@/lib/diagram/files'
 import { cn } from '@/lib/utils'
 import { KnowledgeForm, type KnowledgeFormValues } from './KnowledgeForm'
 import { branchesOf, ON_BRANCH_SHORT, onBranchReason } from '../lib/anchor-on-branch'
@@ -280,6 +282,7 @@ interface DetailPanelProps {
   pendingTitle?: string
   isDeleted: boolean
   editing: boolean
+  readOnly?: boolean
   isSaving: boolean
   /** Why the server refused the last save — e.g. the line of mermaid that will not parse. */
   saveError?: string | null
@@ -331,6 +334,7 @@ function BackToEntries({ onBack }: { onBack: () => void }) {
       <button
         type="button"
         onClick={onBack}
+        data-list-back
         aria-label="Back to entries"
         className="-ml-1.5 flex items-center gap-1 rounded-md px-1.5 py-1 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
@@ -346,7 +350,7 @@ function DetailPanelBody({
   isLoading,
   pendingTitle,
   isDeleted,
-  editing,
+  editing, readOnly,
   isSaving,
   saveError,
   error,
@@ -361,7 +365,7 @@ function DetailPanelBody({
   if (isLoading) {
     // The title is already on the clicked card, so it is shown at once; only the body waits.
     return (
-      <Card className="flex h-full flex-col">
+      <Card className="flex h-full flex-col overflow-y-auto overscroll-contain">
         {pendingTitle && (
           <CardHeader className="shrink-0 pb-3">
             <h2 className="text-lg font-semibold break-words">{pendingTitle}</h2>
@@ -378,7 +382,7 @@ function DetailPanelBody({
     // A link named an address the server refused (a 404, or a write refused for this reader).
     // Saying nothing leaves an empty column, which reads as "this entry has no content".
     return (
-      <Card className="flex h-full flex-col">
+      <Card className="flex h-full flex-col overflow-y-auto overscroll-contain">
         <CardHeader className="shrink-0 pb-3">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
@@ -415,9 +419,9 @@ function DetailPanelBody({
       onSave={onSave}
     />
   ) : (
-    <ViewMode
+    <ViewMode key={address ?? detail.fqn}
       detail={detail} shown={shownText(detail, address)}
-      isDeleted={isDeleted}
+      isDeleted={isDeleted} readOnly={readOnly}
       onClose={onClose}
       onEdit={onStartEdit}
       onDelete={onDelete}
@@ -426,113 +430,125 @@ function DetailPanelBody({
   )
 }
 
+const READING_PROSE = '[&_p]:mb-2.5 [&_p]:leading-relaxed [&_strong]:text-foreground [&_li]:leading-relaxed'
+
+// The reading scrollport anchors positioned screen-reader text (ADR-210).
 function ViewMode({
-  detail, shown,
+  detail, shown, readOnly,
   isDeleted,
   onClose,
   onEdit,
   onDelete,
   onRestore,
-}: {
+}: EntryActionHandlers & {
   detail: KnowledgeDetail; shown: ShownText
-  isDeleted: boolean
-  onClose: () => void
-  onEdit: () => void
-  onDelete: () => void
-  onRestore: () => void
+  isDeleted: boolean; readOnly?: boolean
 }) {
-  const [showSource, setShowSource] = useState(false)
-
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const detailsId = useId()
+  const readingRef = useRef<HTMLDivElement>(null)
   return (
-    // Below `lg` the whole card is ONE window — title, notices and body scroll together: a title of
-    // this base runs to 450 characters and alone is taller than a phone (KR-43). From `lg` the
-    // header stays pinned and the body scrolls under it.
-    <Card className="flex h-full flex-col overflow-y-auto lg:overflow-hidden">
-      <EntryHeader
-        detail={detail} shown={shown}
-        isDeleted={isDeleted}
-        actions={{ onClose, onEdit, onDelete, onRestore }}
-      />
-
-      <Separator className="shrink-0" />
-
-      <CardContent className="pt-4 space-y-4 max-lg:px-4 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+    <Card className="flex h-full flex-col overflow-hidden">
+      <ReaderTools detail={detail} id={detailsId} open={detailsOpen} readOnly={!!readOnly || shown.kind === 'own-address'}
+        isDeleted={isDeleted} actions={{ onClose, onEdit, onDelete, onRestore }}
+        onToggle={() => {
+          if (!detailsOpen && readingRef.current) readingRef.current.scrollTop = 0
+          setDetailsOpen(!detailsOpen)
+        }} />
+      <CardContent ref={readingRef} className="relative min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-4 lg:px-5">
+        <EntryBadges detail={detail} shown={shown} isDeleted={isDeleted} />
+        <ReadingTitle title={detail.title} />
+        <div id={detailsId} hidden={!detailsOpen}>
+          {detailsOpen && <EntryProperties detail={detail} />}
+        </div>
         <EntryNotices detail={detail} shown={shown} />
-        <div className="rounded-md border p-4">
-          {detail.format === 'mermaid' ? (
-            <div>
-              {hasMermaidFence(detail.content) ? (
-                <Markdown content={detail.content} className="[&_p]:mb-2.5 [&_p]:leading-relaxed [&_strong]:text-foreground [&_li]:leading-relaxed" />
-              ) : (
-                // The entry's own box frames the drawing already; a second frame inside it is noise.
-                <MermaidDiagram chart={detail.content} framed={false} title={detail.title} />
-              )}
-              <Button
-                variant="ghost"
-                size="sm"
-                className="mt-2 h-6 px-2 text-xs text-muted-foreground"
-                onClick={() => setShowSource(!showSource)}
-              >
-                <Code2 className="h-3 w-3 mr-1" />
-                {showSource ? 'Hide source' : 'View source'}
-              </Button>
-              {showSource && (
-                <pre className="mt-1 rounded bg-muted p-2 text-xs font-mono whitespace-pre-wrap">
-                  {detail.content}
-                </pre>
-              )}
-            </div>
-          ) : detail.format === 'markdown' ? (
-            <Markdown content={detail.content} className="[&_p]:mb-2.5 [&_p]:leading-relaxed [&_strong]:text-foreground [&_li]:leading-relaxed" />
-          ) : (
-            <pre className="text-sm font-mono whitespace-pre-wrap">
-              {detail.content}
-            </pre>
-          )}
-        </div>
-
-        <div className="space-y-3">
-          {detail.tags.length > 0 && (
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-xs text-muted-foreground font-medium">Tags:</span>
-              {detail.tags.map((tag) => (
-                <Badge key={tag} variant="secondary" className="text-xs">
-                  {tag}
-                </Badge>
-              ))}
-            </div>
-          )}
-
-          {detail.affected_patterns?.length > 0 && (
-            <PatternBadges
-              patterns={detail.affected_patterns}
-              bindings={detail.pattern_bindings}
-            />
-          )}
-
-          {detail.authors && detail.authors.length > 0 && (
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span>Authors:</span>
-              <AuthorBadges authors={detail.authors} maxDisplay={5} />
-            </div>
-          )}
-
-          <div className="flex items-center gap-4 text-xs text-muted-foreground">
-            <span className="flex items-center gap-1">
-              <Clock className="h-3 w-3" />
-              Created: {formatAbsoluteDate(detail.created_at)}
-            </span>
-            {detail.updated_at && detail.updated_at !== detail.created_at && (
-              <span>Updated: {formatAbsoluteDate(detail.updated_at)}</span>
-            )}
-          </div>
-
-          <div className="text-xs text-muted-foreground font-mono break-all">
-            {detail.fqn}
-          </div>
-        </div>
+        <EntryArticle detail={detail} />
       </CardContent>
     </Card>
+  )
+}
+
+function EntryArticle({ detail }: { detail: KnowledgeDetail }) {
+  return (
+    <div className="relative min-w-0 overflow-x-auto [&_p]:[overflow-wrap:anywhere] [&_td_p]:[overflow-wrap:normal]">
+      {detail.format === 'mermaid' ? (
+        <MermaidArticle detail={detail} />
+      ) : detail.format === 'markdown' ? (
+        <Markdown content={detail.content} className={READING_PROSE} />
+      ) : (
+        <pre className="whitespace-pre-wrap font-mono text-sm [overflow-wrap:anywhere]">{detail.content}</pre>
+      )}
+    </div>
+  )
+}
+
+function MermaidArticle({ detail }: { detail: KnowledgeDetail }) {
+  const [showSource, setShowSource] = useState(false)
+  return (
+    <div>
+      {hasMermaidFence(detail.content) ? (
+        <Markdown content={detail.content} className={READING_PROSE} />
+      ) : (
+        <MermaidDiagram chart={detail.content} framed={false} title={detail.title} />
+      )}
+      <Button variant="ghost" size="sm" className="mt-2 h-6 px-2 text-xs text-muted-foreground"
+        onClick={() => setShowSource(!showSource)}>
+        <Code2 className="mr-1 h-3 w-3" />
+        {showSource ? 'Hide source' : 'View source'}
+      </Button>
+      {showSource && (
+        <pre className="mt-1 whitespace-pre-wrap rounded bg-muted p-2 font-mono text-xs [overflow-wrap:anywhere]">
+          {detail.content}
+        </pre>
+      )}
+    </div>
+  )
+}
+
+function EntryProperties({ detail }: { detail: KnowledgeDetail }) {
+  return (
+    <div className="space-y-3 rounded-md border bg-muted/30 p-3">
+      {detail.tags.length > 0 && (
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="text-xs text-muted-foreground font-medium">Tags:</span>
+          {detail.tags.map((tag) => (
+            <Badge key={tag} variant="secondary" className="max-w-full text-xs [overflow-wrap:anywhere]">
+              {tag}
+            </Badge>
+          ))}
+        </div>
+      )}
+
+      {detail.affected_patterns?.length > 0 && (
+        <PatternBadges
+          patterns={detail.affected_patterns}
+          bindings={detail.pattern_bindings}
+        />
+      )}
+
+      {detail.authors && detail.authors.length > 0 && (
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <span>Authors:</span>
+          <AuthorBadges authors={detail.authors} maxDisplay={5} />
+        </div>
+      )}
+
+      <EntryDates created={detail.created_at} updated={detail.updated_at} />
+      <div className="break-all font-mono text-xs text-muted-foreground">{detail.fqn}</div>
+    </div>
+  )
+}
+
+function EntryDates({ created, updated }: { created: KnowledgeDetail['created_at']; updated: KnowledgeDetail['updated_at'] }) {
+  if (!created && !updated) return null
+  return (
+    <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
+      {created && <span className="flex items-center gap-1">
+        <Clock className="h-3 w-3" />
+        Created: {formatAbsoluteDate(created)}
+      </span>}
+      {updated && updated !== created && <span>Updated: {formatAbsoluteDate(updated)}</span>}
+    </div>
   )
 }
 
@@ -543,26 +559,58 @@ interface EntryActionHandlers {
   onRestore: () => void
 }
 
-/**
- * The open entry's badges, title and actions (KR-48). One grid: below `lg` the badges and the
- * buttons share the first row and the title runs across the card under them — beside a column of
- * buttons a 355-character title was set 161 px wide in a 334 px card; from `lg` the buttons span
- * both rows and the title keeps the left column, as before.
- */
-function EntryHeader({ detail, shown, isDeleted, actions }: {
-  detail: KnowledgeDetail
-  shown: ShownText
-  isDeleted: boolean
-  actions: EntryActionHandlers
+function ReaderTools({ detail, id, open, onToggle, isDeleted, readOnly, actions }: {
+  detail: KnowledgeDetail; id: string; open: boolean; onToggle: () => void
+  isDeleted: boolean; readOnly: boolean; actions: EntryActionHandlers
 }) {
   return (
-    <CardHeader className="shrink-0 pb-3 max-lg:px-4">
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
-        <EntryBadges detail={detail} shown={shown} isDeleted={isDeleted} />
-        <EntryActions isDeleted={isDeleted} readOnly={shown.kind === 'own-address'} {...actions} />
-        <h2 className="col-span-2 text-lg font-semibold break-words lg:col-span-1">{detail.title}</h2>
+    <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b px-3 py-1.5 lg:px-4">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => void copyEntryId(detail.fqn)}>
+          Copy ID
+        </Button>
+        <Button size="sm" variant={open ? 'secondary' : 'outline'} className="h-7 px-2 text-xs"
+          aria-expanded={open} aria-controls={id} onClick={onToggle}>
+          Details
+        </Button>
       </div>
-    </CardHeader>
+      <EntryActions isDeleted={isDeleted} readOnly={readOnly} {...actions} />
+    </div>
+  )
+}
+
+async function copyEntryId(fqn: string) {
+  if (await copyText(fqn)) toast.success('Entry ID copied')
+  else toast.error('Could not copy the entry ID. You can select it under Details.')
+}
+
+function ReadingTitle({ title }: { title: string }) {
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const id = useId()
+  const [expanded, setExpanded] = useState(false)
+  const [truncated, setTruncated] = useState(false)
+  useLayoutEffect(() => {
+    const heading = titleRef.current
+    if (!heading || expanded) return
+    const measure = () => setTruncated(heading.scrollHeight > heading.clientHeight + 1)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(heading)
+    return () => observer.disconnect()
+  }, [expanded, title])
+  return (
+    <div>
+      <h2 ref={titleRef} id={id} className={cn('text-lg font-semibold [overflow-wrap:anywhere]', !expanded && 'line-clamp-4 lg:line-clamp-3')}>
+        {title}
+      </h2>
+      {(truncated || expanded) && (
+        <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-muted-foreground"
+          aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)}>
+          {expanded ? 'Shorten title' : 'Full title'}
+        </Button>
+      )}
+    </div>
   )
 }
 
@@ -592,11 +640,10 @@ function EntryBadges({ detail, shown, isDeleted }: { detail: KnowledgeDetail; sh
 
 function EntryActions({ isDeleted, readOnly, onClose, onEdit, onDelete, onRestore }: EntryActionHandlers & {
   isDeleted: boolean
-  /** A text opened by its own address: an edit is made to the entry, so none is offered on the text. */
   readOnly: boolean
 }) {
   return (
-    <div className="flex shrink-0 items-center gap-1 self-start lg:row-span-2">
+    <div className="flex shrink-0 items-center gap-1">
       {!readOnly && (isDeleted ? (
         <IconAction label="Restore entry" onClick={onRestore}><RotateCcw className="h-4 w-4" /></IconAction>
       ) : (

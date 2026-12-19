@@ -1,18 +1,4 @@
-"""Rendering a knowledge entry and storing it back is an identity (AF-229).
-
-The defect this gate exists for was not a renderer bug. It was an ASYMMETRY: six
-modules imported ``xml.sax.saxutils.escape`` on their own, so ``brief_me_on``
-escaped a title while ``get_knowledge`` printed it raw, and **nothing anywhere
-decoded** — ``saxutils.unescape`` appeared nowhere in the repository. The agent's
-ordinary loop is *read → edit → store*, so a title read through the escaping half
-came back through the write path carrying this server's own serialisation, and the
-store took it:
-
-    …FQNs carry the REPOSITORY segment (file/&lt;repo&gt;/…)
-
-That string is the ``upsert_by_title`` key, it is most of the entry's embedding
-text (``title | type``, ADR-077), and it is what a person reads on the screen. The
-damage grew from ordinary use, so a one-off clean-up would not have held.
+"""Knowledge XML responses parse losslessly and JSON writes preserve literal text.
 
 ## Why the roster is discovered instead of listed
 
@@ -33,10 +19,6 @@ carries ``< > & "`` and the output is handed to a real XML parser. The parser is
 independent judge: it fails precisely when a value leaked, and never when a number
 did.
 
-The control case that must give a different answer is a title containing a literal
-``&lt;``. Rendering turns it into ``&amp;lt;`` and one decode step gives it back —
-which is what distinguishes "one layer, symmetric" from "decode until it stops
-changing", the version that would quietly eat text that always meant to say that.
 """
 
 from __future__ import annotations
@@ -66,9 +48,8 @@ MCP_ROOT = pathlib.Path(enforcement.__file__).resolve().parents[1]
 #: rather than something that merely looks odd.
 NASTY = 'a < b & c > d "quoted" </title>'
 
-#: The control case. Stored text that genuinely reads `&lt;` must come back reading
-#: `&lt;`, not `<`: the write path undoes ONE layer, not as many as it can find.
-PRE_ESCAPED = "FQNs carry file/&lt;repo&gt;/…"
+#: Literal spellings an author may use alongside the characters they represent.
+ENTITY_TEXT = f"{NASTY} &lt; &gt; &quot; &amp; &amp;lt; &#60; &copy;"
 
 #: The probe entry's TITLE, distinct from every other poisoned field. Needed because
 #: "did this renderer print a knowledge title" is decided by looking for it in the
@@ -405,11 +386,8 @@ PROBES: dict[str, Any] = {
         lambda: "\n".join(enforcement._linked_rows([{"knowledge": [_entry() | {"fqn": NASTY}]}])),
     "tools/enforcement.py::_matched_knowledge_row":
         lambda: enforcement._matched_knowledge_row(_entry() | {"fqn": NASTY, "type": NASTY}),
-    "tools/formatters.py::format_entity":
-        lambda: formatters.format_entity({
-            "entity": {"fqn": NASTY, "name": NASTY, "node_type": NASTY},
-            "knowledge": [_entry()],
-        }),
+    "tools/formatters.py::_entity_knowledge":
+        lambda: formatters._entity_knowledge(_entry()),
     "tools/task_workspace.py::_fmt_brief_me_on_diff":
         lambda: task_workspace._fmt_brief_me_on_diff(
             task_id="t1", head_sha="abc", working_tree_hash="def",
@@ -536,114 +514,79 @@ class TestRenderedOutputIsWellFormed:
 
 
 @pytest.mark.asyncio
-class TestWriteUndoesExactlyOneLayer:
-    """The write path is the inverse of the renderer — for every writing tool."""
-
-    async def test_store_decodes_what_the_renderer_produced(
-        self, client: _FakeClient,
-    ) -> None:
-        await _fn(kt.store_knowledge)(
-            title=xml_text(NASTY), content=xml_text(NASTY), project="proj",
-            type="decision", tags=[xml_text(NASTY)],
-            affected_patterns=[xml_text(NASTY)],
+class TestWritesPreserveLiteralText:
+    async def test_store_preserves_title_and_body(self, client: _FakeClient) -> None:
+        report = await _fn(kt.store_knowledge)(
+            title=ENTITY_TEXT, content=ENTITY_TEXT, project="proj", type="note",
         )
-        sent = client.created[-1]
-        assert sent["title"] == NASTY
-        assert sent["content"] == NASTY
-        assert sent["tags"] == [NASTY]
-        assert sent["affected_patterns"] == [NASTY]
+        assert client.created[-1]["title"] == ENTITY_TEXT
+        assert client.created[-1]["content"] == ENTITY_TEXT
+        assert xml_text(ENTITY_TEXT) in report
 
-    async def test_the_batch_door_decodes_the_same_way(
-        self, client: _FakeClient,
-    ) -> None:
+    async def test_store_after_parsing_a_read(self, client: _FakeClient) -> None:
+        rendered = kt._format_knowledge_entry(
+            "p::knowledge/decision/1", {**_entry(), "title": ENTITY_TEXT, "content": ENTITY_TEXT},
+        )
+        parsed = ET.fromstring(rendered)  # noqa: S314 — our own output
+        await _fn(kt.store_knowledge)(
+            title=parsed.findtext("title"), content=parsed.findtext("content"), project="proj", type="note",
+        )
+        assert client.created[-1]["title"] == ENTITY_TEXT
+        assert client.created[-1]["content"] == ENTITY_TEXT
+
+    async def test_batch_store_preserves_title_and_body(self, client: _FakeClient) -> None:
         await _fn(kt.batch_store_knowledge)(
-            entries=json.dumps([{
-                "type": "decision", "title": xml_text(NASTY), "content": xml_text(NASTY),
-                "tags": [xml_text(NASTY)],
-            }]),
+            entries=json.dumps([{"type": "decision", "title": ENTITY_TEXT, "content": ENTITY_TEXT}]),
             project="proj",
         )
-        assert client.created[-1]["title"] == NASTY, (
-            "the batch tool is the same write path (AF-158); a decode on one door only "
-            "is a rule that applies to whichever door you happened to use"
-        )
+        assert client.created[-1]["title"] == ENTITY_TEXT
+        assert client.created[-1]["content"] == ENTITY_TEXT
 
-    async def test_update_decodes(self, client: _FakeClient) -> None:
+    async def test_update_preserves_title_and_body(self, client: _FakeClient) -> None:
         await _fn(kt.update_knowledge)(
-            fqn="p::knowledge/decision/1", project="proj",
-            title=xml_attr(NASTY), content=xml_text(NASTY), tags=[xml_text(NASTY)],
+            fqn="p::knowledge/decision/1", project="proj", title=ENTITY_TEXT, content=ENTITY_TEXT,
         )
-        sent = client.updated[-1]
-        assert sent["title"] == NASTY
-        assert sent["content"] == NASTY
-        assert sent["tags"] == [NASTY]
+        assert client.updated[-1]["title"] == ENTITY_TEXT
+        assert client.updated[-1]["content"] == ENTITY_TEXT
 
-    async def test_merge_decodes(self, client: _FakeClient) -> None:
+    async def test_update_appends_literal_text(self, client: _FakeClient) -> None:
+        await _fn(kt.update_knowledge)(
+            fqn="p::knowledge/decision/1", project="proj", append_content=ENTITY_TEXT,
+        )
+        assert client.updated[-1]["content"].endswith(ENTITY_TEXT)
+
+    async def test_update_matches_and_replaces_literal_text(
+        self, client: _FakeClient, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        async def read_entry(*_args: object, **_kwargs: object) -> dict[str, Any]:
+            return {**_entry(), "content": "Before &lt; after <"}
+
+        monkeypatch.setattr(client, "get_knowledge", read_entry)
+        await _fn(kt.update_knowledge)(
+            fqn="p::knowledge/decision/1", project="proj", old_text="&lt;", new_text="&gt;",
+        )
+        assert client.updated[-1]["content"] == "Before &gt; after <"
+
+    async def test_merge_preserves_title_and_body(self, client: _FakeClient) -> None:
         await _fn(kt.merge_knowledge)(
             target_fqn="p::knowledge/decision/1",
             source_fqns=["p::knowledge/decision/2"], project="proj",
-            merged_content=xml_text(NASTY), merged_title=xml_attr(NASTY),
+            merged_content=ENTITY_TEXT, merged_title=ENTITY_TEXT,
         )
-        sent = client.merged[-1]
-        assert sent["merged_content"] == NASTY
-        assert sent["merged_title"] == NASTY
-
-    async def test_the_report_echoes_what_was_stored_not_what_was_typed(
-        self, client: _FakeClient,
-    ) -> None:
-        """Found live, 2026-08-20, on the rebuilt stack.
-
-        The write report was rendering the tool ARGUMENT. After the decode landed, an
-        author who sent `&lt;repo&gt;` (the shape they had just read) was told their
-        entry reads `&lt;repo&gt;` while the graph held `<repo>` — a report describing
-        a value that exists nowhere. It has to echo the stored side of the seam.
-        """
-        report = await _fn(kt.store_knowledge)(
-            title=xml_text(NASTY), content="body", project="proj", type="note",
-        )
-        stored = client.created[-1]["title"]
-
-        assert stored == NASTY
-        assert xml_text(stored) in report, (
-            "the report must render the STORED title (escaped once), not the argument "
-            "(which would come back escaped twice and describe nothing that exists)"
-        )
-        assert xml_text(xml_text(NASTY)) not in report
-
-    async def test_a_title_that_genuinely_reads_an_entity_keeps_reading_it(
-        self, client: _FakeClient,
-    ) -> None:
-        """The control case: one layer off, not every layer.
-
-        A fixpoint decode would repair today's damage and then keep going, turning
-        an entry that is ABOUT escaping into an entry that demonstrates the bug.
-        """
-        await _fn(kt.store_knowledge)(
-            title=xml_text(PRE_ESCAPED), content="body", project="proj", type="note",
-        )
-        assert client.created[-1]["title"] == PRE_ESCAPED
-
-    async def test_a_value_that_never_left_this_server_is_untouched(
-        self, client: _FakeClient,
-    ) -> None:
-        """Only the four XML entities are decoded — `&copy;` is somebody's text."""
-        plain = "Ticket #10599 — Corefy &copy; mermaid #quot; label"
-        await _fn(kt.store_knowledge)(
-            title=plain, content="body", project="proj", type="note",
-        )
-        assert client.created[-1]["title"] == plain
+        assert client.merged[-1]["merged_content"] == ENTITY_TEXT
+        assert client.merged[-1]["merged_title"] == ENTITY_TEXT
 
 
 class TestThePairIsInverse:
     """`from_xml` undoes `xml_text` and `xml_attr` for every input, including entities."""
 
     @pytest.mark.parametrize("value", [
-        NASTY, PRE_ESCAPED, "", "plain", "&amp;", "&", '"', "<>&", "&copy;", "#quot;",
+        NASTY, ENTITY_TEXT, "", "plain", "&amp;", "&", '"', "<>&", "&copy;", "#quot;",
     ])
     def test_text_roundtrip(self, value: str) -> None:
         assert from_xml(xml_text(value)) == value
 
-    @pytest.mark.parametrize("value", [NASTY, PRE_ESCAPED, '"', "&quot;", "&"])
+    @pytest.mark.parametrize("value", [NASTY, ENTITY_TEXT, '"', "&quot;", "&"])
     def test_attr_roundtrip(self, value: str) -> None:
         assert from_xml(xml_attr(value)) == value
 

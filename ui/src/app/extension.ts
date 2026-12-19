@@ -139,6 +139,10 @@ export interface ProjectNavItem {
   path: string
   label: string
   icon: LucideIcon
+  /** Open project page before which this item appears. Defaults to Settings. */
+  beforePath?: string
+  /** Other project paths that select this item, with their own breadcrumb labels. */
+  relatedPages?: Readonly<Record<string, string>>
   /** The grant that shows the item, as `canOnProject(project, feature, action)` reads it. */
   permission: readonly [feature: string, action: string]
 }
@@ -151,7 +155,7 @@ export interface UiExtension {
   Gate?: ComponentType<{ children: ReactNode }>
   /** Routes under the dashboard shell, after the open ones. */
   routes?: RouteObject[]
-  /** Items of a project's navigation, after the open ones. */
+  /** Items an extension adds to a project's navigation. */
   projectNavItems?: ProjectNavItem[]
   /** Settings links of the account menu, after the open ones that sit above Users & Access. */
   settingsItems?: SettingsItem[]

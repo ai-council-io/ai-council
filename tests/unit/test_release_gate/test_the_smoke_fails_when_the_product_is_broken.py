@@ -55,6 +55,7 @@ from ai_council_shared.agent_job_contract import AGENT_JOB_QUEUE
 from ai_council_shared.grpc_client import deadline_for_budget
 from api_gateway.branch_memo import BRANCH_MEMO_TTL_SECONDS
 from api_gateway.schemas.hook_machines import HookMachineReportBody, HookMachineResponse
+from api_gateway.schemas.reanalyze import ReanalyzeFileResponse
 from api_gateway.schemas.system_health import ConnectionCheckResponse, HostProcessView
 from betterproto.casing import snake_case as _snake_case
 from mcp_server.hook_delivery.project_lookup import lookup as project_lookup
@@ -825,6 +826,7 @@ class _FakeCouncil(BaseHTTPRequestHandler):
     #: Files leg 16r reported through `reanalyze-file` while they were on disk: what the
     #: product's incremental linker would have re-linked. A record, not a knob.
     reanalyzed_paths: list[str] = []  # noqa: RUF012
+    reanalyze_jobs: set[str] = set()  # noqa: RUF012
     admin_projects: list[dict[str, Any]] = [{"id": "p1", "name": "smoke"}]  # noqa: RUF012
     # Section 16h's own project: what was created, deleted, and which project its line
     # questions went to. Replaced per run, like every recorder here.
@@ -839,6 +841,7 @@ class _FakeCouncil(BaseHTTPRequestHandler):
     suggest_branch_detail: str = ""
     suggest_branch_name: str = "show-release-gate-result"  #: -> host-jobs[the-answer-is-a-name]
     #: Knobs for section 15e (RN-1.0), each reddening its own marker only.
+    forge_inventory_complete: bool = True
     host_processes_reachable: bool = True        #: -> host-processes[scraped]
     host_process_down: str = ""                  #: -> host-processes[scraped]
     connection_check_code: int = 200             #: -> connection-check[answered]
@@ -1708,6 +1711,14 @@ class _FakeCouncil(BaseHTTPRequestHandler):
                 self._send(401)
                 return
             self._send(200, type(self).script.lines_analysis)
+        elif path.startswith("/api/v1/analysis/job-reanalyze-"):
+            job_id = path.rsplit("/", 1)[-1]
+            if not self._authorised():
+                self._send(401)
+            elif job_id not in type(self).reanalyze_jobs:
+                self._send(404)
+            else:
+                self._send(200, {**_reply("COMPLETED", 100), "job_id": job_id})
         elif path.startswith("/api/v1/analysis/"):
             if not self._authorised():
                 self._send(401)
@@ -2083,10 +2094,7 @@ class _FakeCouncil(BaseHTTPRequestHandler):
             self._send(code, {"jsonrpc": "2.0", "id": 0, "result": {}} if code == 200 else {"detail": "down"})  # noqa: PLR2004
             return
         if path.endswith("/reanalyze-file"):
-            # The FORM of the hook's call, which is all the leg claims to check
-            # here: 202 + `accepted`. The knobs below make it answer otherwise,
-            # which is how the production shape looked on 2026-09-14 — the request
-            # kept being taken while the work behind it failed.
+            # The caller awaits the job named by the gateway before reading the graph.
             cls = type(self)
             # What the product's incremental linker would re-link: a file the request was
             # TAKEN for while it was on disk (per-file reanalysis -> RebindEntities). Leg
@@ -2096,9 +2104,14 @@ class _FakeCouncil(BaseHTTPRequestHandler):
             rel = str(body.get("file_path", ""))
             root = Path(cls.reanalyze_root) if cls.reanalyze_root else None
             taken = cls.reanalyze_accept_code == 202 and cls.reanalyze_accept_status == "accepted"
-            if taken and rel and root is not None and (root / rel).is_file():
-                cls.reanalyzed_paths.append(rel)
-            self._send(cls.reanalyze_accept_code, {"status": cls.reanalyze_accept_status})
+            job_id = None
+            if taken:
+                job_id = f"job-reanalyze-{len(cls.reanalyze_jobs) + 1}"
+                cls.reanalyze_jobs.add(job_id)
+                if rel and root is not None and (root / rel).is_file():
+                    cls.reanalyzed_paths.append(rel)
+            response = ReanalyzeFileResponse(status=cls.reanalyze_accept_status, job_id=job_id)
+            self._send(cls.reanalyze_accept_code, response.model_dump(exclude_none=True))
             return
         if path == "/api/v1/agent-impediments/reports":
             # NOT gated on `_authorised()` beyond the header the smoke already
@@ -2433,6 +2446,8 @@ class _FakeCouncil(BaseHTTPRequestHandler):
                 "adopted_conventions": cls.imported_conventions,
             }
             self._send(202, _import_run(run_id, "RUNNING", None))
+        elif path == "/api/v1/admin/system-health/forge-destinations":
+            self._send(200, {"complete": type(self).forge_inventory_complete})
         elif path == "/api/v1/admin/system-health/connection-check":
             self._connection_check()
         elif path == "/api/v1/tasks/suggest-branch-name":
@@ -2732,6 +2747,7 @@ def _run_smoke(
     suggest_branch_code: int = 200,
     suggest_branch_detail: str = "",
     suggest_branch_name: str = "show-release-gate-result",
+    forge_inventory_complete: bool = True,
     host_processes_reachable: bool = True,
     host_process_down: str = "",
     connection_check_code: int = 200,
@@ -2793,6 +2809,7 @@ def _run_smoke(
             "suggest_branch_detail": suggest_branch_detail,
             "suggest_branch_name": suggest_branch_name,
             # Section 15e, fresh per run like every knob here.
+            "forge_inventory_complete": forge_inventory_complete,
             "host_processes_reachable": host_processes_reachable,
             "host_process_down": host_process_down,
             "connection_check_code": connection_check_code,
@@ -2884,6 +2901,7 @@ def _run_smoke(
             "crosslingual_entries": {},
             "seeded_tags": [],
             "reanalyzed_paths": [],
+            "reanalyze_jobs": set(),
             # Section 16h's own project, fresh per run: a project created, asked about or
             # deleted by an earlier scenario would vouch for a run that never did it.
             "created_projects": [],
@@ -3200,6 +3218,7 @@ def _run_smoke(
         # asserting on nothing. It is reddened on its own, against a stand-in answering from the
         # real fixture history, in test_the_review_range_leg_sees_a_review_of_the_wrong_change.py.
         "SMOKE_REVIEW_RANGE_LEG": "0",
+        "SMOKE_REVIEW_RESTART_LEG": "0",
         # …and 16y's recheck step (ADR-170). OFF in every scenario here, deliberately: it writes the
         # stamp a refused second pass leaves THROUGH `docker exec` into the stack's Neo4j, and this
         # host has docker — left on, a scenario would write into whatever stack runs on this
@@ -5854,9 +5873,16 @@ class TestTheHostProcessesLeg:
 
     def test_the_live_shape_passes_both(self) -> None:
         result = _run_smoke(self._completed())
+        assert "PASS  forge-destinations[complete]" in result.stdout
         assert "PASS  host-processes[scraped]" in result.stdout
         assert "PASS  connection-check[answered]" in result.stdout
         assert "claude-sonnet-5" in result.stdout
+
+    def test_incomplete_forge_inventory_fails_the_smoke(self) -> None:
+        result = _run_smoke(self._completed(), forge_inventory_complete=False)
+        assert result.returncode != 0
+        assert "FAIL  forge-destinations[complete]" in result.stdout
+        assert "PASS  host-processes[scraped]" in result.stdout
 
     def test_a_process_that_does_not_answer_its_scrape_is_named(self) -> None:
         result = _run_smoke(self._completed(), host_process_down="claude-bridge")

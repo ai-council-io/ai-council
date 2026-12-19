@@ -374,10 +374,14 @@ class TestDocCommentAbove:
         has_doc, _ = _answered(has_docstring(source, 5, "php"))
         assert has_doc is True
 
-    def test_a_comment_trailing_code_is_not_documentation(self) -> None:
+    def test_a_comment_trailing_code_is_not_documentation_in_the_line_scanner(self) -> None:
         source = "int x; /** not about foo */\nvoid foo() {}"
-        has_doc, _ = _answered(has_docstring(source, 2, "java"))
+        has_doc, _ = _answered(has_docstring(source, 2, "cpp"))
         assert has_doc is False
+
+    def test_java_attaches_a_javadoc_after_a_field_to_the_next_method(self) -> None:
+        source = "class Example { int x; /** About foo. */\nvoid foo() {} }"
+        assert has_docstring(source, 2, "java") == (True, "plain")
 
     def test_an_empty_block_comment_is_not_documentation(self) -> None:
         has_doc, _ = _answered(has_docstring("/**/\nvoid foo() {}", 2, "java"))

@@ -74,7 +74,7 @@ describe('BranchScopeNotice', () => {
     expect(screen.getByText(/other branches/i)).toBeInTheDocument()
   })
 
-  it('says when part of the view is read whole, even when nothing is hidden', () => {
+  it('says when branch history is incomplete, even when nothing is hidden', () => {
     // ADR-233: a branch whose fork with an ancestor was never recorded reads that ancestor whole, so it can
     // show entries written after it was cut. The server says why; a page that holds the reason and shows
     // nothing presents an uncut view as a cut one.
@@ -85,7 +85,7 @@ describe('BranchScopeNotice', () => {
         onPick={vi.fn()}
       />,
     )
-    expect(screen.getByText(/read whole/i)).toBeInTheDocument()
+    expect(screen.getByText(/some branch history could not be verified/i)).toBeInTheDocument()
     expect(screen.getByText(/no fork with main has been recorded yet/)).toBeInTheDocument()
   })
 

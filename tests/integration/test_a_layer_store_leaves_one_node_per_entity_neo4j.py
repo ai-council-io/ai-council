@@ -27,7 +27,7 @@ from unittest.mock import patch
 import pytest
 import pytest_asyncio
 from ai_council_plugins.context import EdgeData, NodeData
-from analysis_worker import storage
+from analysis_worker import node_sweep, storage
 from neo4j import AsyncDriver, AsyncGraphDatabase
 
 from tests.graph_service_process import GraphServiceProcess
@@ -94,7 +94,7 @@ async def test_a_full_store_collapses_twins_of_the_entities_it_writes(
     ]
     with GraphServiceProcess(neo4j_url=neo4j_container.get_connection_url()) as graph, patch.object(
         storage.settings, "graph_service_host", graph.address,
-    ), caplog.at_level(logging.INFO, logger=storage.logger.name):
+    ), caplog.at_level(logging.INFO, logger=node_sweep.logger.name):
         await storage._store_graph(PID, nodes, edges, layer_key="data_layer")
 
     assert await _scalar(driver, count, pid=PID, fqn=TWINNED) == 1, "twins of a live entity collapse to one"

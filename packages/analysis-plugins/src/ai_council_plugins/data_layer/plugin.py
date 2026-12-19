@@ -69,6 +69,7 @@ class DataLayerPlugin:
             context.project_id, table_map, test_only,
         )
         edges.extend(_build_fk_edges(table_map, table_fqn_map))
+        _add_prisma_models(all_tables, table_fqn_map, nodes, edges)
 
         orm_types = {t.orm for t in table_map.values()}
 
@@ -277,7 +278,7 @@ def _build_column_nodes(
 
 def _build_maps_to_edge(table: TableInfo, table_fqn: str) -> EdgeData | None:
     """Build a MAPS_TO edge from the ORM class to the table, if applicable."""
-    if table.class_fqn and table.orm != "ddl":
+    if table.class_fqn and table.orm not in {"ddl", "prisma"}:
         return EdgeData(
             source_fqn=table.class_fqn,
             target_fqn=table_fqn,
@@ -285,6 +286,23 @@ def _build_maps_to_edge(table: TableInfo, table_fqn: str) -> EdgeData | None:
             properties={"orm": table.orm, "confidence": 1.0},
         )
     return None
+
+
+def _add_prisma_models(
+    tables: list[TableInfo], table_fqns: dict[str, str], nodes: list[NodeData], edges: list[EdgeData],
+) -> None:
+    """Keep declarations in separate schemas even when they map to the same table node."""
+    for model in tables:
+        if model.orm != "prisma":
+            continue
+        nodes.append(NodeData(
+            fqn=model.class_fqn, label="PrismaModel",
+            properties={"name": model.class_name, "file_path": model.source_path, "orm": model.orm},
+        ))
+        edges.append(EdgeData(
+            source_fqn=model.class_fqn, target_fqn=table_fqns[model.name], edge_type="MAPS_TO",
+            properties={"orm": model.orm, "confidence": 1.0},
+        ))
 
 
 def _build_fk_edges(

@@ -340,8 +340,7 @@ export const AUTO_PASSES_PER_PRESS = 2
  * work the pass does. The caller decides whether this member may run a pass at all; this
  * hook does not read grants.
  *
- * A re-asked review reuses the run id of the first ask (the id is a digest of the
- * request), so pressing again never pays for the same work twice.
+ * The server reattaches an equivalent request while its review is active.
  *
  * ## `going`: a run the server says is going for this line (ADR-184)
  *
@@ -353,7 +352,7 @@ export const AUTO_PASSES_PER_PRESS = 2
  * time is not shown: this page did not see it start, and a clock from the reload would be a
  * number nobody measured. Its model calls are, from its own poll.
  *
- * ## `started`: the run a person's request started while nobody was looking (ADR-184)
+ * ## `started`: an earlier attempt this page should read
  *
  * The automatic review serves a request after the page is gone, and the run it starts can end
  * before anyone comes back — measured on keycloak !53281, 2026-09-29: the run failed fetching the
@@ -372,7 +371,7 @@ export function useLineRun(
 ) {
   const run = useDispatchReview(projectId)
   // The page's own run first: a press answers for itself. Then the run the server says is going
-  // for the line, then the one the line's request started.
+  // for the line, then the earlier attempt named by line activity.
   const runId = run.runId || going || started
   const readingStarted = !run.runId && !going && !!started
   const { data: read, error: pollError } = useReviewRun(projectId, runId)

@@ -24,8 +24,10 @@ from ai_council_proto.ai_council.graph.v1 import (
     ListKnowledgeReviewCalibrationsRequest,
     ListKnowledgeReviewCalibrationsResponse,
 )
+from ai_council_proto.ai_council.review.v1 import AgentWorkQueue
 from ai_council_shared.grpc_client import is_upstream_fault_or_connection_error
 from ai_council_shared.resilience import circuit_breaker, retry_with_backoff
+from ai_council_shared.work_budget import BUDGET_RESETS_AT, budget_left
 
 from review_service.domain.knowledge_review_settings import KnowledgeQueue, Measurement, Measurements
 
@@ -91,7 +93,7 @@ class GraphKnowledgeMeasurements:
 class KnowledgeQueues(Protocol):
     """Where review-service reads what waits for a project's knowledge reviewer (KC-2.18)."""
 
-    async def of(self, project_id: str) -> KnowledgeQueue: ...
+    async def of(self, project_id: str, *, include_diagnostics: bool = False) -> KnowledgeQueue: ...
 
 
 class GraphKnowledgeQueues:
@@ -100,8 +102,10 @@ class GraphKnowledgeQueues:
     def __init__(self, stub: GraphServiceStub) -> None:
         self._stub = stub
 
-    async def of(self, project_id: str) -> KnowledgeQueue:
-        answer = await self._read(project_id)
+    async def of(self, project_id: str, *, include_diagnostics: bool = False) -> KnowledgeQueue:
+        answer = await self._read(GetKnowledgeReviewQueueRequest(
+            project_id=project_id, include_diagnostics=include_diagnostics,
+        ))
         # `paused_at` stays behind: the page reads the switch from the project's own settings.
         return KnowledgeQueue(
             waiting=answer.waiting, probes_waiting=answer.probes_waiting, spent_today=answer.taken_today,
@@ -109,11 +113,27 @@ class GraphKnowledgeQueues:
             read_waiting=answer.read_waiting, read_window_days=answer.read_window_days,
             waiting_code=answer.waiting_code, waiting_pairs=answer.waiting_pairs,
             taken_today_code=answer.taken_today_code, taken_today_pairs=answer.taken_today_pairs,
+            diagnostics=answer.diagnostics,
         )
 
     @circuit_breaker("review.graph", fail_max=5, reset_timeout=30.0)
     @retry_with_backoff(max_attempts=3, retry_if=is_upstream_fault_or_connection_error)
-    async def _read(self, project_id: str) -> KnowledgeReviewQueue:
+    async def _read(self, request: GetKnowledgeReviewQueueRequest) -> KnowledgeReviewQueue:
         # A plain unary read with no budget anywhere in its path: the generic transport deadline
         # is the liveness guard (case 1 of the budgeted-RPC rule).
-        return await self._stub.get_knowledge_review_queue(GetKnowledgeReviewQueueRequest(project_id=project_id))
+        return await self._stub.get_knowledge_review_queue(request)
+
+
+def work_queue_message(queue: KnowledgeQueue | str, budget: int | None) -> AgentWorkQueue:
+    """The queue the page shows — every count unset, and the reason said, when it could not be read."""
+    if isinstance(queue, str):
+        return AgentWorkQueue(resets_at=BUDGET_RESETS_AT, unknown_reason=queue)
+    return AgentWorkQueue(
+        waiting=queue.waiting, probes_waiting=queue.probes_waiting, spent_today=queue.spent_today,
+        probes_today=queue.probes_today,
+        budget_left=budget_left(budget, queue.spent_today), resets_at=BUDGET_RESETS_AT,
+        requested=queue.requested, read_waiting=queue.read_waiting, read_window_days=queue.read_window_days,
+        waiting_code=queue.waiting_code, waiting_pairs=queue.waiting_pairs,
+        taken_today_code=queue.taken_today_code, taken_today_pairs=queue.taken_today_pairs,
+        diagnostics=queue.diagnostics,
+    )

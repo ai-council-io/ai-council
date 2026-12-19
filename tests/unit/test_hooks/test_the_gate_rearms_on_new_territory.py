@@ -62,15 +62,7 @@ def test_the_gate_hands_the_territory_to_the_marker() -> None:
     assert 'format!("kb-pending-{id}")' in marker, "the marker no longer opens the territory the gate refused"
     assert re.search(r"touch\(&marker\(&?window, id, &?territory\)\);", marker), (
         "the marker opens another file than the gate reads")
-    assert 'window.join(format!("kb-ok-{project_id}{suffix}"))' in gate, "the gate reads another marker"
-    # And both must derive that directory the same way, or the two agree on the FILE NAME
-    # while writing it in two different places — a rename of the helper (2026-09-17) is what
-    # made this worth pinning: the marker path now depends on the caller, not just the session,
-    # and since KC-0.2 on the caller's current WINDOW of context as well.
-    assert "window::agent_dir(" in gate and "window::agent_dir(root, session, agent)" in marker, (
-        "the gate's state is no longer keyed by the AGENT on both sides, so one agent's knowledge "
-        "call opens the gate for every other agent in the conversation"
-    )
+    assert "window.join(marker_name(project_id, territory))" in gate, "the gate reads another marker"
     assert "window::window_dir(" in gate and "window::window_dir(root, session, agent, own)" in marker, (
         "the marker is no longer kept in the agent's window on both sides, so a consultation from "
         "before a compaction would open the gate after it (KC-0.2)"
@@ -137,7 +129,7 @@ def _gate(hooks: Path, session: str, command: str) -> None:
 def _asked(hooks: Path, session: str) -> None:
     subprocess.run(  # noqa: S603
         hook_command(hooks, "kb-marker"),
-        input=f'{{"session_id":"{session}","tool_name":"mcp__ai-council__brief_me_on"}}',
+        input=f'{{"hook_event_name":"PostToolUse","session_id":"{session}","tool_name":"mcp__ai-council__brief_me_on"}}',
         capture_output=True, text=True, check=False,
         cwd=str(REPO), env={"PATH": "/usr/bin:/bin", "HOME": str(Path.home()),
                             "CLAUDE_PROJECT_DIR": str(REPO),
@@ -171,8 +163,7 @@ def session() -> Iterator[str]:
 
 
 def _markers(session: str) -> set[str]:
-    """Every state file of the session's main agent, its windows included: the pending territory
-    and the denial budget are the agent's, the markers its current window's (KC-0.2)."""
+    """Every state file of the session's main agent, including its context windows."""
     directory = place("session", session)
     return {p.name for p in directory.rglob("*") if p.is_file()} if directory.is_dir() else set()
 
@@ -226,10 +217,10 @@ def test_complying_clears_the_denial_budget(hooks: Path, session: str) -> None:
     answers every refusal is the opposite case, and counting its compliance against it was
     measured here: three territories, three denials, gate off — every refusal answered.
     """
-    budget = place("session", session) / f"kb-denials-{PROJECT}"
+    budget = place("window", session, "", "") / f"kb-denials-{PROJECT}"
 
     _gate(hooks, session, "cat services/graph-service/x.py")
-    assert budget.exists() and budget.read_text().strip() == "1"
+    assert len(list((budget / "unconfirmed").iterdir())) == 1
 
     _asked(hooks, session)
     assert not budget.exists(), "compliance did not clear the consecutive-refusal count"

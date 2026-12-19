@@ -711,7 +711,7 @@ CLOSE_OPEN_FORM_PROBES_CYPHER = f"""
 MATCH (r:{PROBE_LABEL})
 WHERE r.status IN [$pending, $leased] AND {open_form_probe("r")}
 SET r.status = $obsolete, r.cause = $cause, r.obsoleted_at = $now
-REMOVE r.lease_run, r.lease_until
+REMOVE r.lease_run, r.lease_until, r.waiting_for
 RETURN count(r) AS closed
 """
 

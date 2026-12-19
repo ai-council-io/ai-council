@@ -77,7 +77,7 @@ marker).
 | Tool | Markers | Profiles | When to call it |
 |---|---|---|---|
 | `how_to_run_this_project` | ReadOnly | dev minimal ops review | Call BEFORE trying to start, deploy, or verify this project in a browser. |
-| `record_check_commands` | Write | dev ops | Call AFTER running this project's own tests, linter or type checker, to record how. |
+| `record_check_commands` | Write | dev ops | Call after running the checks for a directory to record what worked. |
 | `record_deployment_recipe` | Write | dev ops | Call AFTER working out how this project starts, to record it and what proved it. |
 | `record_deployment_secret_path` | Write | dev ops | Call AFTER a run proved where a provided file belongs, to record its path. |
 
@@ -101,7 +101,7 @@ marker).
 |---|---|---|---|
 | `architecture_as_of` | ReadOnly | dev minimal ops review | Call to learn WHEN the architecture changed — what depended on what at a past date. |
 | `explore_entity` | ReadOnly | dev minimal ops review | Call to understand one specific class/function/module you are about to touch — INSTEAD of reading the whole file. |
-| `find_path` | ReadOnly | dev minimal ops review | Call to trace HOW two entities connect — the dependency/call chain — INSTEAD of walking imports. Answers "what connects X to Y?" (e.g. auth to the database). |
+| `find_path` | ReadOnly | dev minimal ops review | Call to trace a directed dependency or call chain from the source to the target. Test entities appear only as explicitly requested endpoints. |
 | `find_usages` | ReadOnly | dev minimal ops review | Call BEFORE renaming, changing a signature, or deleting an entity — INSTEAD of grep — to find real referencers. Returns importers/callers/inheritors with locations. |
 | `get_dependency_graph` | ReadOnly | dev minimal ops review | Call to see project structure at package/module/class granularity — INSTEAD of walking directories. Returns nodes and typed edges (test fixtures excluded unless include_tests=True). |
 

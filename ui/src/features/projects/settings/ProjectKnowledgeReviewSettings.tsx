@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
 import { grantLabel } from '@/features/admin/roles/catalog'
+import { QueueDiagnostics } from '@/features/knowledge-review/components/QueueDiagnostics'
 import {
   secondOpinionVerdict,
   type SecondOpinionVerdict,
@@ -105,6 +106,20 @@ export function KnowledgeReviewSettingsSection({
 }
 
 const ENTRIES: WorkUnit = { one: 'entry', many: 'entries' }
+
+function KnowledgeQueue({ stored }: Readonly<{ stored: KnowledgeReviewSettings }>) {
+  const { queue, enabled, daily_budget } = stored
+  if (queue.diagnostics) {
+    return <QueueDiagnostics report={queue.diagnostics} controls={{ enabled, daily_budget }} />
+  }
+  return (
+    <>
+      <WorkQueueLine queue={queue} enabled={enabled} dailyBudget={daily_budget}
+        isDefault={stored.budget_source === 'default'} unit={ENTRIES} waitsFor="review" handedTo="the reviewer" />
+      <p className="text-xs text-muted-foreground">Queue diagnostics — {queue.unknown_reason || 'the graph sent no observation'}.</p>
+    </>
+  )
+}
 
 /**
  * Why the default reviewer is the default, as review-service decided it (R-KR-39, KR-33): the best of
@@ -306,15 +321,7 @@ function KnowledgeReviewForm({
             className="mt-0.5"
           />
         </div>
-        <WorkQueueLine
-          queue={stored.queue}
-          enabled={stored.enabled}
-          dailyBudget={stored.daily_budget}
-          isDefault={stored.budget_source === 'default'}
-          unit={ENTRIES}
-          waitsFor="review"
-          handedTo="the reviewer"
-        />
+        <KnowledgeQueue stored={stored} />
       </div>
 
       <div className="space-y-2">

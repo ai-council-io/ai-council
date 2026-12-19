@@ -426,11 +426,11 @@ class TestCallback:
 
     async def test_callback_unknown_state_redirects_state_invalid(self) -> None:
         # forge-service rejects an unknown / already-consumed state with
-        # FAILED_PRECONDITION → opaque ``state_invalid`` on the UI, NOT a 412.
+        # FAILED_PRECONDITION with an explicit reason → opaque ``state_invalid`` on the UI, NOT a 412.
         import grpclib as _grpclib
         app, _ = _make_app(
             complete_exc=_grpclib.GRPCError(
-                _grpclib.const.Status.FAILED_PRECONDITION, "unknown state",
+                _grpclib.const.Status.FAILED_PRECONDITION, "state_invalid",
             ),
         )
         async with await _client(app) as client:

@@ -401,6 +401,7 @@ class RequestSpec:
     #: on every standing request each pass (`_reorder_delivered`); None — no reading was had, and no
     #: weight is written. Not part of the key.
     delivered: int | None = None
+    pair_delivered: int | None = None
     #: KR-12, none of it part of the key. ``carry_candidate`` — the shift `claim_carry.carry_candidate`
     #: admits on a code change alone (`_own_request`), held in memory by the pass; ``carry_sha`` — the
     #: commit the carry would move the verdict to; ``carry_prev_holds`` — whether the verdict it would
@@ -781,8 +782,8 @@ def review_state_fqn(project_id: str) -> str:
 
 STATE_CYPHER = """
 // claim-reviews:state
-MERGE (s:KnowledgeReviewState {fqn: $fqn})
-ON CREATE SET s.project_id = $pid, s.enabled_at = $now
+MERGE (s:KnowledgeReviewState {fqn: $fqn, project_id: $pid})
+ON CREATE SET s.enabled_at = $now
 SET s:Entity
 """ + base_entity_mark("s") + """
 FOREACH (_ IN CASE WHEN $paused THEN [1] ELSE [] END | SET s.paused_at = coalesce(s.paused_at, $now))
@@ -815,7 +816,7 @@ SET s.lines_worked_on = $served, s.lines_inactive = size($idle)
 WITH s
 OPTIONAL MATCH (r:ClaimReviewRequest)
 WHERE r.project_id = $pid AND r.status = $pending AND r.line_fqn IN $idle AND r.requested_at IS NULL
-SET r.status = $obsolete, r.cause = $cause, r.cause_at = $now, r.obsoleted_at = $now
+SET r.status = $obsolete, r.waiting_for = null, r.cause = $cause, r.cause_at = $now, r.obsoleted_at = $now
 RETURN count(r) AS closed
 """
 
@@ -1013,7 +1014,8 @@ STANDING_WEIGHTS_CYPHER = """
 // claim-reviews:standing-weights
 MATCH (r:ClaimReviewRequest)
 WHERE r.project_id = $pid AND r.status IN [$pending, $leased]
-RETURN r.fqn AS fqn, r.entry_fqn AS entry_fqn, coalesce(r.delivered, 0) AS delivered
+RETURN r.fqn AS fqn, r.entry_fqn AS entry_fqn, coalesce(r.delivered, 0) AS delivered,
+       r.other_entry_fqn AS other_entry_fqn, coalesce(r.pair_delivered, 0) AS pair_delivered
 """
 
 #: The days the weights cover, kept on the project's review state for the queue's page (KR-9).
@@ -1027,7 +1029,7 @@ SET_DELIVERED_CYPHER = """
 // claim-reviews:set-delivered
 UNWIND $rows AS row
 MATCH (r:ClaimReviewRequest {fqn: row.fqn})
-SET r.delivered = row.delivered
+SET r.delivered = row.delivered, r.pair_delivered = row.pair_delivered
 RETURN count(r) AS set
 """
 
@@ -1108,7 +1110,7 @@ WHERE old.project_id = $pid
            THEN coalesce(old.other_entry_fqn, '') = row.props.other_entry_fqn
            ELSE old.other_entry_fqn = row.props.entry_fqn END
 FOREACH (o IN CASE WHEN old IS NULL THEN [] ELSE [old] END |
-  SET o.status = $obsolete, o.obsoleted_by = r.fqn, o.obsoleted_at = $now,
+  SET o.status = $obsolete, o.waiting_for = null, o.obsoleted_by = r.fqn, o.obsoleted_at = $now,
       r.requested_at = coalesce(r.requested_at, o.requested_at),
       r.requested_by = coalesce(r.requested_by, o.requested_by))
 RETURN count(DISTINCT CASE WHEN created THEN r END) AS raised,
@@ -1152,7 +1154,7 @@ WITH r, CASE
   WHEN k IS NOT NULL AND {borrowed_not_a_change("props", "k", "b")} THEN $cause_borrowed
 END AS cause
 WHERE cause IS NOT NULL
-SET r.status = $obsolete, r.cause = cause, r.obsoleted_at = $now
+SET r.status = $obsolete, r.waiting_for = null, r.cause = cause, r.obsoleted_at = $now
 RETURN count(r) AS closed
 """
 
@@ -1174,7 +1176,7 @@ CLOSE_AS_CHECKED_CYPHER = """
 UNWIND $fqns AS f
 MATCH (r:ClaimReviewRequest {fqn: f})
 WHERE r.status = $pending
-SET r.status = $obsolete, r.cause = $cause, r.cause_at = $now, r.obsoleted_at = $now
+SET r.status = $obsolete, r.waiting_for = null, r.cause = $cause, r.cause_at = $now, r.obsoleted_at = $now
 RETURN count(r) AS closed
 """
 
@@ -1778,7 +1780,11 @@ _Weighed = TypeVar("_Weighed", "RequestSpec", "PairSpec")
 def _weighed(reading: Reading | None, spec: _Weighed) -> _Weighed:
     """``spec`` carrying its entry's weight (KR-9) — the one place a raise is weighed, whatever the
     detection; with no reading it carries none, and none is written."""
-    return spec if reading is None else replace(spec, delivered=reading.of(spec.entry_fqn))
+    if reading is None:
+        return spec
+    delivered = reading.of(spec.entry_fqn)
+    pair_delivered = max(delivered, reading.of(spec.other_entry_fqn)) if spec.other_entry_fqn else None
+    return replace(spec, delivered=delivered, pair_delivered=pair_delivered)
 
 
 #: Positions holding a code verdict that does not say the form it was asked in — written before
@@ -1831,16 +1837,21 @@ async def _reorder_delivered(repo: Neo4jRepository, project_id: str, reading: Re
     rows = await repo.query(
         STANDING_WEIGHTS_CYPHER, pid=project_id, pending=REQUEST_PENDING, leased=REQUEST_LEASED,
     )
-    moved = [
-        {"fqn": str(row["fqn"]), "delivered": count}
-        for row in rows
-        if (count := reading.of(str(row["entry_fqn"]))) != int(row["delivered"])
-    ]
+    moved = [update for row in rows if (update := _changed_weights(row, reading)) is not None]
     async with repo.write_transaction(REQUEST_LABEL, STATE_LABEL) as tx:
+        await tx.query(SET_DELIVERY_WINDOW_CYPHER, fqn=review_state_fqn(project_id), days=reading.window_days)
         for start in range(0, len(moved), RAISE_STATEMENT_ROWS):
             await tx.query(SET_DELIVERED_CYPHER, rows=moved[start:start + RAISE_STATEMENT_ROWS])
-        await tx.query(SET_DELIVERY_WINDOW_CYPHER, fqn=review_state_fqn(project_id), days=reading.window_days)
     return len(moved)
+
+
+def _changed_weights(row: Mapping[str, Any], reading: Reading) -> dict[str, Any] | None:
+    delivered = reading.of(str(row["entry_fqn"]))
+    other = row.get("other_entry_fqn")
+    pair_delivered = max(delivered, reading.of(str(other))) if other else None
+    if delivered == int(row["delivered"]) and (pair_delivered or 0) == int(row.get("pair_delivered") or 0):
+        return None
+    return {"fqn": str(row["fqn"]), "delivered": delivered, "pair_delivered": pair_delivered}
 
 
 async def _borrowed(
@@ -2093,7 +2104,8 @@ def _request_props(project_id: str, spec: RequestSpec, stamp: str) -> dict[str, 
         "not_before": spec.not_before,
         "event_at": spec.event_at or stamp,
         # Weighed or not, by the pass (`_weighed`): the queue takes the weighed first (KR-9).
-        **({"delivered": spec.delivered} if spec.delivered is not None else {}),
+        "delivered": spec.delivered,
+        "pair_delivered": spec.pair_delivered,
         # Offered to the carry or held out (`_carried`, KR-12): what the orchestrator lists and what a
         # holdout's answer is compared with. A boolean as the graph spells it.
         **({
@@ -2146,6 +2158,7 @@ class PairSpec:
     #: The weight of the entry it asks about (KR-9, `_weighed`) — set once it is turned newer first,
     #: and dropped by a turn, which asks about the other entry. None — no reading.
     delivered: int | None = None
+    pair_delivered: int | None = None
 
     def newer_first(self) -> PairSpec:
         """This pair asking about its newer entry (`the_other_is_newer`)."""
@@ -2155,6 +2168,7 @@ class PairSpec:
             entry_fqn=self.other_entry_fqn, entry_hash=self.other_entry_hash,
             other_entry_fqn=self.entry_fqn, other_entry_hash=self.entry_hash,
             written_at=self.other_written_at, other_written_at=self.written_at,
+            pair_delivered=self.pair_delivered,
         )
 
 
@@ -2174,6 +2188,7 @@ def _pair_request(pair: PairSpec, line: Mapping[str, Any], quiet_window: timedel
         other_entry_fqn=pair.other_entry_fqn,
         other_entry_hash=pair.other_entry_hash,
         delivered=pair.delivered,
+        pair_delivered=pair.pair_delivered,
     )
 
 

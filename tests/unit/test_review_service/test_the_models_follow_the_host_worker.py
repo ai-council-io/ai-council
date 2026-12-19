@@ -73,8 +73,8 @@ class _NothingMeasured:
 
 
 class _Queues:
-    async def of(self, project_id: str) -> KnowledgeQueue:
-        del project_id
+    async def of(self, project_id: str, *, include_diagnostics: bool = False) -> KnowledgeQueue:
+        del project_id, include_diagnostics
         return KnowledgeQueue(waiting=0, probes_waiting=0, spent_today=0)
 
 

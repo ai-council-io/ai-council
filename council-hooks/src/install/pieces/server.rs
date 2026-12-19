@@ -73,6 +73,7 @@ struct Http {
 
 pub struct Server {
     pub(super) config: PathBuf,
+    pub(super) codex: bool,
     key: Vec<String>,
     format: Format,
     form: Form,
@@ -92,6 +93,7 @@ impl Server {
         let shape = &record["install"]["mcp"];
         Self {
             config,
+            codex: record["id"] == "codex",
             key: key_of(record),
             format: match record["levels"]["mcp"]["format"].as_str() {
                 Some("yaml") => Format::Yaml,

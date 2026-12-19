@@ -439,6 +439,32 @@ async def test_boundary_ticket_at_cursor_is_not_redistilled(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("changed", [False, True])
+async def test_a_refresh_outside_the_reconcile_window_preserves_only_the_same_body(
+    monkeypatch: pytest.MonkeyPatch, changed: bool,
+) -> None:
+    now = int(time.time())
+    old = now - int(mod._RECONCILE_WINDOW.total_seconds()) * 2
+    fqn = "proj-1::ticket/github/55"
+    record = _stored("55", "body", old, graph_fqn=fqn, knowledge_fqn="k-55", distilled_at=old)
+    ticket = _full_ticket("55", "changed" if changed else "body", now)
+    _, state, graph = _install(
+        monkeypatch, summaries=[_summary("55", f"rev:{now}", now)], stored=[record],
+        get_ticket=AsyncMock(return_value=MagicMock(found=True, ticket=ticket)),
+    )
+    result = await sync_ticket_source(_SOURCE)
+    assert result.ok and len(result.distillable) == int(changed)
+    written = state.upsert_ticket_record.await_args.args[0].record
+    nodes, edges = _sent(graph)
+    [node] = [n for n in nodes if n.fqn == fqn]
+    assert not node.existing_only and node.properties["subject"] == "Ticket 55"
+    assert node.properties["distill_state"] == written.distill_status == ("pending" if changed else "distilled")
+    assert node.properties.get("knowledge_fqn", "") == written.knowledge_fqn == ("" if changed else "k-55")
+    links = [(e.source_fqn, e.target_fqn) for e in edges if e.edge_type == "DISTILLED_FROM"]
+    assert links == ([] if changed else [("k-55", fqn)])
+
+
+@pytest.mark.asyncio
 async def test_updated_on_moved_but_body_unchanged_bumps_watermark_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -552,9 +578,10 @@ async def test_pending_ticket_gone_upstream_marked_stale(
     """A still-pending ticket that 404s on re-fetch (deleted upstream) is marked
     stale so it drops out of the pending set — not re-fetched every sweep, and
     never re-armed as distillable."""
-    stored = [_stored_pending("gone", "fp-gone")]
+    fqn = "proj-1::ticket/github/gone"
+    stored = [_stored_pending("gone", "fp-gone", graph_fqn=fqn)]
     get_ticket = AsyncMock(return_value=MagicMock(found=False, ticket=None))
-    _, state_stub, _ = _install(
+    _, state_stub, graph = _install(
         monkeypatch, summaries=[], stored=stored, get_ticket=get_ticket,
     )
 
@@ -565,6 +592,24 @@ async def test_pending_ticket_gone_upstream_marked_stale(
     state_stub.mark_ticket_records_stale.assert_awaited_once()
     stale_req = state_stub.mark_ticket_records_stale.call_args.args[0]
     assert stale_req.external_ids == ["gone"]
+    [stamp], edges = _sent(graph)
+    assert stamp.fqn == fqn and stamp.existing_only and not edges
+    assert stamp.properties["distill_state"] == "stale"
+
+
+@pytest.mark.asyncio
+async def test_a_reappearing_ticket_leaves_stale_even_when_its_body_and_date_match(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    record = _stored("55", "body", 100, distill_status="stale")
+    _, state, graph = _install(
+        monkeypatch, summaries=[_summary("55", "rev:100", 100)], stored=[record],
+        get_ticket=AsyncMock(return_value=MagicMock(found=True, ticket=_full_ticket("55", "body", 100))),
+    )
+    result = await sync_ticket_source(_SOURCE)
+    assert [item.external_id for item in result.distillable] == ["55"]
+    assert state.upsert_ticket_record.await_args.args[0].record.distill_status == "pending"
+    assert any(n.properties.get("distill_state") == "pending" for n in _sent(graph)[0])
 
 
 @pytest.mark.asyncio

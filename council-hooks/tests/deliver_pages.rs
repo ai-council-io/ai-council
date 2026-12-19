@@ -2,12 +2,16 @@
 //! deliver-to-agent` hands it over in PAGES, on Codex's own recorded payload
 //! (`payloads/codex/before-shell.json`) and against a stand-in Council that renders the rulebook
 //! once. A page ends on a rule's boundary and fits the text beside a call (9 900 bytes, measured on
-//! 0.169.0); the window's marker is written only when the reader confirmed the LAST page; a page the
-//! record does not show comes again, and a rule longer than the channel is named, never cut.
+//! 0.169.0); it rides BESIDE the call as `additionalContext` and blocks nothing — measured on
+//! 0.177.1, `additionalContext` reaches the model where a refusal inside an `exec` cell is lost
+//! (`knowledge/note/2e07764e…`). The window's marker is written when the LAST page is handed over,
+//! and a rule longer than the channel is named, never cut.
 //!
-//! What it does not do: call a page the whole rulebook — each page's sentence says "part k of n of
-//! the project rulebook", which the transcript witness deliberately does not read as a delivery
-//! (`rulebook::transcript_holds`), so only the last page's arrival writes the marker.
+//! The queue still rides in a refusal, owed until the reader's record shows it arrived: a receipt
+//! recorded under ANOTHER call (Codex's `wait`) settles it by the refusal's own words.
+//!
+//! What it does not do: call a page the whole rulebook — each page's first line names its part, and
+//! the transcript witness deliberately does not read it as a delivery (`rulebook::transcript_holds`).
 
 mod support;
 
@@ -107,31 +111,63 @@ fn stand(text: &str, rows: &[Value]) -> Stand {
 }
 
 impl Stand {
+    /// One more line in the agent's own record, as the agent appends it.
+    fn record_line(&self, record: Value) {
+        let mut held = fs::read_to_string(&self.record).unwrap();
+        held.push_str(&record.to_string());
+        held.push('\n');
+        fs::write(&self.record, held).unwrap();
+    }
+
     /// What the agent wrote down after the call: the reason of the refusal it got.
     fn record_refusal(&self, call: &str, reason: &str) {
-        let line = json!({"type": "response_item", "payload": {
+        self.record_line(json!({"type": "response_item", "payload": {
             "type": "function_call_output", "call_id": call,
             "output": format!("{REFUSED}{reason}"),
-        }});
-        let mut held = fs::read_to_string(&self.record).unwrap();
-        held.push_str(&line.to_string());
-        held.push('\n');
-        fs::write(&self.record, held).unwrap();
+        }}));
     }
 
-    /// What the agent wrote down for a call that RAN: the refusal never arrived, and the page it
-    /// carried was lost with it.
+    /// What Codex 0.177.1 writes down when the refusal of a command inside an `exec` cell reaches it
+    /// later: the text arrives as the result of ANOTHER call (the cell's `wait`), never under the
+    /// refused call's id — measured on the owner's session, `knowledge/note/3403ee36…`.
+    fn record_wait_receipt(&self, call: &str, reason: &str) {
+        let output = format!(
+            "Script failed\nWall time 0.0 seconds\nOutput:\nScript error:\n{REFUSED}{reason}"
+        );
+        self.record_line(json!({"type": "response_item", "payload": {
+            "type": "function_call_output", "call_id": call, "output": output,
+        }}));
+    }
+
+    /// What the agent wrote down for a call that RAN: no refusal reached it.
     fn record_ran(&self, call: &str) {
-        let line = json!({"type": "response_item", "payload": {
+        self.record_line(json!({"type": "response_item", "payload": {
             "type": "function_call_output", "call_id": call, "output": "x = 1\n",
-        }});
-        let mut held = fs::read_to_string(&self.record).unwrap();
-        held.push_str(&line.to_string());
-        held.push('\n');
-        fs::write(&self.record, held).unwrap();
+        }}));
     }
 
-    /// The hand-over's answer to a shell call named `call`.
+    /// An item another hook queued for this reader, waiting for the next hand-over.
+    fn queue_item(&self, name: &str, text: &str) {
+        let root = PathBuf::from(self.sandbox.var("AI_COUNCIL_STATE_ROOT"));
+        let queue = root.join(SESSION).join("pending-delivery");
+        fs::create_dir_all(&queue).unwrap();
+        fs::write(queue.join(name), text).unwrap();
+    }
+
+    fn expire_receipt_grace(&self, call: &str) {
+        let root = PathBuf::from(self.sandbox.var("AI_COUNCIL_STATE_ROOT"));
+        let phrase = root
+            .join(SESSION)
+            .join("owed-delivery")
+            .join(call)
+            .join("phrase");
+        fs::File::open(phrase)
+            .unwrap()
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+    }
+
+    /// The answer to a shell call named `call`.
     fn call(&self, agent: &str, recorded: &str, call: &str) -> String {
         let mut payload: Value = serde_json::from_str(recorded).unwrap();
         payload["cwd"] = Value::from(self.project.display().to_string());
@@ -146,51 +182,28 @@ impl Stand {
         stdout(&output)
     }
 
-    /// One hand-over, with the hook's own log in the message when there was none.
-    fn one(&self, agent: &str, recorded: &str, call: &str) -> (String, String) {
-        let answer = self.call(agent, recorded, call);
-        let reason = reason_of(&answer);
-        let page = handed_over(&answer).unwrap_or_else(|| {
-            let log = fs::read_to_string(self.sandbox.var("AI_COUNCIL_HOOK_LOG_FILE"))
-                .unwrap_or_default();
-            let tail: Vec<&str> = log.lines().rev().take(20).collect();
-            let tail: Vec<&str> = tail.into_iter().rev().collect();
-            panic!("no hand-over on {call}:\n{}", tail.join("\n"));
-        });
-        (page, reason)
-    }
-
-    /// Every hand-over until the window is marked, each with its reason recorded as the agent does.
-    fn hand_over_all(&self, agent: &str, recorded: &str) -> Vec<(String, String)> {
+    /// Every page until the window is marked, in the order the calls carried them.
+    fn page_all(&self, agent: &str, recorded: &str) -> Vec<String> {
         let mut taken = Vec::new();
-        for n in 1..=12 {
-            let call = format!("call_{n}");
-            let answer = self.call(agent, recorded, &call);
-            let reason = reason_of(&answer);
-            if reason.is_empty() {
-                // Nothing left to hand over: the last page arrived on the call before and its
-                // arrival wrote the window's marker.
-                if self.marker().is_file() {
-                    return taken;
-                }
-                let log = fs::read_to_string(self.sandbox.var("AI_COUNCIL_HOOK_LOG_FILE"))
-                    .unwrap_or_default();
-                let tail: Vec<&str> = log.lines().rev().take(30).collect();
-                let tail: Vec<&str> = tail.into_iter().rev().collect();
-                panic!(
-                    "nothing handed over on call {n}; hook log:\n{}",
-                    tail.join("\n")
-                );
+        for n in 1..=30 {
+            let answer = self.call(agent, recorded, &format!("call_{n}"));
+            match page_of(&answer) {
+                Some(page) => taken.push(page),
+                None if self.marker().is_file() => return taken,
+                None => panic!("nothing handed over on call {n}:\n{}", self.log_tail(30)),
             }
-            let page = handed_over(&answer)
-                .unwrap_or_else(|| panic!("no hand-over on call {n}: {reason}"));
-            taken.push((page, reason.clone()));
-            self.record_refusal(&call, &reason);
             if self.marker().is_file() {
                 return taken;
             }
         }
-        panic!("the rulebook never finished: {} hand-over(s)", taken.len());
+        panic!("the rulebook never finished: {} page(s)", taken.len());
+    }
+
+    fn log_tail(&self, lines: usize) -> String {
+        let log =
+            fs::read_to_string(self.sandbox.var("AI_COUNCIL_HOOK_LOG_FILE")).unwrap_or_default();
+        let tail: Vec<&str> = log.lines().rev().take(lines).collect();
+        tail.into_iter().rev().collect::<Vec<_>>().join("\n")
     }
 
     /// The reader's current window — `window-*`, in the agent's directory under the session.
@@ -233,6 +246,31 @@ impl Stand {
     }
 }
 
+/// The text a call handed over BESIDE it (`additionalContext`).
+fn context_of(answer: &str) -> String {
+    let answer: Value = serde_json::from_str(answer).unwrap_or(Value::Null);
+    answer["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// The page itself: the text after the part sentence that opens the context block.
+fn page_of(answer: &str) -> Option<String> {
+    let context = context_of(answer);
+    let (_, rest) = context.split_once("\n\n")?;
+    (!rest.trim().is_empty()).then(|| rest.to_owned())
+}
+
+/// The first line of a page's context block: which part this is.
+fn part_of(answer: &str) -> String {
+    context_of(answer)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
+
 /// The refusal's reason, as the client hands it to the model.
 fn reason_of(answer: &str) -> String {
     let answer: Value = serde_json::from_str(answer).unwrap_or(Value::Null);
@@ -242,8 +280,8 @@ fn reason_of(answer: &str) -> String {
         .to_owned()
 }
 
-/// The text a refusal handed over: between the hand-over's own sentence and its closing note.
-fn handed_over(answer: &str) -> Option<String> {
+/// The text a REFUSAL handed over: between the hand-over's own sentence and its closing note.
+fn refusal_page(answer: &str) -> Option<String> {
     let reason = reason_of(answer);
     let opening = " was not run yet — this session is receiving ";
     let rest = &reason[reason.find(opening)? + opening.len()..];
@@ -254,17 +292,8 @@ fn handed_over(answer: &str) -> Option<String> {
     Some(body[..end].to_owned())
 }
 
-/// The sentence that names what this call handed over.
-fn said(reason: &str) -> String {
-    reason
-        .lines()
-        .find(|line| line.contains("was not run yet — this session is receiving"))
-        .unwrap_or_default()
-        .to_owned()
-}
-
 #[test]
-fn a_rulebook_wider_than_the_channel_arrives_in_pages_that_end_on_a_rule() {
+fn a_rulebook_wider_than_the_channel_arrives_in_pages_beside_the_call() {
     let all = rules(15, 3_000);
     let full = rulebook(&all);
     assert!(
@@ -272,16 +301,15 @@ fn a_rulebook_wider_than_the_channel_arrives_in_pages_that_end_on_a_rule() {
         "the fixture is wider than a page"
     );
     let stand = stand(&full, &versions(&all));
-    let taken = stand.hand_over_all("codex", CODEX);
+    let taken = stand.page_all("codex", CODEX);
     assert!(
         taken.len() >= 4,
-        "a rulebook of {} bytes came in {} hand-over(s)",
+        "a rulebook of {} bytes came in {} page(s)",
         full.len(),
         taken.len()
     );
     every_page_fits_the_channel(&taken);
     the_pages_cover_the_rulebook(&full, &taken);
-    every_page_names_its_part(&taken);
     let journal = stand.journal();
     for n in 1..=15 {
         assert!(
@@ -291,9 +319,9 @@ fn a_rulebook_wider_than_the_channel_arrives_in_pages_that_end_on_a_rule() {
     }
 }
 
-/// Each page is what Codex delivers whole beside a call, and it ends on a rule's own line.
-fn every_page_fits_the_channel(taken: &[(String, String)]) {
-    for (n, (page, _)) in taken.iter().enumerate() {
+/// Each page is what Codex delivers beside a call, and it ends on a rule's own line.
+fn every_page_fits_the_channel(taken: &[String]) {
+    for (n, page) in taken.iter().enumerate() {
         assert!(
             page.len() <= BESIDE_BYTES,
             "page {} is {} bytes, more than the channel carries",
@@ -311,9 +339,9 @@ fn every_page_fits_the_channel(taken: &[(String, String)]) {
 
 /// The pages, in order, cover the rulebook. Each refusal trims the page's own ends, so a page is
 /// looked up rather than concatenated.
-fn the_pages_cover_the_rulebook(full: &str, taken: &[(String, String)]) {
+fn the_pages_cover_the_rulebook(full: &str, taken: &[String]) {
     let mut cursor = 0;
-    for (page, _) in taken {
+    for page in taken {
         let needle = page.trim();
         let at = full[cursor..]
             .find(needle)
@@ -327,24 +355,37 @@ fn the_pages_cover_the_rulebook(full: &str, taken: &[(String, String)]) {
     );
 }
 
-/// Every page says which part it is; the last one names itself the last.
-fn every_page_names_its_part(taken: &[(String, String)]) {
-    let first = said(&taken[0].1);
+#[test]
+fn every_page_names_its_part_and_no_call_is_blocked() {
+    let all = rules(15, 3_000);
+    let full = rulebook(&all);
+    let stand = stand(&full, &versions(&all));
+    let mut seen = 0;
+    for n in 1..=30 {
+        let answer = stand.call("codex", CODEX, &format!("call_{n}"));
+        assert!(
+            reason_of(&answer).is_empty(),
+            "a page blocks no call: {answer}"
+        );
+        let Some(_page) = page_of(&answer) else {
+            break;
+        };
+        let part = part_of(&answer);
+        assert!(
+            part.contains(&format!("part {n} of ")),
+            "page {n} names its part: {part}"
+        );
+        seen += 1;
+        if stand.marker().is_file() {
+            break;
+        }
+    }
+    assert!(seen >= 4, "the rulebook came in {seen} page(s)");
     assert!(
-        first.contains(&format!(
-            "part 1 of {} of the project rulebook",
-            taken.len()
-        )),
-        "the sentence says which part this is: {first}"
-    );
-    let last = said(&taken.last().unwrap().1);
-    assert!(
-        last.contains(&format!(
-            "part {} of {} of the project rulebook",
-            taken.len(),
-            taken.len()
-        )),
-        "the last page names itself the last: {last}"
+        std::fs::read_to_string(&stand.record)
+            .unwrap_or_default()
+            .is_empty(),
+        "no record was written: the pages do not wait for a receipt"
     );
 }
 
@@ -354,33 +395,15 @@ fn an_agent_with_a_wide_channel_is_handed_the_rulebook_whole() {
     let full = rulebook(&all);
     let stand = stand(&full, &versions(&all));
     let answer = stand.call("claude-code", CLAUDE_CODE, "call_whole");
-    let page = handed_over(&answer).expect("the rulebook went with the call");
+    let page = refusal_page(&answer).expect("the rulebook went with the call");
     assert_eq!(
         page.trim_end(),
         full.trim_end(),
         "one call carries the whole rulebook"
     );
-    let sentence = said(&reason_of(&answer));
     assert!(
-        sentence.contains("the project rulebook in full"),
-        "the sentence says the whole rulebook went: {sentence}"
-    );
-}
-
-#[test]
-fn a_page_the_record_does_not_show_is_sent_again() {
-    let all = rules(15, 3_000);
-    let full = rulebook(&all);
-    let stand = stand(&full, &versions(&all));
-    let (first, _) = stand.one("codex", CODEX, "call_1");
-    // The record shows the call RAN — the refusal was lost to another hook's refusal on the same
-    // call — so the next call hands the same page over again rather than moving on to the next one.
-    stand.record_ran("call_1");
-    let (again, _) = stand.one("codex", CODEX, "call_2");
-    assert_eq!(again, first, "the page nobody saw comes again");
-    assert!(
-        !stand.marker().is_file(),
-        "the window is not marked by a page"
+        context_of(&answer).is_empty(),
+        "a wide channel is not given the same text twice"
     );
 }
 
@@ -391,16 +414,15 @@ fn a_rule_longer_than_the_channel_is_named_and_left_out_of_the_journal() {
     let full = rulebook(&all);
     let stand = stand(&full, &versions(&all));
 
-    let taken = stand.hand_over_all("codex", CODEX);
-    let pages: String = taken.iter().map(|(page, _)| page.as_str()).collect();
-    let reasons: String = taken.iter().map(|(_, reason)| reason.as_str()).collect();
+    let taken = stand.page_all("codex", CODEX);
+    let pages: String = taken.concat();
     assert!(
         !pages.contains(&"x".repeat(200)),
         "a rule longer than the channel is not cut into it"
     );
     assert!(
-        reasons.contains("rule-huge"),
-        "the rule that could not be sent is named: {reasons}"
+        pages.contains("rule-huge"),
+        "the rule that could not be sent is named in the last page: {pages}"
     );
     assert!(
         !stand.journal().contains("convention/rule-huge"),
@@ -422,8 +444,8 @@ fn what_could_not_be_sent_is_a_sentence_not_a_rule() {
     all.push(rule("rule-huge", &"x".repeat(BESIDE_BYTES + 500)));
     let full = rulebook(&all);
     let stand = stand(&full, &versions(&all));
-    let taken = stand.hand_over_all("codex", CODEX);
-    let last = &taken.last().unwrap().1;
+    let taken = stand.page_all("codex", CODEX);
+    let last = taken.last().unwrap();
     let line = last
         .lines()
         .find(|line| line.contains("rule-huge"))
@@ -431,5 +453,99 @@ fn what_could_not_be_sent_is_a_sentence_not_a_rule() {
     assert!(
         !line.trim_start().starts_with("[MUST]") && !line.trim_start().starts_with("[SHOULD]"),
         "the stand-in does not wear the rule's markings: {line}"
+    );
+}
+
+/// A receipt for a queued item, recorded under ANOTHER call (Codex's `wait`), settles it by the
+/// refusal's own words.
+#[test]
+fn a_receipt_under_another_call_settles_a_queued_item() {
+    let all = rules(15, 3_000);
+    let full = rulebook(&all);
+    let stand = stand(&full, &versions(&all));
+    stand.queue_item("ctx-1", "Rules for src/a.py\n");
+    let first = stand.call("codex", CODEX, "call_1");
+    let reason = reason_of(&first);
+    assert!(
+        reason.contains("deferred item"),
+        "the queued item is refused: {reason}"
+    );
+    assert!(page_of(&first).is_some(), "the page still rides beside it");
+
+    stand.record_wait_receipt("call_wait", &reason);
+    let second = stand.call("codex", CODEX, "call_2");
+    assert!(
+        reason_of(&second).is_empty(),
+        "the receipt settled the item; nothing is refused: {}",
+        reason_of(&second)
+    );
+    assert!(
+        part_of(&second).contains("part 2 of"),
+        "the next page rides beside the call: {}",
+        part_of(&second)
+    );
+}
+
+/// The same receipt under the call's own id — the path that never needed the words.
+#[test]
+fn a_receipt_under_the_call_s_own_id_settles_a_queued_item_too() {
+    let all = rules(15, 3_000);
+    let full = rulebook(&all);
+    let stand = stand(&full, &versions(&all));
+    stand.queue_item("ctx-1", "Rules for src/a.py\n");
+    let first = stand.call("codex", CODEX, "call_1");
+    stand.record_refusal("call_1", &reason_of(&first));
+    let second = stand.call("codex", CODEX, "call_2");
+    assert!(reason_of(&second).is_empty(), "the item was settled");
+}
+
+/// Nothing in the record: the item comes back once the debt's verdicts run out.
+#[test]
+fn an_item_without_a_receipt_comes_again() {
+    let all = rules(15, 3_000);
+    let full = rulebook(&all);
+    let stand = stand(&full, &versions(&all));
+    stand.queue_item("ctx-1", "Rules for src/a.py\n");
+    let first = stand.call("codex", CODEX, "call_1");
+    assert!(reason_of(&first).contains("deferred item"));
+    stand.record_ran("call_wait");
+    let held = stand.call("codex", CODEX, "call_2");
+    assert!(
+        reason_of(&held).is_empty() && page_of(&held).is_none(),
+        "nothing new goes on the held call"
+    );
+    stand.expire_receipt_grace("call_1");
+    let again = stand.call("codex", CODEX, "call_3");
+    assert!(
+        reason_of(&again).contains("deferred item"),
+        "the item nobody confirmed comes again: {}",
+        reason_of(&again)
+    );
+}
+
+/// The same sentence recorded BEFORE the debt was opened is not a receipt for it: the witness reads
+/// only what the record gained after the hand-over.
+#[test]
+fn a_refusal_recorded_before_the_debt_does_not_confirm_it() {
+    let all = rules(15, 3_000);
+    let full = rulebook(&all);
+    // The same queue sentence is known from one stand.
+    let learned = stand(&full, &versions(&all));
+    learned.queue_item("ctx-1", "Rules for src/a.py\n");
+    let reason = reason_of(&learned.call("codex", CODEX, "call_learn"));
+    assert!(reason.contains("deferred item"), "a refusal was made");
+
+    let stand = stand(&full, &versions(&all));
+    stand.queue_item("ctx-1", "Rules for src/a.py\n");
+    stand.record_wait_receipt("call_old", &reason);
+    let first = stand.call("codex", CODEX, "call_1");
+    assert!(reason_of(&first).contains("deferred item"));
+    let _held = stand.call("codex", CODEX, "call_2");
+    stand.expire_receipt_grace("call_1");
+    let again = stand.call("codex", CODEX, "call_3");
+    assert!(
+        reason_of(&again).contains("deferred item"),
+        "a sentence the record already held before the debt is not its receipt: {}",
+        reason_of(&again)
     );
 }

@@ -13,7 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::kb_gate::{dirs, or, Call, KB_TOOLS};
+use super::kb_gate::{current_window, or, Call, KB_TOOLS};
 use super::kb_gate_place::{marker, or_window, territory_of, Place};
 use crate::agent_tools::Subagent;
 use crate::event::{Reply, ToolKind};
@@ -92,7 +92,7 @@ fn tools_of(call: &Call, place: &Place) -> (String, String) {
 
 /// The agent is told once per window why nothing stops it; with no window, every time.
 fn note_once(call: &Call, project: &Project, place: &Place, why: &str) {
-    let (_, window) = dirs(call, place);
+    let window = current_window(call, place);
     let noted = window.map(|w| w.join(format!("kb-no-tools-noted-{}", project.id)));
     if noted.as_ref().is_some_and(|n| n.exists()) {
         return;
@@ -208,14 +208,12 @@ fn drained(call: &Call, delivery: &Delivery) -> bool {
 
 /// Opened as `kb-marker` opens it after a knowledge call, and the run of refusals ends.
 fn open_place(call: &Call, project: &Project, place: &Place, why: &str) -> Gate {
-    let (agent_dir, window) = dirs(call, place);
+    let window = current_window(call, place);
     if let Some(window) = window {
         let file = marker(&window, &project.id, &place.territory);
         let _ = fs::OpenOptions::new().create(true).append(true).open(&file);
         let _ = filetime_now(&file);
-    }
-    if let Some(dir) = agent_dir {
-        let _ = fs::remove_file(dir.join(format!("kb-denials-{}", project.id)));
+        super::kb_gate_refuse::reset(&window, &project.id);
     }
     call.log
         .step(&format!("{} opened: {why}", or_window(&place.territory)));

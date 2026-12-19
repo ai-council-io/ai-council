@@ -50,7 +50,7 @@ class TestAnEmptyPage:
     def test_names_the_reason_in_the_header_and_the_body(self) -> None:
         out = _format_knowledge_list(_listed([], REASON))
         assert 'cutoff_unknown="true"' in _header(out)
-        assert "Part of your view is read whole" in out
+        assert "Some branch history could not be verified" in out
         assert "&lt;not placed&gt; &amp; waiting" in out
 
     def test_says_nothing_when_every_line_was_cut(self) -> None:

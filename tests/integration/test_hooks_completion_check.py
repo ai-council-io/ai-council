@@ -27,6 +27,7 @@ import pytest
 from tests.council_hooks_program import program
 from tests.free_port import free_port
 from tests.hook_invocation_gate import hook_isolation_env, hook_path
+from tests.scale_profile import FILES_IN_ONE_CHECKPOINT, HEADROOM
 from tests.unit.test_hooks.file_context_route import answer, is_file_context_route
 
 
@@ -174,12 +175,39 @@ def _run_hook(
     )
 
 
+def _report_edit(repo: Path, url: str, project: str, session: str, path: str) -> None:
+    event = {
+        "hook_event_name": "PostToolUse", "session_id": session,
+        "tool_name": "Edit", "tool_input": {"file_path": str(repo / path)},
+    }
+    result = _run_hook(
+        [str(program()), "--agent", "claude-code", "agent-telemetry"],
+        event, repo, url, project,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 class TestCompletionCheckHook:
+    def test_foreign_changes_do_not_hold_a_read_only_session(
+        self, scripted_server: str, git_repo: Path,
+    ) -> None:
+        for i in range(FILES_IN_ONE_CHECKPOINT * HEADROOM):
+            (git_repo / f"foreign-{i}.py").write_text("x = 2\n")
+        name = f"a1t-{uuid.uuid4().hex[:8]}"
+        _report_edit(git_repo, scripted_server, name, "writer", "svc.py")
+        result = _run_hook(
+            _completion_hook(), {"hook_event_name": "Stop", "session_id": "reader"}, git_repo,
+            scripted_server, name,
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == ""
+
     def test_blocks_stop_once_with_checklist(
         self, scripted_server: str, git_repo: Path,
     ) -> None:
         session = f"s-{uuid.uuid4()}"
         name = f"a1t-{uuid.uuid4().hex[:8]}"
+        _report_edit(git_repo, scripted_server, name, session, "svc.py")
         result = _run_hook(
             _completion_hook(), {"hook_event_name": "Stop", "session_id": session}, git_repo,
             scripted_server, name,
@@ -219,9 +247,12 @@ class TestCompletionCheckHook:
         """
         name = f"a1t-{uuid.uuid4().hex[:8]}"
         port = free_port()  # nothing listening
+        url = f"http://127.0.0.1:{port}"
+        session = f"s-{uuid.uuid4()}"
+        _report_edit(git_repo, url, name, session, "svc.py")
         result = _run_hook(
-            _completion_hook(), {"hook_event_name": "Stop", "session_id": f"s-{uuid.uuid4()}"}, git_repo,
-            f"http://127.0.0.1:{port}", name,
+            _completion_hook(), {"hook_event_name": "Stop", "session_id": session}, git_repo,
+            url, name,
         )
         assert result.returncode == 0
         out = json.loads(result.stdout)
@@ -235,9 +266,11 @@ class TestCompletionCheckHook:
     ) -> None:
         """A PHP project must get the checkpoint too — significance is not a language list."""
         repo = _repo_with_only(tmp_path, "index.php")
+        session, name = f"php-{uuid.uuid4().hex[:8]}", f"phpproj-{uuid.uuid4().hex[:8]}"
+        _report_edit(repo, scripted_server, name, session, "index.php")
         result = _run_hook(
-            _completion_hook(), {"hook_event_name": "Stop", "session_id": f"php-{uuid.uuid4().hex[:8]}"}, repo,
-            scripted_server, f"phpproj-{uuid.uuid4().hex[:8]}",
+            _completion_hook(), {"hook_event_name": "Stop", "session_id": session}, repo,
+            scripted_server, name,
         )
         assert result.returncode == 0, result.stderr
         assert result.stdout.strip(), "a .php-only change left the checkpoint silent"
@@ -248,9 +281,11 @@ class TestCompletionCheckHook:
     ) -> None:
         """The exclude pattern from config.json still holds: vendored files are not work."""
         repo = _repo_with_only(tmp_path, "node_modules/x.js")
+        session, name = f"vend-{uuid.uuid4().hex[:8]}", f"vendproj-{uuid.uuid4().hex[:8]}"
+        _report_edit(repo, scripted_server, name, session, "node_modules/x.js")
         result = _run_hook(
-            _completion_hook(), {"hook_event_name": "Stop", "session_id": f"vend-{uuid.uuid4().hex[:8]}"}, repo,
-            scripted_server, f"vendproj-{uuid.uuid4().hex[:8]}",
+            _completion_hook(), {"hook_event_name": "Stop", "session_id": session}, repo,
+            scripted_server, name,
         )
         assert result.returncode == 0, result.stderr
         assert result.stdout.strip() == ""

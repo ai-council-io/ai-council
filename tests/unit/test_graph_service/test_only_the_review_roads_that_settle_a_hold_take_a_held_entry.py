@@ -34,12 +34,14 @@ from graph_service.domain import (
     claim_measuring,
     claim_pairs,
     claim_review_calibration,
+    claim_review_leasing,
     claim_review_queue,
     claim_reviews,
     claims,
 )
 from graph_service.domain.claim_reviews import reviewable
 from graph_service.domain.held import HELD_REASON
+from graph_service.domain.knowledge.project_scope import project_knowledge
 from graph_service.domain.provisional import PROVISIONAL_UNTIL
 
 if TYPE_CHECKING:
@@ -47,7 +49,8 @@ if TYPE_CHECKING:
 
 _MODULES = (
     claim_application, claim_author_lines, claim_carry, claim_carrying, claim_confirming, claim_delivery, claim_journal,
-    claim_line_text, claim_measuring, claim_pairs, claim_review_calibration, claim_review_queue, claim_reviews, claims,
+    claim_line_text, claim_measuring, claim_pairs, claim_review_calibration, claim_review_leasing, claim_review_queue,
+    claim_reviews, claims,
 )
 
 #: The roads that take a held entry, and why each settles a hold.
@@ -63,6 +66,15 @@ SETTLE_A_HOLD = {
     # drawn by `reviewable` without held entries (`claim_review_calibration`), so it never names one.
     "claim_review_queue.PROBE_DUE_CYPHER": "the probes' copy of DUE_CYPHER; a probe never names a held entry",
     "claim_review_queue.PROBE_LINE_DUE_CYPHER": "the probes' copy of LINE_DUE_CYPHER; a probe never names a held entry",
+    "claim_review_leasing._HEADS": "the lease closes gone work and retains the heads that settle holds",
+    "claim_review_leasing._REQUESTED_HEADS": "explicit review can settle the hold on the requested entry",
+    "claim_review_leasing._REQUESTED_PROBE_HEADS": "explicit calibration still draws without held entries",
+    "claim_review_leasing._FAIR_HEADS": "a held request competes in its own class",
+    "claim_review_leasing._OLDEST_HEADS": "the age-based place can settle a hold",
+    "claim_review_leasing._LINE_MATERIAL": "the allocator reads the material of the selected held request",
+    "claim_review_leasing._READY_AUTOMATIC": "a held request can consume an ordinary place",
+    "claim_review_leasing._PROBE_HEADS": "the probe form of the heads, whose candidates were drawn without holds",
+    "claim_review_leasing._READY_PROBES": "the probe form of readiness, whose candidates were drawn without holds",
 }
 
 
@@ -73,10 +85,16 @@ def _reads() -> dict[str, str]:
         for name, value in vars(module).items():
             if (
                 isinstance(value, str) and not name.startswith("__") and "MATCH " in value
-                and f"k.{PROVISIONAL_UNTIL} IS NULL" in value
+                and value.lstrip().startswith(("//", "MATCH", "OPTIONAL MATCH", "CALL", "UNWIND", "WITH"))
+                and f"k.{PROVISIONAL_UNTIL} IS NULL" in _without_project_scope(value)
             ):
                 found[f"{module.__name__.rsplit('.', 1)[-1]}.{name}"] = value
     return found
+
+
+def _without_project_scope(cypher: str) -> str:
+    """Drop the project-scope predicate: it legitimately names held entries while deciding privilege."""
+    return cypher.replace(project_knowledge(), "")
 
 
 class TestTheReviewRoads:
@@ -93,13 +111,13 @@ class TestTheReviewRoads:
     def test_no_other_review_read_takes_a_held_entry(self) -> None:
         admitting = sorted(
             name for name, cypher in _reads().items()
-            if name not in SETTLE_A_HOLD and f"k.{HELD_REASON} IS NULL" not in cypher
+            if name not in SETTLE_A_HOLD and f"k.{HELD_REASON} IS NULL" not in _without_project_scope(cypher)
         )
         assert not admitting, f"these review reads can act on a held entry: {admitting}"
 
     @pytest.mark.parametrize("name", sorted(SETTLE_A_HOLD))
     def test_each_named_road_takes_a_held_entry(self, name: str) -> None:
-        assert f"k.{HELD_REASON} IS NULL" not in _reads()[name], SETTLE_A_HOLD[name]
+        assert f"k.{HELD_REASON} IS NULL" not in _without_project_scope(_reads()[name]), SETTLE_A_HOLD[name]
 
     def test_the_one_rule_admits_held_entries_only_when_asked(self) -> None:
         assert f"k.{HELD_REASON} IS NULL" in reviewable("k")

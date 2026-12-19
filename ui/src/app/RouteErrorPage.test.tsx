@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { RouteErrorPage, NotFoundPage } from './RouteErrorPage'
 
@@ -33,11 +33,28 @@ function renderUnmatchedRoute() {
   return render(<RouterProvider router={router} />)
 }
 
+const RUNNING_ENTRY = '/assets/index-running123.js'
+
+function indexWithEntry(src: string) {
+  return `<script type="module" src="${src}"></script>`
+}
+
+function serveBuild(index: Response | Error) {
+  document.head.insertAdjacentHTML('beforeend', indexWithEntry(RUNNING_ENTRY))
+  const fetchIndex = vi.fn()
+  if (index instanceof Error) fetchIndex.mockRejectedValue(index)
+  else fetchIndex.mockResolvedValue(index)
+  vi.stubGlobal('fetch', fetchIndex)
+  return fetchIndex
+}
+
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
 afterEach(() => {
+  document.head.querySelector(`script[src="${RUNNING_ENTRY}"]`)?.remove()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
@@ -48,13 +65,27 @@ describe('RouteErrorPage', () => {
     expect(screen.getByRole('link', { name: /dashboard/i })).toHaveAttribute('href', '/')
   })
 
-  it('treats a failed dynamic import as a new deployment, not an error', () => {
-    // Vite code-splits every page. After a redeploy the old hashed chunk is gone,
-    // so an open tab fails to import it. That is a stale tab, not a broken app.
+  it('reports an update when the deployed entry point differs from the running entry point', async () => {
+    const fetchIndex = serveBuild(new Response(indexWithEntry('/assets/index-current456.js')))
     renderWithError(new TypeError('Failed to fetch dynamically imported module: /assets/x.js'))
-    expect(screen.getByText('A new version is available')).toBeInTheDocument()
+    expect(await screen.findByText('A new version is available')).toBeInTheDocument()
+    expect(fetchIndex).toHaveBeenCalledWith('/index.html', expect.objectContaining({ cache: 'no-store' }))
     expect(screen.getByRole('button', { name: /reload/i })).toBeInTheDocument()
-    expect(screen.queryByText(/something went wrong/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /dashboard/i })).toHaveAttribute('href', '/')
+  })
+
+  it.each([
+    () => new Response(indexWithEntry(RUNNING_ENTRY)),
+    () => new Response(indexWithEntry('/assets/index-current456.js'), { status: 503 }),
+    () => new Response('<title>Sign in</title>'),
+    () => new Error('offline'),
+  ])('offers recovery when the index cannot confirm an update (%#)', async (index) => {
+    const fetchIndex = serveBuild(index())
+    await act(async () => { renderWithError(new TypeError('Failed to fetch dynamically imported module: /assets/x.js')) })
+    expect(fetchIndex).toHaveBeenCalledOnce()
+    expect(screen.getByText('Page couldn’t load')).toBeInTheDocument()
+    expect(screen.queryByText('A new version is available')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /dashboard/i })).toHaveAttribute('href', '/')
   })
 
   it.each([
@@ -63,15 +94,12 @@ describe('RouteErrorPage', () => {
     'Failed to fetch dynamically imported module', // Chrome
   ])('recognises the chunk-load failure wording of every browser: %s', (message) => {
     renderWithError(new TypeError(message))
-    expect(screen.getByText('A new version is available')).toBeInTheDocument()
+    expect(screen.getByText('Page couldn’t load')).toBeInTheDocument()
   })
 
-  it('reloads the page when the new-version action is used', () => {
+  it('reloads the page when the recovery action is used', () => {
     const reload = vi.fn()
-    Object.defineProperty(window, 'location', {
-      configurable: true,
-      value: { ...window.location, reload },
-    })
+    vi.stubGlobal('location', { ...window.location, reload })
     renderWithError(new TypeError('Failed to fetch dynamically imported module'))
     screen.getByRole('button', { name: /reload/i }).click()
     expect(reload).toHaveBeenCalledOnce()

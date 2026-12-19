@@ -78,6 +78,7 @@ from ai_council_shared.subprocess_reap import reaped
 from ai_council_shared.work_allowance import bounded_timeout, remaining
 from temporalio import activity
 
+from orchestrator_service.activities.clone_history import fetch_depth_args
 from orchestrator_service.config import settings
 from orchestrator_service.metrics import branch_mirror_incomplete_passes_total
 
@@ -590,8 +591,7 @@ async def _try_fetch_checkout(
         # 2026-08-21 `Host key verification failed` incident.
         insteadof_url=await _resolve_remote_url(target_dir, "origin"),
     )
-    if depth > 0:
-        fetch_args.append(f"--depth={depth}")
+    fetch_args.extend(fetch_depth_args(target_dir, depth))
     tracking_ref = f"refs/remotes/origin/{branch}"
     fetch_args.extend(["origin", f"+refs/heads/{branch}:{tracking_ref}"])
 
@@ -1230,8 +1230,7 @@ async def _fetch_heads(
             ["-C", str(repo), "fetch"],
             git_username=git_username, git_token=git_token, insteadof_url=insteadof_url,
         )
-        if depth > 0:
-            args.append(f"--depth={depth}")
+        args.extend(fetch_depth_args(repo, depth))
         # Heads only. Nothing in Council reads a tag — the branch sweep walks
         # ``refs/remotes/origin/*`` and the chat asks for branches — while git
         # otherwise follows every tag into what it fetches: 498 on the repository

@@ -24,10 +24,16 @@ from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
+from ai_council_proto.ai_council.graph.v1 import SweepClaimReviewsRequest
+from graph_service.domain import repo_roots
+from graph_service.domain.claim_reviews import CAUSE_TICKET_HISTORY, REASON_CODE_CHANGED
 from graph_service.domain.provenance import SOURCE_DISTILL
 from graph_service.domain.ticket_links import reconcile_ticket_mentions
 from graph_service.repository import Neo4jRepository
+from graph_service.servicer import GraphServiceImpl
 from neo4j import AsyncGraphDatabase
+
+from tests.scale_profile import HEADROOM, KNOWLEDGE_ENTRIES_STORED_LARGEST
 
 if TYPE_CHECKING:
     from testcontainers.community.neo4j import Neo4jContainer
@@ -126,3 +132,47 @@ async def test_a_note_with_its_edge_is_stamped_once_and_counted_with_the_unlinke
     assert (await _provenance(graph, linked))[0] == SOURCE_DISTILL
     assert (await _provenance(graph, unlinked))[0] == SOURCE_DISTILL
     assert report["provenance_stamped"] == 2
+
+
+async def test_review_sweep_repairs_ticket_history_without_a_ticket_source_poll(
+    graph: Neo4jRepository, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without the repair before the sweep, copied ticket notes keep their session provenance."""
+    async def no_roots(_host: str, _project_id: str) -> tuple[str, ...]:
+        return ()
+
+    monkeypatch.setattr(repo_roots, "repo_roots", no_roots)
+    await graph.query(
+        "UNWIND range(1, $entries) AS i "
+        "CREATE (:KnowledgeEntry {fqn: $pid + '::knowledge/note/control-' + toString(i), "
+        "project_id: $pid, title: 'Session note', provenance_source: 'session'})",
+        pid=PID, entries=HEADROOM * KNOWLEDGE_ENTRIES_STORED_LARGEST,
+    )
+    linked_ticket = await _ticket(graph, PID, "53079")
+    unlinked_ticket = await _ticket(graph, PID, "50981")
+    linked = await _note(graph, "linked", "Ticket #53079: copied history", ["ticket_id=53079"])
+    unlinked = await _note(graph, "unlinked", "Ticket #50981: copied history", ["ticket_id=50981"])
+    await graph.query(
+        "UNWIND $rows AS row "
+        "MATCH (k:KnowledgeEntry {fqn: row.entry}), (t:Ticket {fqn: row.ticket}) "
+        "SET t.distill_state = 'pending', t.knowledge_fqn = k.fqn "
+        "FOREACH (_ IN CASE WHEN row.linked THEN [1] ELSE [] END | CREATE (k)-[:DISTILLED_FROM]->(t)) "
+        "CREATE (:ClaimReviewRequest {fqn: k.fqn + '/review', project_id: k.project_id, "
+        "entry_fqn: k.fqn, status: 'pending', reasons: [$reason]})",
+        reason=REASON_CODE_CHANGED,
+        rows=[
+            {"entry": linked, "ticket": linked_ticket, "linked": True},
+            {"entry": unlinked, "ticket": unlinked_ticket, "linked": False},
+        ],
+    )
+
+    await GraphServiceImpl(repository=graph).sweep_claim_reviews(SweepClaimReviewsRequest(project_id=PID))
+
+    assert await _provenance(graph, linked) == (SOURCE_DISTILL, "https://tracker.example/p-history/53079")
+    assert await _provenance(graph, unlinked) == (SOURCE_DISTILL, "https://tracker.example/p-history/50981")
+    assert await _provenance(graph, f"{PID}::knowledge/note/control-1") == ("session", "")
+    requests = await graph.query(
+        "MATCH (r:ClaimReviewRequest {project_id: $pid}) RETURN r.status AS status, r.cause AS cause",
+        pid=PID,
+    )
+    assert requests == [{"status": "obsolete", "cause": CAUSE_TICKET_HISTORY}] * 2

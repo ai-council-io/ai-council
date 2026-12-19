@@ -44,6 +44,12 @@ from graph_service.domain import visibility
 from graph_service.domain.anchors import ANCHOR_PENDING, ANCHORED_IN, written_stamp
 from graph_service.domain.fqn import qualify_fqn
 from graph_service.domain.knowledge import revisions
+from graph_service.domain.knowledge.project_scope import project_knowledge
+from graph_service.domain.knowledge.promotion import (
+    DRAFT_LABEL,
+    HeadEditNotWrittenError,
+    _promote_if_provisional,
+)
 from graph_service.domain.knowledge.queries import KNOWLEDGE_ASSEMBLY_PROJECTION
 from graph_service.domain.knowledge.revision_select import SELECTED_TEXT, text_address
 from graph_service.domain.knowledge.rows import _parse_tags
@@ -56,10 +62,11 @@ if TYPE_CHECKING:
 #: conflicts with (``null`` for none, BR-D5), whether the head stands on one of the writer's own lines (or on none),
 #: and those lines as a revision is anchored on them. The rival is named by its address — the head's is ``<entry>@head``
 #: (``revision_select.text_address``).
+#: Project knowledge takes the head-only edit path shared with writes that carry no writer line.
 SEEN_BY_THE_WRITER_CYPHER = (
     "// knowledge-edits:seen-by-the-writer\n"
     "MATCH (k:KnowledgeEntry {fqn: $fqn, project_id: $pid}) "
-    f"WITH k, {SELECTED_TEXT} AS text "
+    f"WITH k WHERE NOT {project_knowledge()} WITH k, {SELECTED_TEXT} AS text "
     "RETURN text, "
     "head([rival IN [k] + [(other:KnowledgeRevision)-[:REVISION_OF]->(k) | other] "
     f"WHERE text.conflict <> '' AND {text_address('rival')} = text.conflict | rival.content_hash]) AS conflict_hash, "
@@ -310,7 +317,10 @@ async def write_edit(
         raise ValueError(msg)
     set_parts, params = assignments
     if view.head_on_own_line:
-        return await _on_own_line(repo, basis, _assigned(set_parts, params), params)
+        try:
+            return await _on_own_line(repo, basis, _assigned(set_parts, params), params)
+        except HeadEditNotWrittenError:
+            return None
     return await _on_writer_line(repo, view, basis.stored, params, author_ids or [])
 
 
@@ -340,18 +350,21 @@ async def _on_own_line(
     view = basis.view
     assert view is not None
     head_hash = str(basis.head.get("content_hash") or "")
-    async with repo.write_transaction(revisions.REVISION_LABEL) as tx:
+    async with repo.write_transaction(revisions.REVISION_LABEL, DRAFT_LABEL) as tx:
         kept = await revisions.record_revision(
             tx, project_id=str(params["pid"]), entry_fqn=str(params["fqn"]), source=revisions.HeadText(head_hash),
         )
         if kept is None:
             return None
+        promoted = bool(params.get("promote_draft")) and await _promote_if_provisional(tx, str(params["fqn"]))
         rows = await tx.query(
             HEAD_EDIT_ON_ITS_OWN_LINE_CYPHER, fqn=params["fqn"], pid=params["pid"], head_hash=head_hash,
             assigned=assigned, own_fqns=view.own_fqns, now=datetime.now(UTC).isoformat(),
             based_on=json.dumps(list(view.based_on)),
         )
-    return {**rows[0], "revision_kept": kept.fqn} if rows else None
+        if not rows:
+            raise HeadEditNotWrittenError
+    return {**rows[0], "revision_kept": kept.fqn, "promoted_from_provisional": promoted}
 
 
 async def _on_writer_line(

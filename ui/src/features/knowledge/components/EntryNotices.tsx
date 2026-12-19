@@ -12,40 +12,44 @@ import { UncommittedWorkNotice } from './UncommittedWorkNotice'
 
 /**
  * An entry a ticket's distillation wrote, said for what it is (R-KR-47): what was done for the
- * ticket then, not how the code works now. Neutral rather than a warning — the entry is not wrong,
- * it is history — and above the body, where every caveat about an entry goes.
+ * ticket then, with the latest known tracker status above the historical text.
  */
 function TicketHistoryNotice({ history }: { history: TicketHistory | null | undefined }) {
   if (!history) return null
   const named = ticketsPhrase(history)
-  const linked = history.tickets.filter((t) => t.number && t.url)
   return (
     <div className="rounded-md border-l-2 border-l-foreground/40 bg-muted/40 px-3 py-2 text-sm">
       <p className="flex items-center gap-1.5 font-medium">
         <History className="h-4 w-4 shrink-0" />
         Ticket history — not how the code works now
       </p>
-      <p className="mt-1 text-muted-foreground">
+      <p className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">
         Distilled from {named ? `ticket${history.tickets.length > 1 ? 's' : ''} ${named}` : 'a ticket'}
-        {history.written_at ? `, written ${history.written_at}` : ''}. It records what was done then;
-        read the code for how it works today.
+        {history.written_at ? `, written ${history.written_at}` : ''}. The note and its tags
+        may describe an earlier status.
       </p>
-      {linked.length > 0 && (
-        <p className="mt-1 flex flex-wrap gap-x-3 text-xs">
-          {linked.map((t) => (
-            <a
-              key={t.number}
-              href={t.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-mono text-muted-foreground underline underline-offset-2 hover:text-foreground"
-            >
-              #{t.number}
-            </a>
-          ))}
-        </p>
-      )}
+      <TicketHistoryLinks history={history} />
     </div>
+  )
+}
+
+function TicketHistoryLinks({ history }: { history: TicketHistory }) {
+  const linked = history.tickets.filter((t) => t.number && t.url)
+  if (!linked.length) return null
+  return (
+    <p className="mt-1 flex flex-wrap gap-x-3 text-xs">
+      {linked.map((t) => (
+        <a
+          key={t.number}
+          href={t.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-mono text-muted-foreground underline underline-offset-2 hover:text-foreground"
+        >
+          #{t.number}
+        </a>
+      ))}
+    </p>
   )
 }
 

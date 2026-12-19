@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Outlet, NavLink, useLocation, useNavigate, Link } from 'react-router'
+import { Outlet, NavLink, useLocation, useNavigate, Link, matchPath } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -67,9 +67,20 @@ interface NavItem {
   label: string
   path: string
   icon: React.ReactNode
+  relatedPages?: ProjectNavItem['relatedPages']
   // ADR-041 phase 5.3: project_feature this item maps to; the sidebar hides it when
   // the caller lacks `project_feature:<feature>:view`. Undefined = always shown.
   feature?: string
+}
+
+function navItemLocation(item: NavItem, pathname: string, scoped: boolean, projectId?: string | null) {
+  const projectPath = scoped && projectId ? `/projects/${projectId}` : ''
+  const path = `${projectPath}${item.path}`
+  const current = matchPath({ path, end: !scoped || item.path === '' }, pathname)
+    || (projectPath && Object.keys(item.relatedPages ?? {}).some((relatedPath) =>
+      matchPath({ path: `${projectPath}${relatedPath}`, end: false }, pathname),
+    ))
+  return { path, current: Boolean(current) }
 }
 
 const workspaceItems: NavItem[] = [
@@ -99,11 +110,6 @@ const projectItems: NavItem[] = [
   { label: 'Settings', path: '/settings', icon: <Settings className="h-4 w-4" />, feature: 'settings' },
 ]
 
-/**
- * The project's pages: the open ones, then the ones the extension adds, with Settings closing the
- * list — a page a paid build adds belongs among the working pages, not after the door to the
- * project's configuration.
- */
 function projectPages(
   project: Pick<Project, 'id' | 'owner_id'> | undefined,
   projectId: string,
@@ -123,15 +129,19 @@ function projectPages(
       // permission-key: each nav item's own `feature`; DashboardLayout.test.tsx records every one asked
       canOnProject(ref, item.feature, 'view'),
   )
-  const added: NavItem[] = extension
+  const added = extension
     // permission-key: each item names its own grant — the extension that adds it holds the key (ADR-230)
     .filter((item) => canOnProject(ref, ...item.permission))
-    .map((item) => ({ label: item.label, path: item.path, icon: <item.icon className="h-4 w-4" /> }))
-  return [
-    ...open.filter((item) => item.path !== '/settings'),
-    ...added,
-    ...open.filter((item) => item.path === '/settings'),
-  ]
+    .map((item) => ({
+      ...item,
+      icon: <item.icon className="h-4 w-4" />,
+      beforePath: projectItems.find((page) => page.path === item.beforePath)?.path ?? '/settings',
+    }))
+  // Keep the insertion point even when the caller cannot see the anchor page.
+  return projectItems.flatMap((page) => [
+    ...added.filter((item) => item.beforePath === page.path),
+    ...open.filter((item) => item.path === page.path),
+  ])
 }
 
 // Map URL segments to page labels
@@ -175,7 +185,11 @@ function useSettingsSectionLabel(id: string | undefined): string | null {
 /** The name of a project page the extension adds, by its URL segment; null for none. */
 function useExtensionPageLabel(segment: string | null): string | null {
   const { projectNavItems = NO_PROJECT_NAV_ITEMS } = useUiExtension()
-  return segment ? projectNavItems.find((item) => item.path === `/${segment}`)?.label ?? null : null
+  if (!segment) return null
+  const path = `/${segment}`
+  return projectNavItems.find((item) => item.path === path)?.label
+    ?? projectNavItems.find((item) => item.relatedPages?.[path])?.relatedPages?.[path]
+    ?? null
 }
 
 function Breadcrumbs({ projectId, projectName }: { projectId: string | undefined; projectName: string | undefined }) {
@@ -430,22 +444,12 @@ export function DashboardLayout() {
             const showLabel = sidebarOpen || mobileOpen
 
             const renderNavItem = (item: NavItem, scoped: boolean) => {
-              const resolvedPath = scoped && contextProjectId
-                ? `/projects/${contextProjectId}${item.path}`
-                : item.path
-
-              // The router alone decides which item is current: it compares whole path
-              // segments, so `/knowledge-review` does not select `/knowledge`. A project
-              // item stays selected on the pages beneath it; the project dashboard and the
-              // workspace items match only their own page. The selected look is keyed on
-              // the `aria-current` it sets, so the highlight cannot disagree with it, and
-              // the class stays a plain string: Radix Slot (`TooltipTrigger asChild`,
-              // collapsed sidebar) joins classNames as strings and would print a function.
+              const { path, current } = navItemLocation(item, location.pathname, scoped, contextProjectId)
               const link = (
-                <NavLink
+                <Link
                   key={item.label}
-                  to={resolvedPath}
-                  end={!scoped || item.path === ''}
+                  to={path}
+                  aria-current={current ? 'page' : undefined}
                   className={cn(
                     'flex items-center gap-3 rounded-md border-l-2 border-transparent px-3 py-2 text-sm font-medium transition-colors [&>svg]:shrink-0',
                     'text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground',
@@ -455,7 +459,7 @@ export function DashboardLayout() {
                 >
                   {item.icon}
                   {showLabel && <span className="truncate">{item.label}</span>}
-                </NavLink>
+                </Link>
               )
 
               if (!showLabel) {

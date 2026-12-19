@@ -43,6 +43,9 @@ _REPO_METHOD_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"^(update|modify|patch)", re.IGNORECASE),
     re.compile(r"^(list|all|count|exists|has)", re.IGNORECASE),
 ]
+_IDENTIFIER_WORDS = re.compile(r"[A-Z]+(?=[A-Z][a-z]|[^A-Za-z]|$)|[A-Z]?[a-z]+")
+_REPO_LOOKUP = re.compile(r"^(?:[Ff]ind|[Ff]etch|[Ll]oad|[Rr]etrieve|[Gg]et(?:By|All|_by|_all))(?=$|[A-Z_])")
+_REPO_WRITE = re.compile(r"^(?:[Ss]ave|[Ss]tore|[Pp]ersist|[Ii]nsert|[Dd]elete)(?=$|[A-Z_])")
 
 # Factory method name patterns
 _FACTORY_METHOD_PATTERNS: list[re.Pattern[str]] = [
@@ -381,9 +384,14 @@ def _add_pattern_edges(
 
 
 def _is_repository_name(name: str) -> bool:
-    """Check if class name matches repository naming convention."""
-    lower = name.lower()
-    return "repository" in lower or "repo" in lower
+    """Recognize Repository or Repo as a word in the class name."""
+    return any(word.lower() in {"repository", "repo"} for word in _IDENTIFIER_WORDS.findall(name))
+
+
+def _has_repository_methods(method_names: list[str]) -> bool:
+    return any(_REPO_LOOKUP.match(name) for name in method_names) and any(
+        _REPO_WRITE.match(name) for name in method_names
+    )
 
 
 def _count_repo_methods(method_list: list[str]) -> int:
@@ -432,13 +440,13 @@ def _detect_repository(
     threshold: float,
     collector: _PatternCollector,
 ) -> None:
-    """Detect Repository pattern: abstract interface + concrete implementation."""
+    """Detect named repositories or infer them from lookup and persistence method names."""
     for class_fqn, class_node in classes.items():
         if not _is_abstract_or_interface(class_node):
             continue
         name = class_node.properties.get("name", "")
         mnames = _method_names(lookups.methods, class_fqn)
-        if not _is_repository_name(name) and _count_repo_methods(mnames) < 2:
+        if not _is_repository_name(name) and not _has_repository_methods(mnames):
             continue
 
         children = _get_children(class_fqn, classes, lookups.inheritance, lookups.implementations)

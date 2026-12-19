@@ -15,7 +15,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from ai_council_proto.ai_council.state.v1 import GetUserOAuthTokenRequest
 from ai_council_proto.ai_council.state.v1 import UserOAuthToken as ProtoUserOAuthToken
 from ai_council_shared.forge_providers import AuthMethod, forge_provider
 
@@ -57,7 +56,7 @@ class PastedTokenProvider:
         row = await self._row()
         return PresentedToken(token=self._store.cipher.decrypt(row.access_token_enc), login=row.token_login)
 
-    async def refresh_access_token(self) -> str:
+    async def refresh_access_token(self, _rejected_token: str | None = None, /) -> str:
         """Called after the forge answered 401: the token is dead, and only the person can
         give a new one."""
         raise self._reconnect(
@@ -72,18 +71,16 @@ class PastedTokenProvider:
         )
 
     async def _row(self) -> ProtoUserOAuthToken:
-        response = await self._store.state_client.get_user_o_auth_token(
-            GetUserOAuthTokenRequest(user_id=self._user_id, provider=self._provider),
-        )
-        if not response.found:
+        row = await self._store.read(self._user_id, self._provider)
+        if row is None:
             raise self._reconnect("has no token on file — paste one in Settings → Git Forges")
-        expires = _expiry(response.token)
+        expires = _expiry(row)
         if expires is not None and expires <= datetime.now(UTC):
             raise self._reconnect(
                 f"token you pasted expired on {expires:%Y-%m-%d} — "
                 "paste a new one in Settings → Git Forges",
             )
-        return response.token
+        return row
 
     def _reconnect(self, what: str) -> ForgeReauthRequiredError:
         name = forge_provider(self._provider).display_name

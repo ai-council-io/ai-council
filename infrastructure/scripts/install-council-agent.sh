@@ -15,15 +15,13 @@
 #     CLIs, Node and the browser from the internet; the VM then needs both.
 # Every file Council serves is checked against the manifest's sha256.
 #
-# Invocation (from the UI's copy-paste hint):
+# Invocation in a root shell:
 #
-#     AI_COUNCIL_API_TOKEN=<jwt> \
-#     COUNCIL_HOST=council.example.com \
-#         bash -c "$(curl -fsSL https://${COUNCIL_HOST}/install-council-agent.sh)"
+#     installer=$(curl -fsSL https://council.example.com/install-council-agent.sh) &&
+#         AI_COUNCIL_API_TOKEN="<jwt>" COUNCIL_HOST=council.example.com bash -c "$installer"
 #
-# The UI's install_command already populates ``AI_COUNCIL_API_TOKEN``;
-# the operator only needs to choose ``COUNCIL_HOST`` (the public FQDN
-# of their Council deployment).  AGENT_GRPC_PORT defaults to 50100 —
+# The UI's install_command supplies the token and Council origin.
+# AGENT_GRPC_PORT defaults to 50100 —
 # override only if the operator placed agent-gateway behind an edge
 # proxy on a non-default port.
 #
@@ -240,9 +238,9 @@ usage() {
     cat >&2 <<'USAGE'
 install-council-agent.sh — bootstrap the AI Council VM agent (run once, as root).
 
-Invocation (from the UI's copy-paste hint):
-    AI_COUNCIL_API_TOKEN=<jwt> COUNCIL_HOST=<host> \
-        bash -c "$(curl -fsSL https://<host>/install-council-agent.sh)"
+Invocation in a root shell:
+    installer=$(curl -fsSL "https://<host>/install-council-agent.sh") &&
+        AI_COUNCIL_API_TOKEN="<jwt>" COUNCIL_HOST="<host>" bash -c "$installer"
 
 Parameters (environment variables):
   AI_COUNCIL_API_TOKEN   (required) VM-agent JWT minted by the UI (Settings → Developer VMs).
@@ -575,13 +573,7 @@ log "prerequisites OK (root, tar, python3)"
 
 # ---- Phase 1.4: pre-flight — Council serves the agent ----------------------
 #
-# Operators often invoke this script with::
-#
-#     curl -fsSL ${SCHEME}://${SOURCE_HOST}/install-council-agent.sh | bash
-#
-# while leaving ``COUNCIL_HOST=localhost`` from a copy-pasted docker-
-# compose dev hint, or transposing host/IP between Council and a proxy.
-# Ask for the manifest first, so the misconfiguration — or a Council whose ui
+# Ask for the manifest first, so a wrong host or scheme — or a Council whose ui
 # was built without the agent runtime — surfaces in seconds with an actionable
 # hint instead of after the MTU probe and the download.
 # ``SKIP_MANIFEST_PROBE=1`` opts out for custom mirrors that reject HEAD.
@@ -596,17 +588,12 @@ else
         log "  or that Council does not serve the agent (its ui image carries no"
         log "  /agent/manifest.json)."
         log ""
-        log "  If you ran"
-        log ""
-        log "      curl -fsSL <SCHEME>://<HOST>/install-council-agent.sh | bash"
-        log ""
-        log "  then COUNCIL_HOST must be that same <HOST>, not 'localhost'"
-        log "  (unless Council is actually running on this VM)."
+        log "  Set COUNCIL_HOST and COUNCIL_SCHEME to match the installer URL."
         log ""
         log "  Re-run with the correct host, e.g."
         log ""
-        log "      AI_COUNCIL_API_TOKEN=... COUNCIL_HOST=<that_host> \\"
-        log "          bash -c \"\$(curl -fsSL <SCHEME>://<that_host>/install-council-agent.sh)\""
+        log "      installer=\$(curl -fsSL \"<SCHEME>://<HOST>/install-council-agent.sh\") &&"
+        log "          AI_COUNCIL_API_TOKEN=\"...\" COUNCIL_HOST=\"<HOST>\" COUNCIL_SCHEME=\"<SCHEME>\" bash -c \"\$installer\""
         log ""
         log "  Override SKIP_MANIFEST_PROBE=1 only if your mirror rejects HEAD"
         log "  but serves GET correctly."
@@ -652,7 +639,7 @@ else
         # IPs first; fall back to COUNCIL_HOST only if none responded.
         suggested_mtu=""
         for probe_host in 1.1.1.1 8.8.8.8 "${COUNCIL_HOST}"; do
-            probe_output="$(ping -M do -s 1450 -c 1 -W 2 "${probe_host}" 2>&1 || true)"
+            probe_output="$(ping -M "do" -s 1450 -c 1 -W 2 "${probe_host}" 2>&1 || true)"
             if echo "${probe_output}" | grep -q 'mtu = [0-9]\+'; then
                 suggested_mtu="$(echo "${probe_output}" | grep -oE 'mtu = [0-9]+' | awk '{print $3}' | head -1)"
                 break

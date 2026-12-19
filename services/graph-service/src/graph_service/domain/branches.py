@@ -326,7 +326,7 @@ UPSERT_BRANCHES_PARAMS = {
 COMPARED_BRANCH_FIELDS = (
     "status", "observed", "tip_sha", "tip_committed_at",
     "parent_inferred", "is_default", "is_base", "merge_request", "tip_first_recorded", "own_work_sha",
-    "merge_unproven", "tip_seq", "gone",
+    "merge_unproven", "tip_seq", "gone", "parent_unknown",
 )
 
 
@@ -632,7 +632,7 @@ WITH entry.n AS b, entry.h AS hops, entry.chain AS chain
 WITH b, min(hops) AS hops, max(chain) AS chain
 WHERE b IS NOT NULL AND b.status <> $deleted
 RETURN b.fqn AS fqn, b.name AS name, b.repo_id AS repo_id, hops, chain = 0 AS merged,
-       b.is_default = 'true' AS is_default
+       b.is_default = 'true' AS is_default, b.parent_unknown AS parent_unknown
 ORDER BY hops DESC, name
 """
 
@@ -677,6 +677,7 @@ async def visible_branches_by_distance(
             "name": row.get("name") or "",
             "repo_id": row.get("repo_id") or "",
             "hops": int(row.get("hops") or 0),
+            "parent_unknown": str(row.get("parent_unknown") or ""),
             "merged": row.get("merged") is True,
             "is_default": row.get("is_default") is True,
         }
@@ -700,7 +701,7 @@ RETURN b.name AS name, b.status AS status, b.observed AS observed,
        b.parent_inferred AS parent_inferred, b.is_default AS is_default,
        b.is_base AS is_base, b.merge_request AS merge_request,
        b.tip_first_recorded AS tip_first_recorded, b.own_work_sha AS own_work_sha,
-       b.merge_unproven AS merge_unproven, b.tip_seq AS tip_seq, b.gone AS gone
+       b.merge_unproven AS merge_unproven, b.tip_seq AS tip_seq, b.gone AS gone, b.parent_unknown AS parent_unknown
 """
 
 #: Every parent edge of one repository, by branch NAME.
@@ -737,6 +738,8 @@ def _sweep_row(spec: BranchSpec, project_id: str, repo_id: str, *, additive: boo
         # flag clears itself. An additive caller has read nothing and says so.
         observed=not additive,
     )
+    if not additive:
+        row["props"]["parent_unknown"] = spec.parent_unknown
     # Guarded like the tip, outside ``props`` (see ``branch_row``): empty keeps the stored one.
     return {
         **row, "own_work_sha": spec.own_work_sha, "own_work_seen_at": spec.own_work_seen_at,

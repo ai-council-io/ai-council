@@ -5,7 +5,8 @@ export type LayoutName = 'force' | 'hierarchical' | 'circle'
 export const layoutPresets: Record<LayoutName, LayoutOptions> = {
   force: {
     name: 'cose',
-    animate: true,
+    // COSE's continuous simulation can refresh after the canvas has been destroyed.
+    animate: 'end',
     animationDuration: 500,
     nodeRepulsion: () => 50000,
     idealEdgeLength: () => 180,

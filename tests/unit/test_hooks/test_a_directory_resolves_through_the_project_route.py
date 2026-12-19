@@ -1,7 +1,8 @@
 """A hook's directory resolves to a project through mcp-server (HK-1.2, step 5).
 
 The hook sends the directory's name and the digest of the checkout's `origin` to
-`GET <AI_COUNCIL_MCP_URL>/hooks/project` and keeps the answer for ten minutes. The rules themselves
+`GET <AI_COUNCIL_MCP_URL>/hooks/project` and caches matches for ten minutes and confirmed misses
+for one minute. The rules themselves
 are the server's and are tested there (`tests/unit/test_mcp_server/test_the_project_route_answers_a_hook.py`);
 this file holds the machine's half: what the hook sends, what it keeps, under which key, and what it
 does with a refusal.
@@ -19,6 +20,7 @@ import json
 import os
 import subprocess
 import threading
+import time
 import uuid
 import weakref
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -105,7 +107,7 @@ class _Stand:
         self.server.shutdown()
         self.server.server_close()
 
-    def resolve(self, directory: Path, *, named: str = "") -> dict[str, str]:
+    def resolve(self, directory: Path, *, named: str = "", token: str = "stub-token") -> dict[str, str]:
         """One Read of a file in ``directory`` through the context hook: the project it resolved
         (`id`, "" for none), the path it asked about behind the repository's prefix (`path`) and the
         resolution it keeps (`cache`)."""
@@ -115,7 +117,7 @@ class _Stand:
             **hook_isolation_env(),
             "AI_COUNCIL_HOOKS_ROOT": str(self.tmp / "hooks-root"),
             "CLAUDE_PROJECT_DIR": str(directory),
-            "AI_COUNCIL_TOKEN": "stub-token", "AI_COUNCIL_URL": self.url, "AI_COUNCIL_MCP_URL": f"{self.url}/mcp",
+            "AI_COUNCIL_TOKEN": token, "AI_COUNCIL_URL": self.url, "AI_COUNCIL_MCP_URL": f"{self.url}/mcp",
             "AI_COUNCIL_RETRIES": "0", "AI_COUNCIL_TELEMETRY_ENABLED": "false",
             "GIT_CEILING_DIRECTORIES": str(self.tmp),
             **({"AI_COUNCIL_PROJECT_NAME": named} if named else {}),
@@ -211,7 +213,7 @@ def test_a_stand_names_its_project_and_sends_no_remote(tmp_path: Path) -> None:
     assert stand.asked() == [{"name": "billing", "remote": ""}]
 
 
-def test_a_directory_nobody_can_see_resolves_to_nothing_and_keeps_nothing(tmp_path: Path) -> None:
+def test_a_directory_nobody_can_see_is_asked_about_again_only_after_its_miss_expires(tmp_path: Path) -> None:
     stand = _stand(tmp_path)
     folder = tmp_path / "nobody"
     folder.mkdir()
@@ -219,9 +221,38 @@ def test_a_directory_nobody_can_see_resolves_to_nothing_and_keeps_nothing(tmp_pa
     got = stand.resolve(folder)
 
     assert got["id"] == ""
-    assert not Path(got["cache"]).exists()
+    stand.listing.write_text(json.dumps({"projects": [{"id": A, "name": "nobody"}]}), encoding="utf-8")
     assert stand.resolve(folder)["id"] == ""
-    assert len(stand.asked()) == 2, "nothing was kept, so the next call asks again"
+    assert len(stand.asked()) == 1, "the route's 404 was a confirmed miss"
+
+    expired = time.time() - 61
+    os.utime(got["cache"], (expired, expired))
+    assert stand.resolve(folder)["id"] == A
+    assert len(stand.asked()) == 2
+
+
+def test_a_changed_origin_can_resolve_before_a_miss_expires(tmp_path: Path) -> None:
+    stand = _stand(tmp_path)
+    folder = _checkout(tmp_path / "nobody", None)
+    assert stand.resolve(folder)["id"] == ""
+
+    subprocess.run(  # noqa: S607
+        ["git", "-C", str(folder), "remote", "add", "origin", "https://forge.example.com/team/suite-api"],
+        check=True,
+    )
+    assert stand.resolve(folder)["id"] == B
+    assert len(stand.asked()) == 2
+
+
+def test_a_miss_for_one_credential_does_not_hide_a_project_from_another(tmp_path: Path) -> None:
+    stand = _stand(tmp_path)
+    folder = tmp_path / "nobody"
+    folder.mkdir()
+    assert stand.resolve(folder)["id"] == ""
+
+    stand.listing.write_text(json.dumps({"projects": [{"id": A, "name": "nobody"}]}), encoding="utf-8")
+    assert stand.resolve(folder, token="another-token")["id"] == A
+    assert len(stand.asked()) == 2
 
 
 def test_a_404_from_a_read_drops_the_resolution_this_directory_read(tmp_path: Path) -> None:

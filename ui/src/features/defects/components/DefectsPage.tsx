@@ -1,17 +1,21 @@
 import { useParams } from 'react-router'
 import { Bug, Loader2 } from 'lucide-react'
+import { ListPane } from '@/components/common/ListPane'
+import { SplitView, WorkPage, WorkPageHeader } from '@/components/common/WorkPage'
+import { useListReturn } from '@/components/common/use-list-return'
 import { NoMatchingFilters } from '@/components/common/NoMatchingFilters'
 import { BranchPicker } from '@/features/branches/components/BranchPicker'
 import { extractApiError } from '@/lib/api-errors'
+import { useMediaQuery } from '@/lib/use-media-query'
 import { useComponentVocabulary, useDefectRegister, useFixCommits } from '../api/use-defects'
 import type { ComponentVocabulary, VocabularyUnread } from '../lib/component-vocabulary'
 import type { DefectRegister } from '../lib/defect-register'
 import { fixCommitsVerdict, type FixCommit } from '../lib/fix-commits'
 import { useBoardFilter, type BoardView } from '../lib/use-board-filter'
 import { useRegisterView } from '../lib/use-register-view'
-import { cn } from '@/lib/utils'
 import { DefectList } from './DefectList'
 import { DefectPanel } from './DefectPanel'
+import type { Ref } from 'react'
 import { useFold } from '../lib/use-fold'
 import { RegisterSummary } from './RegisterSummary'
 
@@ -27,39 +31,29 @@ export function DefectsPage() {
   const vocabulary = useComponentVocabulary(projectId)
 
   if (!projectId) return null
-  const hasRows = !!register.data && register.data.total > 0
-  return (
-    <div className="flex flex-col gap-3 p-4 sm:gap-5 lg:p-6">
-      <DefectsHeader projectId={projectId} view={view} className={onPhoneBehind(hasRows && !!defectId)} />
-      {hasRows ? (
-        <Register projectId={projectId} view={view} register={register.data!} vocabulary={vocabulary.data} openId={defectId} />
-      ) : (
-        <RegisterState query={register} />
-      )}
-    </div>
+  if (register.data) {
+    return <Register key={projectId} projectId={projectId} view={view} register={register.data}
+      vocabulary={vocabulary.data} openId={defectId} busy={register.isFetching} />
+  }
+  const header = <DefectsHeader projectId={projectId} view={view} />
+  const list = (
+    <ListPane label="Defects list" viewportRef={null} busy={register.isLoading}>
+      <RegisterState query={register} />
+    </ListPane>
   )
+  return <WorkPage header={header}><SplitView list={list} /></WorkPage>
 }
 
-/** Below `lg` an open defect takes the screen alone: what stands around the list hides by class, not unmount. */
-function onPhoneBehind(open: boolean): string {
-  return open ? 'hidden lg:flex' : 'flex'
-}
-
-function DefectsHeader({ projectId, view, className }: Readonly<{ projectId: string; view: BoardView; className: string }>) {
-  return (
-    <header className={cn('flex-wrap items-center justify-between gap-3', className)}>
-      <h1 className="flex items-center gap-2 text-xl font-semibold">
-        <Bug className="h-5 w-5 text-muted-foreground" />
-        Defects
-      </h1>
-      <BranchPicker
-        projectId={projectId}
-        value={view.branch}
-        onChange={(b) => view.set('branch', b)}
-        purpose="Read the defect register from this branch"
-      />
-    </header>
-  )
+function DefectsHeader({ projectId, view, open, focusRef }: Readonly<{
+  projectId: string
+  view: BoardView
+  open?: boolean
+  focusRef?: Ref<HTMLHeadingElement>
+}>) {
+  const branch = <BranchPicker projectId={projectId} value={view.branch}
+    onChange={(value) => view.set('branch', value)} purpose="Read the defect register from this branch" />
+  return <WorkPageHeader title="Defects" detailOpen={!!open} focusRef={focusRef} tools={branch}
+    icon={<Bug className="h-5 w-5 shrink-0 text-muted-foreground" />} />
 }
 
 /** Loading, a refused read, or a line with no defects — each says which. */
@@ -78,6 +72,10 @@ function RegisterState({ query }: Readonly<{ query: ReturnType<typeof useDefectR
       </p>
     )
   }
+  return <EmptyRegister />
+}
+
+function EmptyRegister() {
   return (
     <p className="rounded-lg border border-dashed px-4 py-10 text-center text-sm text-muted-foreground">
       No defects are recorded on this line. Agents file them with <code>create_defect</code> when they find one;
@@ -93,26 +91,33 @@ interface RegisterProps {
   vocabulary: ComponentVocabulary | VocabularyUnread | undefined
   /** The short id the address names, when a defect is open. */
   openId: string | undefined
+  busy: boolean
 }
 
-function Register({ projectId, view, register, vocabulary, openId }: Readonly<RegisterProps>) {
+function Register({ projectId, view, register, vocabulary, openId, busy }: Readonly<RegisterProps>) {
   const shown = useRegisterView(register.rows, view, vocabulary)
   const fixes = fixCommitsVerdict(useFixCommits(projectId, view.branch, shown.activeIds).data, shown.activeIds)
   const byDefect = fixes.state === 'read' ? fixes.byDefect : NO_FIXES
   const fold = useFold()
-  return (
-    <>
-      <div className={cn('flex-col', onPhoneBehind(!!openId))}>
-        <RegisterSummary register={register} shown={shown} fixes={fixes} view={view} fold={fold} />
-      </div>
-      <div className="flex min-w-0 items-start gap-5">
-        <div className={cn('min-w-0 flex-1', openId && 'hidden lg:block lg:w-[44%] lg:flex-none')}>
-          <ListOrNone projectId={projectId} view={view} shown={shown} fixes={byDefect} openId={openId} wide={fold.wide} />
-        </div>
-        {openId && <DefectPanel projectId={projectId} branch={view.branch} rows={register.rows} id={openId} fixes={byDefect} />}
-      </div>
-    </>
+  const wide = useMediaQuery('(min-width: 64rem)', true)
+  const { viewportRef, headingRef, detailRef } = useListReturn(openId ?? null, wide, busy)
+  const header = <DefectsHeader projectId={projectId} view={view} open={!!openId} focusRef={headingRef} />
+  const summary = register.total > 0
+    ? <RegisterSummary register={register} shown={shown} fixes={fixes} view={view} fold={fold} />
+    : null
+  const list = (
+    <ListPane label="Defects list" viewportRef={viewportRef} summary={summary}>
+      {register.total > 0
+        ? <ListOrNone projectId={projectId} view={view} shown={shown} fixes={byDefect} openId={openId} wide={fold.wide} />
+        : <EmptyRegister />}
+    </ListPane>
   )
+  const detail = openId && (
+    <div className="h-full" ref={detailRef} tabIndex={-1}>
+      <DefectPanel projectId={projectId} branch={view.branch} rows={register.rows} id={openId} fixes={byDefect} />
+    </div>
+  )
+  return <WorkPage header={header}><SplitView list={list} detail={detail} /></WorkPage>
 }
 
 interface ListOrNoneProps {

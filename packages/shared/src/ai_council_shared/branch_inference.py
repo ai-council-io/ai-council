@@ -45,6 +45,7 @@ match: over-invalidating costs one pass, under-invalidating is undetectable.
 from __future__ import annotations
 
 import bisect
+import hashlib
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -62,6 +63,15 @@ if TYPE_CHECKING:
 #:
 #: Same shape and the same reason as ``ai_council_shared.overlay_recipe.OVERLAY_RECIPE``.
 INFERENCE_RECIPE = "2026-09-18.rank-distance-default-name"
+
+
+def inference_recipe(boundaries: Collection[str], *, shallow: bool) -> str:
+    """Identify the commit graph used for a ranking even when its tips stand still."""
+    if not shallow:
+        return INFERENCE_RECIPE
+    fingerprint = hashlib.sha256(" ".join(sorted(boundaries)).encode()).hexdigest()
+    return f"{INFERENCE_RECIPE}:{fingerprint}"
+
 
 
 @dataclass(frozen=True)
@@ -176,55 +186,61 @@ def plan_inference(
     the branch it was cut from, and a FACT is not something to infer or to cache. A branch whose
     record holds no answer and whose fact is no longer supplied gets the full walk.
     """
-    known = set(known_parents)
+    current = InferenceConditions(default_branch, shallow, INFERENCE_RECIPE, landed=False)
+    return plan_for_history(refs, recorded, previous, current, known_parents)
+
+
+def plan_for_history(
+    refs: Sequence[BranchRef], recorded: Mapping[str, RecordedInference],
+    previous: InferenceConditions | None, current: InferenceConditions, known_parents: Collection[str] = (),
+) -> InferencePlan:
     inferable = [
         ref for ref in refs
-        if ref.name and ref.tip_sha and ref.name != default_branch and ref.name not in known
+        if ref.name and ref.tip_sha and ref.name != current.default_branch and ref.name not in known_parents
     ]
-    epoch = 1 + max(
-        (max(rec.answered_at, rec.tip_since) for rec in recorded.values()), default=0,
-    )
+    epoch = 1 + max((max(rec.answered_at, rec.tip_since) for rec in recorded.values()), default=0)
     present = {ref.name: ref.tip_sha for ref in refs if ref.name}
-
-    whole_reason = _conditions_changed(previous, default_branch=default_branch, shallow=shallow)
-    if whole_reason:
-        # Every record is about to be dropped as computed under other conditions, so every tip
-        # is new to the snapshot this pass writes.
+    reason = _conditions_changed(previous, current)
+    if reason:
         return InferencePlan(
-            full=[ref.name for ref in inferable],
-            reason=whole_reason,
-            epoch=epoch,
-            tip_since=dict.fromkeys(present, epoch),
-            snapshot=sorted(present),
+            full=[ref.name for ref in inferable], reason=reason, epoch=epoch,
+            tip_since=dict.fromkeys(present, epoch), snapshot=sorted(present),
         )
+    assert previous is not None  # noqa: S101 — absence is a change
+    plan = _plan_snapshot(recorded, present, epoch, landed=previous.landed)
+    _plan_answers(inferable, recorded, present, plan)
+    return plan
 
-    # ``previous`` is not None here: every None case is answered by _conditions_changed.
-    assert previous is not None  # noqa: S101 — narrows the type; the branch above is exhaustive
+
+def _plan_snapshot(
+    recorded: Mapping[str, RecordedInference], present: Mapping[str, str], epoch: int, *, landed: bool,
+) -> InferencePlan:
     since = {
         name: rec.tip_since if (rec := recorded.get(name)) and rec.branch_tip == tip else epoch
         for name, tip in present.items()
     }
     moved = sorted(name for name, when in since.items() if when == epoch)
-    gone = set(recorded) - set(present)
-
-    still = not moved and not gone
-    plan = InferencePlan(
-        unchanged_repository=still and previous.landed,
-        reason=_why(moved=len(moved), gone=len(gone), landed=previous.landed),
-        epoch=epoch,
-        tip_since=since,
-        snapshot=moved,
+    gone = set(recorded) - present.keys()
+    return InferencePlan(
+        unchanged_repository=not moved and not gone and landed,
+        reason=_why(moved=len(moved), gone=len(gone), landed=landed),
+        epoch=epoch, tip_since=since, snapshot=moved,
     )
+
+
+def _plan_answers(
+    refs: Sequence[BranchRef], recorded: Mapping[str, RecordedInference],
+    present: Mapping[str, str], plan: InferencePlan,
+) -> None:
+    since = plan.tip_since
     by_age = sorted((when, name) for name, when in since.items())
     ages = [when for when, _ in by_age]
-    for ref in inferable:
+    for ref in refs:
         record = recorded.get(ref.name)
         if record is None or record.branch_tip != ref.tip_sha or record.answered_at <= 0:
             plan.full.append(ref.name)
             continue
         if record.parent and record.parent not in present:
-            # The winner is gone: the recorded rank is a distance to nothing, and no mover can
-            # be compared with it.
             plan.full.append(ref.name)
             continue
         younger = bisect.bisect_right(ages, record.answered_at)
@@ -233,21 +249,9 @@ def plan_inference(
             plan.reuse[ref.name] = record
             continue
         plan.narrowed[ref.name] = challengers
+        # A partial pass can have recorded the winner's new tip without updating this answer.
         if record.parent and since[record.parent] > record.answered_at:
-            # The winner MOVED after the answer, so the distance that won is no longer the
-            # distance to it — and a narrowed pass that kept it as the baseline is wrong.
-            # Measured on `twins`: `twin` sits on `a`'s commit, so `a` wins at distance 0; `a`
-            # then commits once, which makes it DOWNSTREAM of `twin` and refused outright. Kept
-            # as a floor, the old 0 answered `a` where the full walk answers `main`. "After the
-            # answer", not "in this pass": a pass that wrote the winner's new tip and died
-            # before re-ranking this branch would otherwise hide the move from every pass after.
-            #
-            # The winner is among the challengers (its tip is younger than the answer), so it
-            # is re-ranked like any mover; the mark sends the branch to the full walk only when
-            # that re-rank comes out worse than the recorded rank. Why not the full walk
-            # outright: knowledge/note/1ca04eee395c4894ac172d3f0efd6224.
             plan.winner_moved.add(ref.name)
-    return plan
 
 
 def _why(*, moved: int, gone: int, landed: bool) -> str:
@@ -263,7 +267,7 @@ def _why(*, moved: int, gone: int, landed: bool) -> str:
 
 
 def _conditions_changed(
-    previous: InferenceConditions | None, *, default_branch: str, shallow: bool,
+    previous: InferenceConditions | None, current: InferenceConditions,
 ) -> str:
     """Why every answer must be re-derived, or ``""`` when none must.
 
@@ -271,21 +275,21 @@ def _conditions_changed(
     """
     if previous is None:
         return "no previous pass recorded for this repository"
-    if previous.recipe != INFERENCE_RECIPE:
+    if previous.recipe != current.recipe:
         # Absence reads as CHANGED: a record written before the stamp existed carries none, and
         # vouching for a ranking nobody can check is the claim this axis exists to prevent.
         return (
             f"the inference recipe changed ({previous.recipe or 'unstamped'} -> "
-            f"{INFERENCE_RECIPE})"
+            f"{current.recipe})"
         )
-    if previous.default_branch != default_branch:
+    if previous.default_branch != current.default_branch:
         return (
             f"the default branch changed ({previous.default_branch or 'none'} -> "
-            f"{default_branch or 'none'}) — it is the tie-break and the downstream exemption"
+            f"{current.default_branch or 'none'}) — it is the tie-break and the downstream exemption"
         )
-    if previous.shallow != shallow:
+    if previous.shallow != current.shallow:
         return (
-            f"the clone became shallow={shallow} — a truncated history answers a merge-base "
+            f"the clone became shallow={current.shallow} — a truncated history answers a merge-base "
             f"question differently while every tip stands still"
         )
     return ""

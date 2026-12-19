@@ -3,12 +3,14 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 
 import { Button } from '@/components/ui/button'
-import { KINDS_EXPLAINED, TodayByKind, WaitingByKind } from '@/features/knowledge-review/components/queue-by-kind'
+import { QueueDiagnostics } from '@/features/knowledge-review/components/QueueDiagnostics'
+import { reviewQueueState } from '@/features/knowledge-review/lib/queue-diagnostics'
 import { secondOpinionVerdict } from '@/features/knowledge-review/lib/second-opinion'
 import { extractApiError } from '@/lib/api-errors'
 import { formatBound as bound } from '@/lib/format-bound'
 import { formatRelativeTime } from '@/lib/format-date'
 import { cn } from '@/lib/utils'
+import { LegacyQueueHealth } from './LegacyKnowledgeReviewQueue'
 import {
   useKnowledgeReview,
   useProjectNamesEverywhere,
@@ -69,11 +71,15 @@ function since(iso: string): number {
 
 /** Whoever must act comes first: a review that is not working, then the rest — and last a project
  * that switched its review off (KC-2.18): nobody has anything to do there. */
-const RANK: Record<string, number> = { waiting_for_worker: 0, working: 1, idle: 2, paused: 3 }
+const RANK: Record<string, number> = { waiting_for_worker: 0, account_hold: 0, idle: 2, paused: 3 }
+
+function stateOf(h: KnowledgeReviewProjectHealth): string {
+  return h.diagnostics ? reviewQueueState(h.diagnostics, h.queue_controls) : h.state
+}
 
 function byNeed(a: KnowledgeReviewProjectHealth, b: KnowledgeReviewProjectHealth): number {
   return (
-    (RANK[a.state] ?? 1) - (RANK[b.state] ?? 1) ||
+    (RANK[stateOf(a)] ?? 1) - (RANK[stateOf(b)] ?? 1) ||
     b.waiting - a.waiting ||
     a.project_id.localeCompare(b.project_id)
   )
@@ -84,6 +90,10 @@ const LABEL: Record<string, string> = {
   working: 'Reviewing',
   idle: 'Idle',
   paused: 'Paused',
+  account_hold: 'Account hold',
+  budget_spent: 'Budget spent',
+  leased: 'Taken by a run',
+  queued: 'Waiting',
 }
 
 // Amber, not red: nothing is lost while requests wait — they are answered once a reviewer is
@@ -100,8 +110,6 @@ const TONE: Record<string, string> = {
   waiting_for_worker: 'text-amber-500',
   idle: 'text-emerald-500',
 }
-
-const COLUMN_LABEL = 'font-mono text-[11px] uppercase tracking-[0.15em] text-muted-foreground/70'
 
 function Ledger({ data }: { data: KnowledgeReviewHealthReport }) {
   const waiting = data.projects.reduce((total, p) => total + p.waiting, 0)
@@ -120,61 +128,6 @@ function Ledger({ data }: { data: KnowledgeReviewHealthReport }) {
         waiting <span className="tabular-nums text-foreground">{FIGURE.format(waiting)}</span>
       </span>
     </div>
-  )
-}
-
-function Figure({ id, label, value }: { id: string; label: string; value: number }) {
-  return (
-    <span className="flex min-w-0 flex-col" data-testid={`knowledge-review-figure-${id}`}>
-      <span className={COLUMN_LABEL}>{label}</span>
-      <span className={cn('font-mono text-sm tabular-nums', value === 0 && 'text-muted-foreground')}>
-        {FIGURE.format(value)}
-      </span>
-    </span>
-  )
-}
-
-function Lead({ h }: { h: KnowledgeReviewProjectHealth }) {
-  switch (h.state) {
-    case 'waiting_for_worker':
-      return (
-        <p className="text-sm leading-relaxed text-muted-foreground">
-          No run has reached a reviewer since the word below was written, so nothing is being
-          reviewed. The requests keep waiting and none is lost; they are taken once a worker answers.
-        </p>
-      )
-    case 'working':
-      return <QueueOrder waiting={h.waiting} />
-    case 'idle':
-      return <p className="text-sm leading-relaxed text-muted-foreground">Nothing waits for a review.</p>
-    case 'paused':
-      return (
-        <p className="text-sm leading-relaxed text-muted-foreground">
-          The project switched its knowledge review off in Settings, so nothing is swept or
-          reviewed.
-          {h.waiting > 0 && (
-            <>
-              {' '}
-              <span className="tabular-nums text-foreground">{FIGURE.format(h.waiting)}</span> requests
-              stay as they are until it is switched on.
-            </>
-          )}
-        </p>
-      )
-    default:
-      return null
-  }
-}
-
-/** What waits and the order it is taken in — the queue's own (`claim_review_queue._ORDER`, KR-9, KR-23). */
-function QueueOrder({ waiting }: { waiting: number }) {
-  return (
-    <p className="text-sm leading-relaxed text-muted-foreground">
-      <span className="tabular-nums text-foreground">{FIGURE.format(waiting)}</span> waiting, taken within
-      the project&rsquo;s daily budget: what a person asked for, then what agents were shown lately; inside
-      each, a change before the backlog and a code task before a pair (KR-23), then the most shown and the
-      oldest change.
-    </p>
   )
 }
 
@@ -1199,17 +1152,19 @@ function ProjectHealth({
   const period = span(data.window_seconds)
   // Each sentence a run wrote is shown once: the state's reason, then the oldest request's last
   // word, then the newest — whichever of them is not already on screen.
-  const oldestCause = h.oldest_cause && h.oldest_cause !== h.state_reason ? h.oldest_cause : ''
+  const state = stateOf(h)
+  const stateReason = h.diagnostics ? '' : h.state_reason
+  const oldestCause = h.oldest_cause && h.oldest_cause !== stateReason ? h.oldest_cause : ''
   const latestCause =
-    h.latest_cause && h.latest_cause !== h.state_reason && h.latest_cause !== h.oldest_cause
+    h.latest_cause && h.latest_cause !== stateReason && h.latest_cause !== h.oldest_cause
       ? h.latest_cause
       : ''
 
   return (
     <div
-      className={cn('border-l-2 py-4 pl-5 space-y-3', RAIL[h.state] ?? 'border-foreground/40')}
+      className={cn('border-l-2 py-4 pl-5 space-y-3', RAIL[state] ?? 'border-foreground/40')}
       data-testid={`knowledge-review-project-${h.project_id}`}
-      data-state={h.state}
+      data-state={state}
     >
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         {name ? (
@@ -1220,11 +1175,11 @@ function ProjectHealth({
         <span
           className={cn(
             'inline-flex items-center gap-1.5 font-mono text-xs uppercase tracking-[0.15em]',
-            TONE[h.state] ?? 'text-muted-foreground/80',
+            TONE[state] ?? 'text-muted-foreground/80',
           )}
         >
-          {h.state === 'waiting_for_worker' && <CircleSlash className="h-3.5 w-3.5 shrink-0" />}
-          {LABEL[h.state] ?? h.state}
+          {state === 'waiting_for_worker' && <CircleSlash className="h-3.5 w-3.5 shrink-0" />}
+          {LABEL[state] ?? state}
         </span>
       </div>
       {!name && namesKnown && (
@@ -1234,14 +1189,8 @@ function ProjectHealth({
         </p>
       )}
 
-      <Lead h={h} />
-      {h.state_reason && (
-        <p className="break-words font-mono text-xs leading-relaxed text-muted-foreground/90">
-          {h.state_reason}
-        </p>
-      )}
-
-      <WaitFigures h={h} />
+      {h.diagnostics ? <QueueDiagnostics report={h.diagnostics} controls={h.queue_controls} /> :
+        <LegacyQueueHealth health={h} />}
       <OldestWait h={h} cause={oldestCause} />
       <LatestWord h={h} cause={latestCause} />
 
@@ -1259,35 +1208,6 @@ function ProjectHealth({
       <EndedLine h={h} />
       <TimedFromRaise h={h} />
     </div>
-  )
-}
-
-/** What waits, split by what it waits for (KC-2.9). */
-/** What waits, by kind, and where today's budget went, by kind (KR-23) — side by side. */
-function WaitFigures({ h }: { h: KnowledgeReviewProjectHealth }) {
-  return (
-    <>
-      {h.waiting > 0 && (
-        <div className="grid grid-cols-2 gap-x-6 gap-y-2 sm:flex sm:flex-wrap sm:gap-x-8">
-          <Figure id="waiting" label="waiting" value={h.waiting} />
-          <Figure id="leased" label="taken by a run" value={h.leased} />
-          <Figure id="waiting_for_worker" label="for the worker" value={h.waiting_for_worker} />
-          <Figure id="waiting_to_retry" label="to retry" value={h.waiting_to_retry} />
-        </div>
-      )}
-      {(h.waiting > 0 || h.probes_waiting > 0) && <WaitingLine h={h} />}
-      <TodayLine h={h} />
-    </>
-  )
-}
-
-/** What waits, by kind — two kinds of request and the measurement's probes beside them (KR-23). */
-function WaitingLine({ h }: { h: KnowledgeReviewProjectHealth }) {
-  return (
-    <p className="text-sm text-muted-foreground" data-testid="knowledge-review-waiting-by-kind">
-      <WaitingByKind waiting={h.waiting} code={h.waiting_code} pairs={h.waiting_pairs} probes={h.probes_waiting} />{' '}
-      {KINDS_EXPLAINED}
-    </p>
   )
 }
 
@@ -1358,18 +1278,6 @@ function TimedFromRaise({ h }: { h: KnowledgeReviewProjectHealth }) {
       {FIGURE.format(h.timed_from_raise)} of the waiting requests were raised before change times
       were recorded: their waits count from when the sweep raised them, which can be later than
       the change.
-    </p>
-  )
-}
-
-/** Where today's budget went, by kind (KR-23) — the probes being the accuracy instrument's share,
- * counted inside it (KR-18). A review a person asked for is outside the budget and not here. */
-function TodayLine({ h }: { h: KnowledgeReviewProjectHealth }) {
-  if (h.taken_today_code + h.taken_today_pairs + h.probes_today === 0) return null
-  return (
-    <p className="text-sm text-muted-foreground" data-testid="knowledge-review-today-by-kind">
-      <TodayByKind code={h.taken_today_code} pairs={h.taken_today_pairs} probes={h.probes_today} /> — the accuracy
-      instrument&apos;s share, counted inside it (KR-18).
     </p>
   )
 }

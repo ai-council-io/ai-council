@@ -34,9 +34,11 @@ which is a fact to guard against, not one to assume away.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from ai_council_proto.ai_council.common.v1 import Timestamp
+from ai_council_proto.ai_council.state.v1 import TicketRecord
 from ai_council_proto.ai_council.ticketing.v1 import Ticket
 from ai_council_shared.graph_batch import EdgeRow, NodeRow
 
@@ -202,6 +204,24 @@ def build_distilled_from_edge(
     return EdgeRow(
         source_fqn=knowledge_fqn, target_fqn=ticket_graph_fqn, edge_type="DISTILLED_FROM",
     )
+
+
+def retain_distillation(
+    nodes: list[NodeRow], edges: list[EdgeRow], record: TicketRecord,
+) -> None:
+    """Keep the original outcome on the full projection of an unchanged body.
+
+    The daily reconcile may never see this record again. A missing node needs the
+    same projection and provenance edge as an existing one.
+    """
+    for index, node in enumerate(nodes):
+        if node.label != "Ticket":
+            continue
+        props = {**node.properties, "distill_state": record.distill_status}
+        if record.knowledge_fqn:
+            props["knowledge_fqn"] = record.knowledge_fqn
+            edges.append(build_distilled_from_edge(record.knowledge_fqn, node.fqn))
+        nodes[index] = replace(node, properties=props)
 
 
 def build_ticket_graph(

@@ -87,6 +87,9 @@ GRAPH_RESPONSE_BUDGET_CHARS = 24_000
 #: "how is this organised" and are read once, whole.
 ARCHITECTURE_RESPONSE_BUDGET_CHARS = 24_000
 
+#: Whole explore_entity XML response, including its envelope and omission notices (AF-386).
+ENTITY_RESPONSE_BUDGET_CHARS = 24_000
+
 #: The requirement coverage report's share (`get_requirement_coverage`). Its size, too, is set by the
 #: project: at ten times the largest spec measured (450 requirements, 1 520 test marks —
 #: `tests/scale_profile.py`) its lists came to well over 100 000 characters. Same figure as the

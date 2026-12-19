@@ -151,8 +151,8 @@ class QualityRpcs:
         type: the three requests are three messages and the fields mean the same
         thing on each.
 
-        `None` (no branch named) leaves the domain on the base alone, which is what
-        every caller got before this parameter existed.
+        `None` requests the base. `[project_id]` marks a fallback to it when the
+        caller's line could not be established.
         """
         branch = str(getattr(request, "branch", "") or "")
         # `"*"` is the reading tools' ALL-BRANCHES sentinel, not a branch name.
@@ -162,7 +162,9 @@ class QualityRpcs:
         # be a union over every overlay, a different question with a different
         # denominator — so the sentinel reads as the base, and every row still
         # says `origin: base`, which is what tells the reader no branch was read.
-        if not branch or branch == "*":
+        if not branch:
+            return [project_id] if getattr(request, "branch_unmeasured", False) else None
+        if branch == "*":
             return None
         repo_id = str(getattr(request, "repo_id", "") or "")
         if repo_id:
@@ -180,9 +182,7 @@ class QualityRpcs:
         # by that name — the rule the knowledge road already applies
         # (`knowledge/decision/e6d72ab05f4d48a293542c0c1dd081a6`), and for its
         # reason: two repositories of one project routinely both call it `main`.
-        # A branch the graph has never seen resolves to nothing and the answer is
-        # the base alone, reported rather than refused: every row then says
-        # `origin: base`, which is what tells the reader no branch rows arrived.
+        # No matching branch leaves only the base scope and is reported as unresolved.
         rows = await self._repo.query(
             "MATCH (b:Branch {project_id: $pid, name: $branch}) "
             "RETURN DISTINCT b.repo_id AS repo_id",

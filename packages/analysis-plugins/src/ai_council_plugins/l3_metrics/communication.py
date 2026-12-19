@@ -16,6 +16,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, TypeGuard
 
 from ai_council_plugins.context import EdgeData, NodeData
+from ai_council_plugins.l3_metrics.grpc_endpoints import (
+    detect_grpc_clients,
+    detect_grpc_services,
+    grpc_handler_calls,
+)
+from ai_council_plugins.l3_metrics.python_definitions import function_fqn, scoped_definitions, walk_function_scope
 
 if TYPE_CHECKING:
     pass
@@ -39,6 +45,7 @@ class OutboundCall:
     rpc_method: str = ""
     queue_name: str = ""
     target_service_hint: str = ""  # Convention-inferred target (e.g. "billing")
+    rpc_contract: str = ""
 
 
 @dataclass
@@ -75,16 +82,6 @@ _HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete", "options", "
 
 # Flask-style route method → multiple HTTP methods
 _FLASK_ROUTE_ATTR = "route"
-
-# gRPC base class patterns
-_GRPC_BETTERPROTO_SUFFIX = "Base"
-_GRPC_GRPCIO_SUFFIX = "Servicer"
-
-# gRPC import source patterns
-_GRPC_IMPORT_PATTERNS = {
-    "betterproto": re.compile(r".*_pb2$|.*_grpc$|.*betterproto.*"),
-    "grpcio": re.compile(r".*_pb2_grpc$"),
-}
 
 # HTTP client libraries
 _HTTP_CLIENT_METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "options", "request"})
@@ -501,7 +498,7 @@ def _create_rest_endpoint_nodes(
     edges: list[EdgeData] = []
     path_pattern = _normalize_path(path)
     path_slug = _slugify_path(path)
-    func_fqn = f"{project_id}::python_function/{module_dotted}.{func_name}"
+    func_fqn = function_fqn(project_id, module_dotted, func_name)
 
     for method in http_methods:
         ep_fqn = f"{project_id}::endpoint/{module_dotted}.{method}_{path_slug}"
@@ -553,8 +550,8 @@ def _detect_rest_endpoints(
     nodes: list[NodeData] = []
     edges: list[EdgeData] = []
 
-    for node in ast.walk(tree):
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+    for node, prefix in scoped_definitions(tree):
+        if isinstance(node, ast.ClassDef):
             continue
         for decorator in node.decorator_list:
             result = _try_rest_decorator(decorator, imports, variable_types)
@@ -563,7 +560,7 @@ def _detect_rest_endpoints(
             http_methods, path, framework, confidence = result
             ep_nodes, ep_edges = _create_rest_endpoint_nodes(
                 http_methods, path, framework, confidence,
-                project_id, module_dotted, file_path, node.name, node.lineno,
+                project_id, module_dotted, file_path, f"{prefix}{node.name}", node.lineno,
             )
             nodes.extend(ep_nodes)
             edges.extend(ep_edges)
@@ -574,139 +571,6 @@ def _detect_rest_endpoints(
 # ---------------------------------------------------------------------------
 # gRPC service detection
 # ---------------------------------------------------------------------------
-
-
-def _resolve_grpc_base(
-    base: ast.expr,
-    imports: dict[str, str],
-) -> tuple[str, str, float] | None:
-    """Resolve a gRPC base class to (rpc_service, framework, confidence).
-
-    Returns None if the base is not a recognized gRPC servicer pattern.
-    """
-    if isinstance(base, ast.Name):
-        base_name = base.id
-    elif isinstance(base, ast.Attribute):
-        base_name = base.attr
-    else:
-        return None
-
-    is_betterproto = (
-        base_name.endswith(_GRPC_BETTERPROTO_SUFFIX)
-        and len(base_name) > len(_GRPC_BETTERPROTO_SUFFIX)
-    )
-    is_grpcio = (
-        base_name.endswith(_GRPC_GRPCIO_SUFFIX)
-        and len(base_name) > len(_GRPC_GRPCIO_SUFFIX)
-    )
-    if not is_betterproto and not is_grpcio:
-        return None
-
-    framework, confidence = _resolve_grpc_framework(base_name, imports, is_betterproto)
-    suffix = _GRPC_BETTERPROTO_SUFFIX if is_betterproto else _GRPC_GRPCIO_SUFFIX
-    rpc_service = base_name[: -len(suffix)]
-    return rpc_service, framework, confidence
-
-
-def _resolve_grpc_framework(
-    base_name: str, imports: dict[str, str], is_betterproto: bool,
-) -> tuple[str, float]:
-    """Resolve gRPC framework and confidence from base class name and imports."""
-    source = _resolve_import_source(base_name, imports)
-    if source:
-        for fw_name, pattern in _GRPC_IMPORT_PATTERNS.items():
-            if pattern.match(source):
-                return fw_name, 0.95
-    return ("betterproto" if is_betterproto else "grpcio"), 0.6
-
-
-def _make_grpc_rpc_node(
-    project_id: str,
-    module_dotted: str,
-    rpc_service: str,
-    rpc_method: str,
-    framework: str,
-    confidence: float,
-    file_path: str,
-    start_line: int,
-) -> NodeData:
-    """Create a single gRPC RPC Endpoint node."""
-    ep_fqn = f"{project_id}::endpoint/{module_dotted}.{rpc_service}.{rpc_method}"
-    return NodeData(
-        fqn=ep_fqn,
-        label="Endpoint",
-        properties={
-            "name": f"{rpc_service}.{rpc_method}",
-            "endpoint_type": "grpc_rpc",
-            "protocol": "grpc",
-            "rpc_service": rpc_service,
-            "rpc_method": rpc_method,
-            "direction": "inbound",
-            "framework": framework,
-            "confidence": confidence,
-            "project_id": project_id,
-            "file_path": file_path,
-            "start_line": start_line,
-        },
-    )
-
-
-def _collect_grpc_rpcs(
-    class_node: ast.ClassDef,
-    rpc_service: str,
-    framework: str,
-    confidence: float,
-    project_id: str,
-    module_dotted: str,
-    file_path: str,
-) -> tuple[list[NodeData], list[EdgeData]]:
-    """Collect RPC endpoint nodes from public methods in a gRPC servicer class."""
-    nodes: list[NodeData] = []
-    edges: list[EdgeData] = []
-    for item in class_node.body:
-        if not isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        if item.name.startswith("_"):
-            continue
-        ep_node = _make_grpc_rpc_node(
-            project_id, module_dotted, rpc_service, item.name,
-            framework, confidence, file_path, item.lineno,
-        )
-        nodes.append(ep_node)
-        func_fqn = f"{project_id}::python_function/{module_dotted}.{class_node.name}.{item.name}"
-        edges.append(EdgeData(
-            source_fqn=func_fqn, target_fqn=ep_node.fqn, edge_type="EXPOSES",
-        ))
-    return nodes, edges
-
-
-def _detect_grpc_services(
-    tree: ast.Module,
-    imports: dict[str, str],
-    project_id: str,
-    module_dotted: str,
-    file_path: str,
-) -> tuple[list[NodeData], list[EdgeData]]:
-    """Detect gRPC service implementations from class inheritance."""
-    nodes: list[NodeData] = []
-    edges: list[EdgeData] = []
-
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.ClassDef):
-            continue
-        for base in node.bases:
-            resolved = _resolve_grpc_base(base, imports)
-            if not resolved:
-                continue
-            rpc_service, framework, confidence = resolved
-            rpc_nodes, rpc_edges = _collect_grpc_rpcs(
-                node, rpc_service, framework, confidence,
-                project_id, module_dotted, file_path,
-            )
-            nodes.extend(rpc_nodes)
-            edges.extend(rpc_edges)
-
-    return nodes, edges
 
 
 # ---------------------------------------------------------------------------
@@ -953,9 +817,8 @@ def _build_func_fqn(
     func_name: str, enclosing_class: str | None,
 ) -> str:
     """Build a fully-qualified function name for endpoint edges."""
-    if enclosing_class:
-        return f"{project_id}::python_function/{module_dotted}.{enclosing_class}.{func_name}"
-    return f"{project_id}::python_function/{module_dotted}.{func_name}"
+    name = f"{enclosing_class}.{func_name}" if enclosing_class else func_name
+    return function_fqn(project_id, module_dotted, name)
 
 
 def _is_http_client_call(node: ast.AST) -> TypeGuard[ast.Call]:
@@ -1161,13 +1024,14 @@ def _extract_decorator_name(decorator: ast.expr) -> str | None:
 
 
 def _make_celery_consumer(
-    decorator: ast.expr, func_node: ast.FunctionDef | ast.AsyncFunctionDef,
+    decorator: ast.expr, handler: tuple[ast.FunctionDef | ast.AsyncFunctionDef, str],
     imports: dict[str, str], project_id: str, module_dotted: str, file_path: str,
 ) -> tuple[NodeData, EdgeData] | None:
     """Create a Celery consumer endpoint from a task decorator."""
     dec_name = _extract_decorator_name(decorator)
     if not dec_name or dec_name not in _CELERY_TASK_DECORATORS:
         return None
+    func_node, prefix = handler
     confidence = _resolve_celery_confidence(decorator, imports)
     task_name = _resolve_celery_task_name(func_node.name, decorator)
     queue_slug = _slugify_queue(task_name)
@@ -1178,7 +1042,7 @@ def _make_celery_consumer(
         confidence=confidence, project_id=project_id,
         file_path=file_path, start_line=func_node.lineno,
     )
-    func_fqn = f"{project_id}::python_function/{module_dotted}.{func_node.name}"
+    func_fqn = function_fqn(project_id, module_dotted, f"{prefix}{func_node.name}")
     edge = EdgeData(source_fqn=func_fqn, target_fqn=ep_fqn, edge_type="EXPOSES")
     return node, edge
 
@@ -1190,12 +1054,12 @@ def _detect_celery_task_decorators(
     """Detect @app.task / @shared_task Celery consumer decorators."""
     nodes: list[NodeData] = []
     edges: list[EdgeData] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+    for node, prefix in scoped_definitions(tree):
+        if isinstance(node, ast.ClassDef):
             continue
         for decorator in node.decorator_list:
             result = _make_celery_consumer(
-                decorator, node, imports, project_id, module_dotted, file_path,
+                decorator, (node, prefix), imports, project_id, module_dotted, file_path,
             )
             if result:
                 nodes.append(result[0])
@@ -1533,13 +1397,12 @@ def _detect_mq_pubsub_calls(
     edges: list[EdgeData] = []
     outbound: list[OutboundCall] = []
 
-    for func_node in ast.walk(tree):
-        if not isinstance(func_node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+    for func_node, prefix in scoped_definitions(tree):
+        if isinstance(func_node, ast.ClassDef):
             continue
-        enclosing_class = _find_enclosing_class(tree, func_node)
-        func_fqn = _build_func_fqn(project_id, module_dotted, func_node.name, enclosing_class)
+        func_fqn = function_fqn(project_id, module_dotted, f"{prefix}{func_node.name}")
         queue_vars = _build_queue_variables(func_node, module_constants)
-        for call_node in ast.walk(func_node):
+        for call_node in walk_function_scope(func_node):
             if isinstance(call_node, ast.Call) and isinstance(call_node.func, ast.Attribute):
                 _dispatch_mq_call(
                     call_node, call_node.func.attr, imports, queue_vars,
@@ -1747,14 +1610,14 @@ class _InboundIndexes:
     """Pre-built indexes for inbound endpoint matching."""
 
     rest: dict[tuple[str, str], list[str]]  # (method, path_pattern) → [fqn]
-    grpc: dict[tuple[str, str], list[str]]  # (service, method) → [fqn]
+    grpc: dict[tuple[str, str], list[tuple[str, str]]]  # (service, method) → [(contract, fqn)]
     mq: dict[str, list[str]]  # queue_name → [fqn]
 
 
 def _build_inbound_indexes(all_endpoints: list[NodeData]) -> _InboundIndexes:
     """Build lookup indexes from inbound endpoints for fast matching."""
     rest: dict[tuple[str, str], list[str]] = {}
-    grpc: dict[tuple[str, str], list[str]] = {}
+    grpc: dict[tuple[str, str], list[tuple[str, str]]] = {}
     mq: dict[str, list[str]] = {}
 
     for ep in all_endpoints:
@@ -1773,7 +1636,7 @@ def _build_inbound_indexes(all_endpoints: list[NodeData]) -> _InboundIndexes:
                 ep.properties.get("rpc_service", ""),
                 ep.properties.get("rpc_method", ""),
             )
-            grpc.setdefault(key, []).append(ep.fqn)
+            grpc.setdefault(key, []).append((ep.properties.get("rpc_contract", ""), ep.fqn))
         elif ep_type == "mq_consumer":
             queue = ep.properties.get("queue_name", "")
             if queue:
@@ -1847,9 +1710,9 @@ def _find_outbound_targets(
         return _match_rest_dynamic_path(out, all_endpoints)
 
     if out.endpoint_type == "grpc_rpc":
-        key = (out.rpc_service, out.rpc_method)
-        if key in indexes.grpc:
-            return [(fqn, 0.9) for fqn in indexes.grpc[key]]
+        candidates = indexes.grpc.get((out.rpc_service, out.rpc_method), [])
+        matches = {fqn for contract, fqn in candidates if contract == out.rpc_contract}
+        return [(fqn, 0.9) for fqn in matches] if len(matches) == 1 else []
 
     if out.endpoint_type == "mq_producer" and out.queue_name in indexes.mq:
         return [(fqn, 0.9) for fqn in indexes.mq[out.queue_name]]
@@ -1860,8 +1723,9 @@ def _find_outbound_targets(
 def match_endpoints(
     all_endpoints: list[NodeData],
     all_outbound: list[OutboundCall],
+    endpoint_edges: list[EdgeData] | None = None,
 ) -> list[EdgeData]:
-    """Match outbound calls to inbound endpoints, creating ROUTES_TO edges."""
+    """Match endpoint routes and, when owners are available, link gRPC callers to handlers."""
     edges: list[EdgeData] = []
     indexes = _build_inbound_indexes(all_endpoints)
     seen: set[tuple[str, str]] = set()
@@ -1876,6 +1740,9 @@ def match_endpoints(
                     edge_type="ROUTES_TO", properties={"confidence": confidence},
                 ))
 
+    if endpoint_edges is not None:
+        grpc_outbound = {out.endpoint_fqn for out in all_outbound if out.endpoint_type == "grpc_rpc"}
+        edges.extend(grpc_handler_calls(edges, endpoint_edges, grpc_outbound))
     return edges
 
 
@@ -1909,9 +1776,7 @@ def detect_communications(
     _merge_results(acc, *_detect_rest_endpoints(
         tree, imports, project_id, module_dotted, file_path, vtypes,
     ))
-    _merge_results(acc, *_detect_grpc_services(
-        tree, imports, project_id, module_dotted, file_path,
-    ))
+    _collect_grpc_endpoints(acc, tree, project_id, module_dotted, file_path)
     http_n, http_e, http_ob = _detect_http_clients(
         tree, imports, project_id, module_dotted, file_path, class_attr_types, vtypes,
     )
@@ -1923,6 +1788,21 @@ def detect_communications(
     )
     _merge_results(acc, mq_n, mq_e, mq_ob)
     return acc
+
+
+def _collect_grpc_endpoints(
+    acc: tuple[list[NodeData], list[EdgeData], list[OutboundCall]],
+    tree: ast.Module, project_id: str, module: str, file_path: str,
+) -> None:
+    for endpoint, edge in detect_grpc_services(tree, project_id, module, file_path):
+        _merge_results(acc, [endpoint], [edge])
+    for endpoint, edge in detect_grpc_clients(tree, project_id, module, file_path):
+        properties = endpoint.properties
+        out = OutboundCall(
+            endpoint.fqn, "grpc_rpc", "grpc", rpc_service=properties["rpc_service"],
+            rpc_method=properties["rpc_method"], rpc_contract=properties["rpc_contract"],
+        )
+        _append_triple((endpoint, edge, out), *acc)
 
 
 # ---------------------------------------------------------------------------

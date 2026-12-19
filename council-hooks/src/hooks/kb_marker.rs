@@ -1,31 +1,19 @@
-//! `kb-marker` (after a knowledge-base read tool; the agent waits for it): this agent consulted the
-//! knowledge base, so the KB-first gate (`super::kb_gate`) opens for its current WINDOW of context —
-//! a compaction leaves the marker behind in the window it was written in (KC-0.2). `kb-marker.sh`
-//! (16a1ad7c) ported line for line. All of it is the AGENT's: a subagent shares its parent's session,
-//! and one agent's call must not open another's gate.
-//!
-//! It writes, in the agent's window, the marker of:
-//! - the place a `brief_me_on` answer resolved its target to (`<brief … file="…">`), when this
-//!   checkout holds it — the gate's transcript half sees only a call's arguments, so a question by
-//!   class name opened nothing (keycloak, 2026-10-27);
-//! - the territory the gate refused and left in `kb-pending-<project>` (refused → asked → open);
-//! - the whole window, for a gate run that could name no territory;
-//!
-//! and ends the run of refusals (`kb-denials-<project>`): the budget counts CONSECUTIVE refusals, and
-//! a knowledge call is where compliance is observable.
-//!
-//! What it does not do: see where the agent was going (only that a knowledge tool was called); open
-//! anything for an agent the gate does not run in (`Hook::gate` is `None`); write without a session
-//! or a project.
+//! A Council answer ends the refusal run in the current window.
+//! Only a knowledge read can open a place or set the window's consultation marker.
+//! The hook relies on the client's after-tool event and ignores errors marked in the answer.
 
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use serde_json::Value;
 use std::time::{Duration, Instant};
 
+use super::kb_gate::KB_TOOLS;
 use super::kb_gate_place::{marker, territory_of};
+use super::kb_gate_refuse;
 use crate::budget::Budget;
 use crate::config::{self, Config};
-use crate::event::{Event, Inbound};
+use crate::event::{Event, Inbound, Moment};
 use crate::hook::{read_stdin, Hook};
 use crate::http::Http;
 use crate::log::HookLog;
@@ -42,7 +30,10 @@ pub fn run(hook: &Hook, _args: &[String]) -> i32 {
     let payload = read_stdin();
     match hook.read(&payload) {
         Inbound::StepAside(caller) => log.step(&hook.step_aside_line(&caller)),
-        Inbound::Event(event) => mark(hook, &log, &event),
+        Inbound::Event(event) => {
+            log.input(&payload);
+            mark(hook, &log, &event);
+        }
         Inbound::Empty => log.step("no payload — nothing to mark"),
     }
     log.end(0);
@@ -56,36 +47,51 @@ fn mark(hook: &Hook, log: &HookLog, event: &Event) {
     if hook.gate().is_none() {
         return log.step("the KB-first gate does not run in this agent — nothing to mark");
     }
+    let Some(tool) = event.tool.as_ref() else {
+        return;
+    };
+    let Some(name) = council_tools::bare(&tool.name) else {
+        return;
+    };
+    if event.moment != Moment::AfterTool || failed_answer(&tool.result) {
+        return;
+    }
     let root = Places::resolve(hook.env).state_root;
     let project_dir = project::hook_dir(hook.env, &event.cwd);
     let Some(project) = resolved(hook, log, &root, &project_dir) else {
         return log.step("no project_id — nothing to mark");
     };
-    let Some((agent_dir, window)) = places(hook, event, &root) else {
-        return log.step("the agent's state directory could not be made — nothing to mark");
+    let Some(window) = current_window(hook, event, &root) else {
+        return log.step("the agent's window could not be made — nothing to mark");
     };
     let id = &project.id;
-    open_briefed_place(log, event, &window, id, &project_dir);
-    open_pending_territory(
-        log,
-        &agent_dir.join(format!("kb-pending-{id}")),
-        &window,
-        id,
-    );
-    let _ = fs::remove_file(agent_dir.join(format!("kb-denials-{id}")));
-    open_window(log, &window, id);
+    kb_gate_refuse::reset(&window, id);
+    if KB_TOOLS.contains(&name) {
+        open_briefed_place(log, event, &window, id, &project_dir);
+        open_pending_territory(log, &window.join(format!("kb-pending-{id}")), &window, id);
+        open_window(log, &window, id);
+    }
 }
 
-/// The agent's state directory and its current window.
-fn places(hook: &Hook, event: &Event, root: &Path) -> Option<(PathBuf, PathBuf)> {
+fn failed_answer(answer: &str) -> bool {
+    if serde_json::from_str::<Value>(answer)
+        .is_ok_and(|value| value["isError"] == true || value["is_error"] == true)
+    {
+        return true;
+    }
+    tool_answer::text_of(answer)
+        .trim_start()
+        .starts_with("Error executing tool ")
+}
+
+fn current_window(hook: &Hook, event: &Event, root: &Path) -> Option<PathBuf> {
     let (session, agent) = (&event.session_id, &event.reader.agent_id);
     let transcript = window::agent_transcript(&event.reader.transcript, agent);
     let own = window::Transcript {
         path: &transcript,
         mark: hook.compaction(),
     };
-    let agent_dir = window::agent_dir(root, session, agent)?;
-    Some((agent_dir, window::window_dir(root, session, agent, own)?))
+    window::window_dir(root, session, agent, own)
 }
 
 /// The whole window, for a gate run that could name no territory.

@@ -188,6 +188,8 @@ modes_of_the_running_stack() {
     done
     return 0
 }
+# Read once: also tells a repeat whether the stack is already on the modes it asks for.
+RUNNING_MODES="$(modes_of_the_running_stack)"
 if (( MODES_ASKED )); then
     MODES="$ASKED_MODES"
     MODES_FROM="given with --modes"
@@ -195,7 +197,7 @@ elif [[ -f "$DEPLOY_CONF" ]]; then
     MODES=$(sed -n 's/^MODES="\(.*\)"$/\1/p' "$DEPLOY_CONF" | tail -1)
     MODES_FROM="remembered in $DEPLOY_CONF"
 else
-    MODES=$(modes_of_the_running_stack)
+    MODES="$RUNNING_MODES"
     MODES_FROM="read off the running stack"
 fi
 CHOSEN=()
@@ -248,6 +250,13 @@ incoming_release="$(release_images_release_tags <<<"$incoming_refs" | release_im
 mapfile -t image_prefixes < <(release_images_repo_prefixes <<<"$incoming_refs")
 running_release="$(compose ps --format '{{.Image}}' 2>/dev/null \
     | release_images_release_tags | release_images_single || true)"
+# A repeat of a delivery already done: this release is running in the modes asked for. Neither pull
+# nor the store gates nor `up` run again. Another release, another mode set, or --build goes on.
+if (( ! DO_BUILD )) && [[ -n "$incoming_release" && "$running_release" == "$incoming_release" ]] \
+    && [[ "${CHOSEN[*]+"${CHOSEN[*]}"}" == "${RUNNING_MODES% }" ]]; then
+    log "The stack already runs $incoming_release in modes: ${CHOSEN[*]:-none} — nothing to deploy"
+    exit 0
+fi
 if [[ -n "$incoming_release" ]]; then
     log "Release images: deploying ${incoming_release}${running_release:+, replacing ${running_release}}"
 else

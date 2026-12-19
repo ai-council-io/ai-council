@@ -67,6 +67,7 @@ from __future__ import annotations
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from graph_service.domain import claim_revision_conflicts, visibility
@@ -119,9 +120,13 @@ MATCH (k:KnowledgeEntry) WHERE k.fqn IN $fqns AND k.provenance_source = $distill
 OPTIONAL MATCH (k)-[:DISTILLED_FROM]->(t:Ticket) WHERE t.project_id = k.project_id
 WITH k, t ORDER BY t.external_id
 RETURN k.fqn AS fqn, coalesce(k.title, '') AS title, k.tags AS tags,
-       toString(k.created_at) AS written_at,
+       toString(coalesce(k.updated_at, k.created_at)) AS written_at,
        [x IN collect(t) WHERE x IS NOT NULL | {
            number: toString(x.external_id), url: coalesce(x.url, ''),
+           status: x.status, distill_state: x.distill_state,
+           closed_with_proposed_tag: toString(x.status_is_closed) = 'true'
+               AND k.tags CONTAINS '"state=proposed"',
+           secondary: coalesce(x.knowledge_fqn, '') <> '' AND x.knowledge_fqn <> k.fqn,
            date: toString(coalesce(x.updated_on, x.created_on))
        }] AS tickets
 """
@@ -154,14 +159,41 @@ def _day(value: object) -> str:
     return text[:10] if len(text) >= 10 else ""
 
 
+def _later_than_note(ticket_date: object, written_at: object) -> bool:
+    """Compare instants before dropping the time. Legacy entries may have dates only."""
+    try:
+        updated = datetime.fromisoformat(str(ticket_date))
+        written = datetime.fromisoformat(str(written_at))
+    except ValueError:
+        return False
+    if updated.tzinfo is None or written.tzinfo is None:
+        return updated.date() > written.date()
+    return updated > written
+
+
+def _history_ticket(ticket: Mapping[str, Any], written_at: object) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "number": str(ticket.get("number") or ""),
+        "url": str(ticket.get("url") or ""),
+        "date": _day(ticket.get("date")),
+    }
+    if ticket.get("status"):
+        result["status"] = ticket["status"]
+    if ticket.get("distill_state") in ("pending", "stale"):
+        result["distill_state"] = ticket["distill_state"]
+    for flag in ("secondary", "closed_with_proposed_tag"):
+        if ticket.get(flag):
+            result[flag] = True
+    if _later_than_note(ticket.get("date"), written_at):
+        result["ticket_newer"] = True
+    return result
+
+
 def history_payload(tickets: Sequence[Mapping[str, Any]], written_at: object) -> dict[str, Any]:
     """The ``history`` a surface prints beside a ticket's entry: each ticket's number, link and the
     date the tracker last updated it, and the date the entry was written."""
     return {
-        "tickets": [
-            {"number": str(t.get("number") or ""), "url": str(t.get("url") or ""), "date": _day(t.get("date"))}
-            for t in tickets
-        ],
+        "tickets": [_history_ticket(t, written_at) for t in tickets],
         "written_at": _day(written_at),
     }
 

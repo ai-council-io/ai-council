@@ -21,7 +21,8 @@ set -e
 NGINX_DIR="${AI_COUNCIL_NGINX_DIR:-/etc/nginx}"
 CERT="$NGINX_DIR/tls/cert.pem"
 KEY="$NGINX_DIR/tls/key.pem"
-OUT="$NGINX_DIR/conf.d/ai-council-tls.conf"
+# default.conf defines the log format shared by both servers.
+OUT="$NGINX_DIR/conf.d/tls-ai-council.conf"
 REDIRECT="$NGINX_DIR/ai-council-http-to-https.conf"
 
 if [ -f "$CERT" ] && [ -f "$KEY" ]; then

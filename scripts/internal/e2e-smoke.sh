@@ -1175,6 +1175,16 @@ echo "--- 15e. Host processes and the model: both are scraped, and the model ans
 #
 # TO SEE IT RED: stop claude-bridge — host-processes[scraped] names it and the check stays green;
 # stop the agent-job-worker — both go red, the check with the worker named.
+# To see this red, omit the terminal inventory page in state-service.
+FORGE_REPORT=$(smoke_curl -fsS --max-time 50 -X POST "$BASE/api/v1/admin/system-health/forge-destinations" || true)
+if python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("complete") is not True)' <<<"$FORGE_REPORT"; then
+  c green "  PASS  forge-destinations[complete]: read every page and checked DNS"
+  PASS=$((PASS + 1))
+else
+  c red "  FAIL  forge-destinations[complete]: no complete report (System health → Data)"
+  FAIL=$((FAIL + 1))
+  ERRORS="${ERRORS}\n  - forge-destinations[complete]: no complete report"
+fi
 HOST_CHECK_MAX_TIME="${SMOKE_HOST_CHECK_MAX_TIME:-150}"
 HOSTS_BODY=$(smoke_curl -s --max-time 20 "$BASE/api/v1/admin/system-health/host-processes" 2>/dev/null || true)
 HOSTS_SAY=$(printf '%s' "$HOSTS_BODY" | python3 -c '
@@ -2519,6 +2529,30 @@ if [ "${SMOKE_REVIEW_RANGE_LEG:-1}" = "0" ]; then
   c yellow "  SKIP  review-range leg (SMOKE_REVIEW_RANGE_LEG=0)"
 else
   review_range_leg
+fi
+
+# SMOKE_DROP_REVIEW_RECEIPT=1 in the child reproduces the lost receipt and reads back UNKNOWN.
+review_restart_mode="${SMOKE_REVIEW_RESTART_LEG:-auto}"
+if [ "$review_restart_mode" = "0" ]; then
+  c yellow "  SKIP  review restart leg (SMOKE_REVIEW_RESTART_LEG=0)"
+else
+  mapfile -t REVIEW_RESTART_CONTAINERS < <(docker ps -q --filter "label=com.docker.compose.service=review-service")
+  if [ "${#REVIEW_RESTART_CONTAINERS[@]}" = "1" ]; then
+    if docker exec -i "${REVIEW_RESTART_CONTAINERS[0]}" python - < "$SCRIPT_DIR/review-run-restart-smoke.py"; then
+      c green "  PASS  review restart: the interrupted attempt has a reason and a fresh retry completes"
+      PASS=$((PASS + 1))
+    else
+      c red "  FAIL  review restart: the interrupted attempt or its retry could not be collected"
+      FAIL=$((FAIL + 1))
+      ERRORS="${ERRORS}\n  - review restart: the interrupted attempt or its retry could not be collected"
+    fi
+  elif [ "$review_restart_mode" = "1" ]; then
+    c red "  FAIL  review restart: expected one review-service container on the release stand"
+    FAIL=$((FAIL + 1))
+    ERRORS="${ERRORS}\n  - review restart: expected one review-service container on the release stand"
+  else
+    warn "review restart probe skipped" "Needs one local review-service container to exercise its journal."
+  fi
 fi
 
 # ──────────────────────────────────────────

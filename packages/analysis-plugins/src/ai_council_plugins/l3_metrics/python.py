@@ -5,12 +5,19 @@ from __future__ import annotations
 import ast
 import json
 from collections import defaultdict
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, TypeGuard
 
 from radon.complexity import cc_visit
 
 from ai_council_plugins.context import AnalysisResult, EdgeData, Language, NodeData, build_python_fqn_maps
 from ai_council_plugins.hookspecs import hookimpl
+from ai_council_plugins.l3_metrics.python_definitions import (
+    bound_entities,
+    dotted_name,
+    function_fqn,
+    scoped_definitions,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -361,7 +368,7 @@ def _resolve_cross_file_endpoints(
     edges.extend(all_ep_edges)
 
     if all_ep_nodes and all_pending_out:
-        edges.extend(match_endpoints(all_ep_nodes, all_pending_out))
+        edges.extend(match_endpoints(all_ep_nodes, all_pending_out, all_ep_edges))
 
 
 def _resolve_params_cross_file(
@@ -472,6 +479,13 @@ class _FileAnalysis:
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class _FileSource:
+    fqn: str
+    path: str
+    source: str
+
+
 def _analyze_file(
     *,
     tree: ast.Module,
@@ -487,7 +501,7 @@ def _analyze_file(
     analysis = _FileAnalysis(module_dotted)
 
     defined = [n for n in tree.body if isinstance(n, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))]
-    for node, accessors in _bound_entities(defined):
+    for node, accessors in bound_entities(defined):
         if isinstance(node, ast.ClassDef):
             _process_class(
                 node, project_id, module_dotted, file_fqn,
@@ -501,13 +515,35 @@ def _analyze_file(
 
     _detect_file_communications(tree, imports, project_id, module_dotted, file_path, analysis)
 
-    # File-level effective LOC (for large_file smell detection in L8)
-    analysis.nodes.append(NodeData(
-        fqn=file_fqn, label="File",
-        properties={"effective_loc": _file_effective_loc(source, tree), "path": file_path},
-    ))
+    _record_file_and_exposed_functions(tree, analysis, _FileSource(file_fqn, file_path, source), radon_cc)
 
     return analysis
+
+
+def _record_file_and_exposed_functions(
+    tree: ast.Module, analysis: _FileAnalysis, file: _FileSource, radon_cc: dict[str, int],
+) -> None:
+    """Record file metrics and handlers outside L3's ordinary metrics walk."""
+    analysis.nodes.append(NodeData(fqn=file.fqn, label="File", properties={
+        "effective_loc": _file_effective_loc(file.source, tree), "path": file.path,
+    }))
+    written = {node.fqn for node in analysis.nodes}
+    missing = {edge.source_fqn for edge in analysis.endpoint_edges if edge.edge_type == "EXPOSES"} - written
+    if not missing:
+        return
+    project_id = file.fqn.split("::", 1)[0]
+    for node, prefix in scoped_definitions(tree):
+        if isinstance(node, ast.ClassDef):
+            continue
+        name = f"{prefix}{node.name}"
+        fqn = function_fqn(project_id, analysis.module_dotted, name)
+        if fqn not in missing:
+            continue
+        owner = prefix.removesuffix(".") if prefix and not prefix.endswith("<locals>.") else None
+        properties = _build_function_properties(node, owner, name, radon_cc, file.path, file.source)
+        analysis.nodes.append(NodeData(fqn=fqn, label="Function", properties=properties))
+        analysis.edges.append(EdgeData(source_fqn=file.fqn, target_fqn=fqn, edge_type="DEFINES"))
+        missing.remove(fqn)
 
 
 def _detect_file_communications(
@@ -687,7 +723,7 @@ def _process_class_methods(
     methods: list[NodeData] = []
     method_complexities: list[int] = []
     defined = [item for item in node.body if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))]
-    for item, accessors in _bound_entities(defined):
+    for item, accessors in bound_entities(defined):
         if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
             func_node = _process_function(
                 item, project_id, module_dotted, file_fqn,
@@ -739,7 +775,7 @@ def _process_function(
     accessors: Sequence[ast.FunctionDef | ast.AsyncFunctionDef] = (),
 ) -> NodeData | None:
     """Process a function/method definition node — with a property's setter and deleter, which add
-    their lines, complexity and calls to its getter's node (`_bound_entities`)."""
+    their lines, complexity and calls to its getter's node (`bound_entities`)."""
     func_fqn, radon_key = _compute_function_fqn(
         node.name, project_id, module_dotted, class_name,
     )
@@ -763,55 +799,6 @@ def _process_function(
     return func_node
 
 
-_Def = ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
-_FunctionDef = ast.FunctionDef | ast.AsyncFunctionDef
-_OVERLOAD_DECORATORS = frozenset({"overload", "typing.overload", "typing_extensions.overload"})
-_PROPERTY_DECORATORS = frozenset({"property", "cached_property", "functools.cached_property"})
-
-
-def _decorator_names(node: _FunctionDef) -> list[str]:
-    return [
-        _get_dotted_name(d.func if isinstance(d, ast.Call) else d) or "" for d in node.decorator_list
-    ]
-
-
-def _property_role(node: _FunctionDef) -> str | None:
-    """`getter` for `@property`, `accessor` for `@name.setter` / `.deleter` / `.getter`, else None."""
-    for name in _decorator_names(node):
-        if name in _PROPERTY_DECORATORS:
-            return "getter"
-        owner, _, role = name.rpartition(".")
-        if owner == node.name and role in ("setter", "deleter", "getter"):
-            return "accessor"
-    return None
-
-
-def _bound_entities(defined: Sequence[_Def]) -> list[tuple[_Def, tuple[_FunctionDef, ...]]]:
-    """Each name a scope binds to a class or function — one entity, one node — with the definition that
-    is it and the definitions that add to it, in the order the names first appear.
-
-    Python binds a name to its last definition, so a name defined twice is the second. Two cases are
-    one entity written in several definitions: `@overload` stubs, which the implementation stands for
-    (the last stub, in a stub file without one), and a property, whose setter and deleter add to its
-    getter. Measured 2026-10-01: serena 13 and ai_council 2 rows written into another's node."""
-    groups: dict[str, list[_Def]] = {}
-    for node in defined:
-        groups.setdefault(node.name, []).append(node)
-    bound: list[tuple[_Def, tuple[_FunctionDef, ...]]] = []
-    for group in groups.values():
-        functions = [n for n in group if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
-        if len(group) == 1 or len(functions) != len(group):
-            bound.append((group[-1], ()))
-            continue
-        getter = next((f for f in functions if _property_role(f) == "getter"), None)
-        if getter is not None:
-            bound.append((getter, tuple(f for f in functions if f is not getter and _property_role(f) == "accessor")))
-            continue
-        implementations = [f for f in functions if not set(_decorator_names(f)) & _OVERLOAD_DECORATORS]
-        bound.append(((implementations or functions)[-1], ()))
-    return bound
-
-
 def _compute_function_fqn(
     func_name: str,
     project_id: str,
@@ -819,11 +806,8 @@ def _compute_function_fqn(
     class_name: str | None,
 ) -> tuple[str, str]:
     """Return (func_fqn, radon_key) for a function or method."""
-    if class_name:
-        fqn = f"{project_id}::python_function/{module_dotted}.{class_name}.{func_name}"
-        return fqn, f"{class_name}.{func_name}"
-    fqn = f"{project_id}::python_function/{module_dotted}.{func_name}"
-    return fqn, func_name
+    name = f"{class_name}.{func_name}" if class_name else func_name
+    return function_fqn(project_id, module_dotted, name), name
 
 
 def _build_function_properties(
@@ -930,16 +914,6 @@ def _is_accessor_method(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     return node.name.startswith("set_") and _is_self_attr_assign(stmt)
 
 
-def _get_dotted_name(node: ast.expr) -> str | None:
-    """Reconstruct a dotted name from an AST expression (e.g., attr.s → 'attr.s')."""
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        prefix = _get_dotted_name(node.value)
-        return f"{prefix}.{node.attr}" if prefix else node.attr
-    return None
-
-
 def _extract_decorator_names(node: ast.ClassDef) -> list[str]:
     """Extract decorator names from a class definition.
 
@@ -951,11 +925,11 @@ def _extract_decorator_names(node: ast.ClassDef) -> list[str]:
         if isinstance(d, ast.Name):
             names.append(d.id)
         elif isinstance(d, ast.Call):
-            name = _get_dotted_name(d.func)
+            name = dotted_name(d.func)
             if name:
                 names.append(name)
         elif isinstance(d, ast.Attribute):
-            name = _get_dotted_name(d)
+            name = dotted_name(d)
             if name:
                 names.append(name)
     return names

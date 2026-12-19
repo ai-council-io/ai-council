@@ -166,9 +166,10 @@ describe('TicketsPage — every ticket is reachable (ADR-203)', () => {
     await screen.findByText('#90000')
     fireEvent.change(screen.getByPlaceholderText(/Key, #number, subject/), { target: { value: FAR } })
     await screen.findByText('1 of 4,126 tickets')
-    const closed = screen.getByText('Closed').closest('[data-slot="badge"], span, div') as HTMLElement
-    expect(closed).toHaveTextContent(/^Closed\s*0$/)
-    fireEvent.click(screen.getByText('Closed'))
+    const closed = screen.getByRole('button', { name: /^Closed\s*0$/ })
+    expect(closed).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(closed)
+    expect(closed).toHaveAttribute('aria-pressed', 'true')
     await waitFor(() => expect(listingCalls().at(-1)).toMatchObject({ status: 'Closed', q: FAR }))
   })
 })

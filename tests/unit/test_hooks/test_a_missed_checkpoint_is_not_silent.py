@@ -162,6 +162,15 @@ def _run(state: _Scripted, repo: Path, session: str, name: str) -> subprocess.Co
         "AI_COUNCIL_HOOK_LOG": "0",
         **hook_isolation_env(),
     }
+    edited = {
+        "hook_event_name": "PostToolUse", "session_id": session, "cwd": str(repo),
+        "tool_name": "Edit", "tool_input": {"file_path": str(repo / "svc.py")},
+    }
+    recorded = subprocess.run(  # noqa: S603
+        [str(program()), "--agent", "claude-code", "agent-telemetry"],
+        input=json.dumps(edited), capture_output=True, text=True, timeout=60, env=env,
+    )
+    assert recorded.returncode == 0, recorded.stderr
     return subprocess.run(  # noqa: S603
         [str(program()), "--agent", "claude-code", "completion-check"],
         input=json.dumps({"session_id": session, "hook_event_name": "Stop", "cwd": str(repo)}),

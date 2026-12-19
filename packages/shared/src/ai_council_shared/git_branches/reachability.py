@@ -63,22 +63,40 @@ class ReachabilityIndex:
     reach_of_tip: dict[str, int] = field(default_factory=dict)
     #: Empty = built. Otherwise the named reason nothing could be built.
     unavailable_reason: str = ""
+    boundary_masks: frozenset[int] = frozenset()
+    boundary_shas: frozenset[str] = frozenset()
+    reachable_boundaries: frozenset[str] = frozenset()
 
     @property
     def available(self) -> bool:
         return not self.unavailable_reason
 
     @classmethod
-    def unavailable(cls, reason: str) -> ReachabilityIndex:
+    def unavailable(cls, reason: str, boundaries: frozenset[str] = frozenset()) -> ReachabilityIndex:
         """An index that answers nothing, and says why."""
-        return cls(unavailable_reason=reason or "the reachability index was not built")
+        return cls(
+            unavailable_reason=reason or "the reachability index was not built",
+            boundary_shas=boundaries, reachable_boundaries=boundaries,
+        )
 
     def knows(self, *tips: str) -> bool:
         """Whether every one of these tips was part of the build."""
         return self.available and all(tip in self.bit_of for tip in tips)
 
 
-def _index_from_graph(lines: Iterable[str], tips: Sequence[str]) -> ReachabilityIndex:
+async def shallow_boundaries(repo_dir: Path) -> frozenset[str]:
+    rc, path, _ = await run_git(repo_dir, "rev-parse", "--path-format=absolute", "--git-path", "shallow")
+    if rc or not path.strip():
+        return frozenset()
+    try:
+        return frozenset(Path(path.strip()).read_text(encoding="ascii").split())
+    except FileNotFoundError:
+        return frozenset()
+
+
+def _index_from_graph(
+    lines: Iterable[str], tips: Sequence[str], boundaries: frozenset[str] = frozenset(),
+) -> ReachabilityIndex:
     """The index for ``tips`` from ``rev-list --topo-order --parents`` output.
 
     ``--topo-order`` lists every commit before any of its ancestors, so one forward pass can push
@@ -113,6 +131,9 @@ def _index_from_graph(lines: Iterable[str], tips: Sequence[str]) -> Reachability
         bit_of=bit_of,
         groups=groups,
         reach_of_tip={tip: reach.get(tip, 0) for tip in bit_of},
+        boundary_masks=frozenset(reach[sha] for sha in boundaries if reach.get(sha)),
+        boundary_shas=boundaries,
+        reachable_boundaries=frozenset(sha for sha in boundaries if reach.get(sha)),
     )
 
 
@@ -132,6 +153,14 @@ async def build_reachability_index(
     tips = sorted({ref.tip_sha for ref in refs if ref.tip_sha})
     if not tips:
         return ReachabilityIndex.unavailable("the repository has no branch tips to index")
+    boundaries = await shallow_boundaries(repo_dir)
+    graph, reason = await _read_commit_graph(repo_dir, tips)
+    if reason:
+        return ReachabilityIndex.unavailable(reason, boundaries)
+    return _index_from_graph(graph.splitlines(), tips, boundaries)
+
+
+async def _read_commit_graph(repo_dir: Path, tips: Sequence[str]) -> tuple[str, str]:
     try:
         proc = await spawn_git(
             "-C", str(repo_dir), "rev-list", "--topo-order", "--parents", "--stdin",
@@ -141,9 +170,7 @@ async def build_reachability_index(
         )
     except OSError as exc:
         logger.warning("git is not runnable for %s", repo_dir, exc_info=True)
-        return ReachabilityIndex.unavailable(
-            f"git rev-list could not be started for the reachability index: {exc}",
-        )
+        return "", f"git rev-list could not be started for the reachability index: {exc}"
     budget = bounded_timeout(REACHABILITY_INDEX_TIMEOUT_SECONDS)
     async with reaped(proc):
         try:
@@ -154,16 +181,11 @@ async def build_reachability_index(
             logger.warning(
                 "the reachability index of %s timed out after %ss", repo_dir, budget,
             )
-            return ReachabilityIndex.unavailable(
-                f"git rev-list timed out after {budget}s reading the commit graph of "
-                f"{len(tips)} branch tips",
-            )
+            return "", f"git rev-list timed out after {budget}s reading the commit graph of {len(tips)} branch tips"
     if proc.returncode:
         detail = err.decode("utf-8", errors="replace").strip() or "no message"
-        return ReachabilityIndex.unavailable(
-            f"git rev-list failed reading the commit graph (exit {proc.returncode}): {detail}",
-        )
-    return _index_from_graph(out.decode("utf-8", errors="replace").splitlines(), tips)
+        return "", f"git rev-list failed reading the commit graph (exit {proc.returncode}): {detail}"
+    return out.decode("utf-8", errors="replace"), ""
 
 
 def _lower_bounds(

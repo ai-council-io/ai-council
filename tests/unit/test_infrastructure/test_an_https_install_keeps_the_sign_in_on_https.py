@@ -131,12 +131,18 @@ def test_a_machine_request_over_http_is_not_redirected(tmp_path: Path) -> None:
     assert not re.search(r"^\s*(return|rewrite)\b", outside, re.M), snippet
 
 
+def test_https_loads_after_the_shared_access_log_format(tmp_path: Path) -> None:
+    _run_entrypoint(tmp_path, with_pair=True, https_port="443")
+    [vhost] = (tmp_path / "conf.d").glob("*.conf")
+    assert vhost.name > "default.conf"
+
+
 def test_without_a_certificate_the_http_server_is_left_as_it_was(tmp_path: Path) -> None:
     """A stack that had TLS and no longer has it drops the redirect along with the HTTPS server."""
     _run_entrypoint(tmp_path, with_pair=True, https_port="443")
     _run_entrypoint(tmp_path, with_pair=False, https_port="443")
     assert "return" not in _what_the_http_server_reads(tmp_path)
-    assert not (tmp_path / "conf.d" / "ai-council-tls.conf").exists()
+    assert not list((tmp_path / "conf.d").glob("*.conf"))
 
 
 def test_a_port_that_is_not_a_number_stops_the_entrypoint(tmp_path: Path) -> None:

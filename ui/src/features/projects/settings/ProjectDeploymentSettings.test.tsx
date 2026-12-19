@@ -128,13 +128,18 @@ describe('ProjectDeploymentSettings', () => {
   })
 
   it('shows how the checks were established', () => {
-    // The same question as the recipe's: a command somebody RAN and one they read off a build
-    // file look identical in the box, and the end-of-turn checklist repeats whichever is there.
     setup([], {
       checks: ['tests pass — `./mvnw test`'],
       checksEvidence: 'ran it; 412 tests, 0 failures',
     })
     expect(screen.getByText(/412 tests/)).toBeInTheDocument()
+  })
+
+  it('distinguishes the project recipe from directory checks in the checkpoint', () => {
+    setup([])
+    expect(screen.getByText(/project.s reference checks/i)).toHaveTextContent(
+      'The completion checklist uses checks recorded for the changed directories',
+    )
   })
 
   it('shows no check provenance line when nothing is recorded', () => {

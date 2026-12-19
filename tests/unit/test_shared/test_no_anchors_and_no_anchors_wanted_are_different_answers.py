@@ -45,6 +45,10 @@ _PROSE = (
 
 
 class TestWhatTheGuessReadsOutOfProse:
+    @pytest.mark.parametrize("name", ["README.md", "CHANGES.rst", "Release-Notes.MD"])
+    def test_a_document_filename_keeps_its_case(self, name: str) -> None:
+        assert _literals("Project notes", f"See `{name}`.") == [f".*{name}.*"]
+
     def test_a_dotted_module_path_is_still_found(self) -> None:
         """The control. Without it, a change that stopped inferring ANYTHING would pass the
         URL test below and quietly remove the whole mechanism."""

@@ -46,7 +46,7 @@ export const SWEPT: Record<string, (s: PhoneSubjects) => string | null> = {
   '/projects/:id/review': (s) => `/projects/${s.project}/review`,
   '/projects/:id/quality': (s) => `/projects/${s.project}/quality`,
   '/projects/:id/compliance': (s) => `/projects/${s.project}/compliance`,
-  '/projects/:id/conventions': (s) => `/projects/${s.project}/conventions`,
+  '/projects/:id/conventions/:conventionSlug?': (s) => `/projects/${s.project}/conventions`,
   '/projects/:id/knowledge/:entryType?/:entryId?': (s) => `/projects/${s.project}/knowledge`,
   '/projects/:id/knowledge-review': (s) => `/projects/${s.project}/knowledge-review`,
   '/projects/:id/defects/:defectId?': (s) => `/projects/${s.project}/defects`,

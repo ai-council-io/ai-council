@@ -360,17 +360,17 @@ def test_the_answer_says_which_lines_it_actually_read() -> None:
     overlay = "p::overlay/branch/r/feat-x"
 
     unscoped = _branch_note(base, None)
-    assert unscoped == {"branch_scopes": [], "branch_scoped": False}
+    assert unscoped == {"branch_scopes": [], "branch_scoped": False, "branch_status": "base"}
 
     unknown_branch = _branch_note(base, [base])
-    assert unknown_branch == {"branch_scopes": [], "branch_scoped": False}, (
+    assert unknown_branch == {"branch_scopes": [], "branch_scoped": False, "branch_status": "unresolved"}, (
         "a branch the graph has never seen resolves to no overlay, and the "
         "answer must say so rather than look like a branch that was read and "
         "found empty"
     )
 
     read_one = _branch_note(base, [base, overlay])
-    assert read_one == {"branch_scopes": [overlay], "branch_scoped": True}
+    assert read_one == {"branch_scopes": [overlay], "branch_scoped": True, "branch_status": "overlay"}
 
     # A branch named without a repository binds to EVERY repository carrying it,
     # so the plural is the normal case on a multi-repo project, not an edge one.

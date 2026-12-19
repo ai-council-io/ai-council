@@ -57,6 +57,7 @@ reader's own predicate already decided it is seen.
 from __future__ import annotations
 
 from graph_service.domain import visibility
+from graph_service.domain.knowledge.project_scope import project_knowledge
 
 #: What follows an entry's address in the address of its HEAD's text (BR-4.6b-2b, ``revisions.head_text_address``):
 #: no node carries it.
@@ -153,7 +154,7 @@ def _winner_and_conflict(k: str) -> str:
 #: rival a conflict names is among them. ``[]`` where there is nothing to choose among: an entry without revisions, a
 #: scope that narrows nothing. Needs ``ReadScope.params()``.
 LINE_TEXTS = (
-    f"CASE WHEN k.revision_seq IS NULL OR $scope_kind <> '{visibility.SCOPE_LINES}' THEN [] "
+    f"CASE WHEN k.revision_seq IS NULL OR $scope_kind <> '{visibility.SCOPE_LINES}' OR {project_knowledge()} THEN [] "
     "ELSE COLLECT { "
     f"{_texts_seen('k')}{visibility.anchor_place('k')}{_ranked('k')}"
     "UNWIND range(0, size(ranked) - 1) AS i "
@@ -168,7 +169,7 @@ LINE_TEXTS = (
 
 def _selected_text(k: str) -> str:
     return (
-        f"CASE WHEN {k}.revision_seq IS NULL OR $scope_kind <> '{visibility.SCOPE_LINES}' "
+        f"CASE WHEN {k}.revision_seq IS NULL OR $scope_kind <> '{visibility.SCOPE_LINES}' OR {project_knowledge(k)} "
         f"THEN {_head_text(k)} "
         "ELSE COLLECT { "
         f"{_texts_seen(k)}{visibility.anchor_place(k)}{_ranked(k)}{_winner_and_conflict(k)}"
@@ -215,8 +216,8 @@ HEAD_BY_ADDRESS = (
 #: The reader's line sees the head of ``k`` — one of the entry's own anchors, by the one rule, as
 #: :data:`REVISION_SEEN_BY_ADDRESS` judges a revision: the head of an entry written on a branch is that branch's text.
 HEAD_SEEN_BY_ADDRESS = (
-    "EXISTS { MATCH (k)-[a:ANCHORED_IN]->(b:Branch) "
-    f"WHERE {visibility.ANCHOR_SEEN_BY_THE_READER} }}"
+    f"({project_knowledge()} OR EXISTS {{ MATCH (k)-[a:ANCHORED_IN]->(b:Branch) "
+    f"WHERE {visibility.ANCHOR_SEEN_BY_THE_READER} }})"
 )
 
 
@@ -228,7 +229,7 @@ HEAD_SEEN_BY_ADDRESS = (
 #: Read with :func:`chosen`, which falls back to the head: no property of the head is read for an entry without
 #: revisions (the head's map would read its body). Needs ``ReadScope.params()``.
 REVISED_TEXT = (
-    f"CASE WHEN k.revision_seq IS NULL OR $scope_kind <> '{visibility.SCOPE_LINES}' THEN null "
+    f"CASE WHEN k.revision_seq IS NULL OR $scope_kind <> '{visibility.SCOPE_LINES}' OR {project_knowledge()} THEN null "
     f"ELSE COLLECT {{ WITH k, {SELECTED_TEXT} AS sel "
     "OPTIONAL MATCH (gone:KnowledgeRevision)-[:REVISION_OF]->(k) WHERE sel.tombstone AND gone.fqn = sel.revision "
     "WITH sel, head([x IN [k] + [(kin:KnowledgeRevision)-[:REVISION_OF]->(k) "
@@ -279,7 +280,7 @@ def _some_text_seen(k: str) -> str:
     entry the reader did not select itself, where no ``scope.predicate`` of the reader's narrows it. A scope that
     narrows nothing sees every entry, anchored or not."""
     return (
-        f"($scope_kind = '{visibility.SCOPE_UNFILTERED}' "
+        f"($scope_kind = '{visibility.SCOPE_UNFILTERED}' OR {project_knowledge(k)} "
         f"OR EXISTS {{ MATCH ({k})-[a:ANCHORED_IN]->(b:Branch) WHERE {visibility.ANCHOR_SEEN_BY_THE_READER} }} "
         f"OR {_revision_seen(k)})"
     )
@@ -332,5 +333,5 @@ def text_seen(scope: visibility.ReadScope, *, deleted_too: bool = False) -> str:
     """
     if not scope.filtered:
         return "true"
-    seen = f"({scope.predicate} OR {_REVISION_SEEN})"
+    seen = f"({project_knowledge()} OR {scope.predicate} OR {_REVISION_SEEN})"
     return seen if deleted_too else f"{seen} AND {CHOICE_IS_LIVE}"

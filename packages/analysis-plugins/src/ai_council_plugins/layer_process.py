@@ -16,8 +16,6 @@ What this does NOT do, first:
   copy; only a REPLACEMENT that ``on_layer_complete`` returns travels back to the layers after it.
   (Checked 2026-10-23: the one in-place change the worker makes, ``stamp_analysed_heads`` on L9, is
   read by its store alone, and the store builds rows without touching the result.)
-- It does not cover the edit hook's per-file road (``analysis_worker.reanalyze``), which calls plugin
-  hooks in the worker's own interpreter, one file per call.
 - It does not cap how many layer processes compute at once: each run has its own, and they share the
   worker container's CPU limit (``AI_COUNCIL_ANALYSIS_WORKER_CPUS``, none by default). Before this
   module one interpreter capped a worker at about one core for every analysis it ran; now concurrent

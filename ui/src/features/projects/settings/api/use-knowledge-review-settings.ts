@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { ReviewQueueDiagnostics } from '@/features/knowledge-review/lib/queue-diagnostics'
 import type { SecondOpinionFacts } from '@/features/knowledge-review/lib/second-opinion'
 import { apiClient } from '@/lib/api-client'
 
@@ -73,6 +74,7 @@ export interface AgentWorkQueue {
   waiting_pairs?: number | null
   taken_today_code?: number | null
   taken_today_pairs?: number | null
+  diagnostics?: ReviewQueueDiagnostics | null
 }
 
 export interface KnowledgeReviewSettings {

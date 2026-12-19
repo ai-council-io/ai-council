@@ -329,6 +329,14 @@ async def stamp_unlinked_ticket_notes(repo: Neo4jRepository, project_id: str) ->
     return int(stamped[0].get("stamped") or 0) if stamped else 0
 
 
+async def stamp_ticket_history(repo: Neo4jRepository, project_id: str) -> tuple[int, int]:
+    """Restore ticket provenance and return the counts of linked and unlinked notes stamped."""
+    rows = await repo.query(_STAMP_PROVENANCE_CYPHER, pid=project_id, source=SOURCE_DISTILL)
+    linked = int(rows[0].get("stamped") or 0) if rows else 0
+    unlinked = await stamp_unlinked_ticket_notes(repo, project_id)
+    return linked, unlinked
+
+
 async def prune_contradictory_distill_links(
     repo: Neo4jRepository, project_id: str,
 ) -> list[dict[str, str]]:
@@ -453,11 +461,7 @@ async def reconcile_ticket_mentions(
     )
     removed = int(prune_rows[0].get("removed") or 0) if prune_rows else 0
 
-    stamp_rows = await repo.query(
-        _STAMP_PROVENANCE_CYPHER, pid=project_id, source=SOURCE_DISTILL,
-    )
-    stamped = int(stamp_rows[0].get("stamped") or 0) if stamp_rows else 0
-    unlinked = await stamp_unlinked_ticket_notes(repo, project_id)
+    stamped, unlinked = await stamp_ticket_history(repo, project_id)
 
     count_rows = await repo.query(_COUNT_MENTIONS_CYPHER, pid=project_id)
     edges = int(count_rows[0].get("edges") or 0) if count_rows else 0

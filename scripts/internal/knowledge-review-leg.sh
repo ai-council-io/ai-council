@@ -922,16 +922,13 @@ _kr_journal() {
     2>/dev/null || echo ""
 }
 
-# `_kr_pair_closed_unasked` — how the pair task «B replaces A» ended, when the queue closed it at its
-# lease because review had already set an entry of it aside (R-KR-49, `KR_CAUSE_DISMISSED`): its
-# request, cause and when; nothing when it was answered, still stands, or ended any other way. On the
-# right product that happens when A's own code task (old base) is answered "outdated" before the pair is
-# leased — the hourly sweep inside the leg's quiet window and a dispatch tick decide that order, not the
-# leg (`knowledge/note/c6b2e892f3914de08dccebfeaa6c30cf`). Prints "" when the store cannot be read.
-_kr_pair_closed_unasked() {
+# `_kr_pair_progress` — the state of «B replaces A» on main while the journal has no answer.
+# An unfinished request or an answer that has yet to reach the journal gives its status.
+# The R-KR-49 closure gives the request, time and cause. An unreadable or unrelated row gives nothing.
+_kr_pair_progress() {
   # The separator goes in through a variable: a bare `~` as the replacement of `${row// ~ /~}` is
   # tilde-expanded to $HOME by bash, and no field would ever match.
-  local rows="" row="" other="" fqn="" state="" at="" cause="" sep=$'\x1f'
+  local rows="" row="" other="" fqn="" state="" at="" cause="" progress="" sep=$'\x1f'
   rows=$(_kr_store_text "$_KR_PAIR_TASKS_OF" "$KR_B")
   case "$rows" in
     none|error:*|"no neo4j container"*) return 0 ;;
@@ -940,13 +937,21 @@ _kr_pair_closed_unasked() {
     row="${rows%% | *}"
     row="${row#\"}"; row="${row%\"}"
     IFS="$sep" read -r other fqn state at cause <<<"${row// ~ /$sep}"
-    if [ "$other" = "$KR_A" ] && [ "$state" = "obsolete" ] && [ "$cause" = "$KR_CAUSE_DISMISSED" ]; then
-      printf 'the pair task %s was closed at its lease at %s, not asked: %s' "$fqn" "$at" "$cause"
-      return 0
+    if [ "$other" = "$KR_A" ]; then
+      case "$state" in
+        pending|leased|answered) progress="$state" ;;
+        obsolete)
+          if [ "$cause" = "$KR_CAUSE_DISMISSED" ]; then
+            printf 'the pair task %s was closed at its lease at %s, not asked: %s' "$fqn" "$at" "$cause"
+            return 0
+          fi
+          ;;
+      esac
     fi
-    [ "$rows" != "$row" ] && [ "${rows#* | }" != "$rows" ] || break
+    [ "${rows#* | }" != "$rows" ] || break
     rows="${rows#* | }"
   done
+  printf '%s' "$progress"
   return 0
 }
 
@@ -1537,6 +1542,7 @@ RETURN coalesce(r.status, "?") + " raised " + coalesce(toString(r.raised_at), "?
 _KR_PAIR_TASKS_OF='// claim-reviews:pair-tasks-of
 MATCH (r:ClaimReviewRequest)
 WHERE r.project_id = $pid AND r.entry_fqn = $entry AND r.task = "pair"
+  AND r.line_fqn ENDS WITH "/main"
 WITH r ORDER BY r.raised_at, r.fqn
 RETURN coalesce(r.other_entry_fqn, "") + " ~ " + r.fqn + " ~ " + coalesce(r.status, "?") + " ~ "
        + coalesce(toString(coalesce(r.obsoleted_at, r.answered_at, r.raised_at)), "?") + " ~ "
@@ -2486,7 +2492,7 @@ _kr_pair_half() {
   local quiet="${SMOKE_KNOWLEDGE_REVIEW_QUIET:-$(( KR_QUIET_WINDOW_S + 15 ))}" budget="${SMOKE_KNOWLEDGE_REVIEW_BUDGET:-1500}"
   local poll="${SMOKE_KNOWLEDGE_REVIEW_POLL:-10}" due=0 now=0 said="" deadline=0 row=""
   local state="" answer="" context="" claim_a=""
-  local claim_b="" verdict="" missing="" tier="" closed=""
+  local claim_b="" verdict="" missing="" tier="" pair_progress="" closed=""
   local -a rows=()
 
   # Before the quiet window passes, while no review of U can be due: see `_kr_other_line_reader`.
@@ -2572,9 +2578,18 @@ _kr_pair_half() {
 
   # KR-65: a review asks each task of the tier its kind names — a pair of the SHORT CALL, one model with
   # no tools over the two texts, and nothing after it. So the pair's verdict must say "short". A pair
-  # the queue closed at its lease has no verdict to say anything (`_kr_pair_closed_unasked`).
-  tier=$(_kr_first_tier main "$KR_B" pair)
-  [ "$tier" != "(no row)" ] || closed=$(_kr_pair_closed_unasked)
+  # the queue closed at its lease has no verdict. A's code answer can arrive before that closure.
+  while :; do
+    tier=$(_kr_first_tier main "$KR_B" pair)
+    [ "$tier" = "(no row)" ] || break
+    pair_progress=$(_kr_pair_progress)
+    case "$pair_progress" in
+      pending|leased|answered) ;;
+      *) closed="$pair_progress"; break ;;
+    esac
+    [ "$(date +%s)" -lt "$deadline" ] || break
+    sleep "$poll"
+  done
   [ -z "$closed" ] || tier="(closed)"
   case "$tier" in
     short)
@@ -2587,7 +2602,7 @@ _kr_pair_half() {
       ;;
     "(no row)")
       _kr_fail "knowledge-review[short-call-answered]" \
-        "no answer to a pair task about B is on either road — no journal row names a relation for B and no pair proposal waits, so the tier could not be read at all (not the same as a verdict that names none)"
+        "no journal row names a relation for B, so the tier could not be read (pair request state: ${pair_progress:-unobserved})"
       ;;
     "(silent)")
       _kr_fail "knowledge-review[short-call-answered]" \

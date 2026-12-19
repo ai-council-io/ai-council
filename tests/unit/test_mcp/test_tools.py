@@ -483,7 +483,8 @@ async def test_grep_code_surfaces_invalid_regex_as_readable_error() -> None:
 
 
 @pytest.mark.asyncio()
-async def test_find_usages() -> None:
+@pytest.mark.parametrize("include_tests", [False, True])
+async def test_find_usages(include_tests: bool) -> None:
     from mcp_server.tools.graph import find_usages
 
     with _patch_client("graph", find_usages={
@@ -491,19 +492,18 @@ async def test_find_usages() -> None:
         "usages": [
             {"fqn": "pkg.Handler", "name": "Handler", "node_type": "Class",
              "edge_type": "IMPORTS", "file_path": "src/handler.py", "start_line": 3},
-            {"fqn": "tests.unit.test_handler.TestHandler", "name": "TestHandler",
-             "node_type": "Class", "edge_type": "IMPORTS",
-             "file_path": "tests/test_handler.py", "start_line": 10},
         ],
-        "total": 2,
-    }):
-        result = await find_usages("pkg.MyClass", PROJECT_NAME)
+        "total": 4,
+    }) as gateway:
+        result = await find_usages("pkg.MyClass", PROJECT_NAME, limit=1, include_tests=include_tests)
+    gateway.find_usages.assert_awaited_once_with(
+        PROJECT_ID, "pkg.MyClass", limit=1, exclude_tests=not include_tests,
+    )
     assert '<usages target="pkg.MyClass"' in result
-    assert 'total="1"' in result  # test usage filtered
+    assert 'total="4"' in result
     assert 'name="Handler"' in result
     assert 'type="IMPORTS"' in result
     assert 'path="src/handler.py"' in result
-    assert "TestHandler" not in result
 
 
 # --- Project resolution ---

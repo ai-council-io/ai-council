@@ -23,6 +23,9 @@ import "ai_council/common/v1/types.proto";
 // in ``forge_service.adapter`` so the servicer translation layer stays
 // thin.
 service ForgeService {
+  // Platform administrators only. DNS and outbound policy, without HTTP or credentials.
+  rpc CheckForgeDestinations(CheckForgeDestinationsRequest) returns (CheckForgeDestinationsResponse);
+
   // --- OAuth flow ---
 
   // Begin an OAuth connection for ``user_id`` against ``provider``.
@@ -824,4 +827,21 @@ message ListAppInstallationsResponse {
   // False when GitHub holds more installations than one read takes: the list is
   // then the first part of them, and a reader says so rather than "all of them".
   bool complete = 2;
+}
+
+message CheckForgeDestinationsRequest {}
+
+message ForgeDestinationCheck {
+  string provider = 1;
+  string role = 2;
+  string host = 3;
+  string verdict = 4;
+  string refused_ip = 5;
+}
+
+message CheckForgeDestinationsResponse {
+  string checked_at = 1;
+  bool complete = 2;
+  repeated string issues = 3;
+  repeated ForgeDestinationCheck checks = 4;
 }

@@ -21,6 +21,7 @@ from forge_service.crypto import TokenCipher
 from forge_service.errors import ForgeReauthRequiredError
 from forge_service.pasted_token import PastedTokenProvider
 from forge_service.refreshing_token import TokenStore
+from forge_service.token_auth import BearerRefreshAuth
 
 _CIPHER = TokenCipher([Fernet.generate_key()])
 
@@ -73,8 +74,18 @@ class TestPastedTokenProvider:
         assert (push.token, push.expires_at) == ("pasted", None)
 
     async def test_a_refusal_by_the_forge_asks_for_a_new_token(self) -> None:
-        with pytest.raises(ForgeReauthRequiredError, match="paste a new one"):
-            await _provider(_State()).refresh_access_token()
+        provider = _provider(_State())
+        requests: list[httpx.Request] = []
+
+        def refuse(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(401)
+
+        async with httpx.AsyncClient(auth=BearerRefreshAuth(provider), transport=httpx.MockTransport(refuse)) as client:
+            with pytest.raises(ForgeReauthRequiredError, match="paste a new one"):
+                await client.get(provider.base_url + "/projects")
+        (request,) = requests
+        assert request.headers["Authorization"] == "Bearer pasted"
 
     async def test_a_passed_expiry_asks_for_a_new_token_without_asking_the_forge(self) -> None:
         state = _State(expires=datetime.now(UTC) - timedelta(days=1))

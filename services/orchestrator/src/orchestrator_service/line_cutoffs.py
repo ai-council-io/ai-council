@@ -17,7 +17,7 @@ last merge write of the repository, so a merge found in the same pass is asked a
 
 What it does NOT do:
 - It never answers on a guess. A merge-base a shallow clone cannot vouch for (none found, or a commit whose
-  parents the clone does not hold) is recorded as UNKNOWN with the reason, and asked again when a tip moves.
+  parents the clone does not hold) is recorded as UNKNOWN with the reason, and asked again in later sweeps.
   It does not deepen the clone: the sweep's clone is shared, and a fetch inside the sweep's activity is the
   shape of ADR-115's incident.
 - It looks at the line's current epoch only: an observation of a history a force-push ended is never a fork.
@@ -27,7 +27,7 @@ What it does NOT do:
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from ai_council_proto.ai_council.graph.v1 import (
@@ -38,7 +38,9 @@ from ai_council_proto.ai_council.graph.v1 import (
     RecordLineCutoffsRequest,
     RecordLineCutoffsResponse,
 )
+from ai_council_shared.branch_vocabulary import SHALLOW_HISTORY_REASON
 from ai_council_shared.git_branches.ancestry import ANCESTRY_UNKNOWN
+from ai_council_shared.git_branches.reachability import shallow_boundaries
 from ai_council_shared.git_branches.runner import run_git
 
 from orchestrator_service.anchor_placement import Found, first_holding, holds
@@ -82,20 +84,25 @@ async def line_fork(repo_dir: Path, branch_tip: str, line_tip: str, *, shallow: 
     answer: an older common ancestor may hide behind it. A root commit reads the same way there, and is refused
     with it — the conservative side.
     """
+    boundaries = await shallow_boundaries(repo_dir) if shallow else frozenset()
+    return await _line_fork(repo_dir, branch_tip, line_tip, boundaries)
+
+
+async def _line_fork(repo_dir: Path, branch_tip: str, line_tip: str, boundaries: frozenset[str]) -> LineFork:
     rc, stdout, stderr = await run_git(repo_dir, "merge-base", branch_tip, line_tip)
     sha = stdout.strip() if rc == 0 else ""
     if not sha:
-        if shallow:
-            return LineFork(reason=f"the clone is too shallow to find where {branch_tip[:12]} left {line_tip[:12]}")
+        if boundaries:
+            return LineFork(reason=(
+                f"{SHALLOW_HISTORY_REASON} git could not find where {branch_tip[:12]} left {line_tip[:12]}"
+            ))
         return LineFork(reason=(
             f"{branch_tip[:12]} and {line_tip[:12]} share no history: {stderr or 'git found no merge base'}"
         ))
-    if shallow:
-        rc, stdout, _ = await run_git(repo_dir, "rev-list", "--parents", "-n", "1", sha)
-        if rc != 0 or len(stdout.split()) < 2:  # noqa: PLR2004 — the commit itself, then at least one parent
-            return LineFork(reason=(
-                f"the merge base {sha[:12]} is a boundary of the shallow clone, so an older fork may hide behind it"
-            ))
+    if boundaries and sha not in (branch_tip, line_tip):
+        rc, walked, _ = await run_git(repo_dir, "rev-list", branch_tip, line_tip, f"^{sha}")
+        if rc or sha in boundaries or not boundaries.isdisjoint(walked.splitlines()):
+            return LineFork(reason=f"{SHALLOW_HISTORY_REASON} git could not confirm the merge base {sha[:12]}")
     return LineFork(sha=sha)
 
 
@@ -105,6 +112,7 @@ class _Pass:
 
     clone: Clone
     journals: dict[str, LineJournal]
+    boundaries: frozenset[str] = frozenset()
     left: int = CUTOFF_QUESTIONS_PER_PASS
     forks: list[ForkAnswer] = field(default_factory=list)
     merges: list[MergeAnswer] = field(default_factory=list)
@@ -137,10 +145,12 @@ class _Pass:
             return
         self.left -= 1
         self.clone.beat(f"line cutoffs: where {question.branch} left {question.line}")
-        fork = await line_fork(self.clone.repo_dir, question.branch_tip, journal.tip_sha, shallow=self.clone.shallow)
+        fork = await _line_fork(self.clone.repo_dir, question.branch_tip, journal.tip_sha, self.boundaries)
         found, reason = (Found(decided=False), fork.reason) if not fork.sha else await self.first_holding(
             question.line, fork.sha,
         )
+        if self.clone.shallow and fork.sha and not found.decided and reason:
+            reason = f"{SHALLOW_HISTORY_REASON} {reason}"
         if not found.seq and not reason:
             self.deferred += 1
             return
@@ -211,8 +221,12 @@ async def settle_line_cutoffs(
     where = repo.name or "."
     try:
         listing = await stub.list_line_cutoffs(ListLineCutoffsRequest(project_id=project_id, repo_id=repo.repo_id))
-        work = _Pass(clone, {journal.line: journal for journal in listing.journals})
+        boundaries = await shallow_boundaries(clone.repo_dir)
+        work = _Pass(replace(clone, shallow=bool(boundaries)), {j.line: j for j in listing.journals}, boundaries)
         await work.answer(listing)
+        if boundaries != await shallow_boundaries(clone.repo_dir):
+            result.errors.append(f"{where}: clone depth changed while finding line cutoffs")
+            return
         taken = await work.send(stub, project_id, repo.repo_id)
     except Exception as exc:  # noqa: BLE001 — the cutoffs must not cost the branch write
         result.errors.append(f"{where}: where branches left their lines was not recorded: {exc}")

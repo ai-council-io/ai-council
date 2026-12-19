@@ -93,12 +93,12 @@ export default function ProjectDangerSettings() {
       {isAdmin && <ProjectDangerZone project={project} />}
 
       <Dialog open={clearOpen} onOpenChange={setClearOpen}>
-        <DialogContent>
+        <DialogContent restoreOpenerFocus>
           <DialogHeader>
             <DialogTitle>Clear project data</DialogTitle>
             <DialogDescription>
               This removes the graph and search the analysis built for{' '}
-              <strong>{project.name}</strong>. Knowledge, conventions, review verdicts and
+              <strong className="wrap-anywhere">{project.name}</strong>. Knowledge, conventions, review verdicts and
               repositories stay. It runs in the background; this page shows what it removed and
               kept when it finishes. Re-analyze to rebuild.
             </DialogDescription>

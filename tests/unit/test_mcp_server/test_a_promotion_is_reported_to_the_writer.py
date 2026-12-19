@@ -21,77 +21,69 @@ REPO = Path(__file__).resolve().parents[3]
 RENDERER = REPO / "services/mcp-server/src/mcp_server/tools/knowledge_tool.py"
 
 
-#: The SHAPES a producer may use to report a promotion, declared rather than counted.
-#: There are two because AF-111 added a second promoting path (`update_knowledge`), and it
-#: returns a dict literal rather than mutating a `result` name — so a walk that knew only the
-#: first shape would have reported the second as "no producer" and passed. Declaring the
-#: number is what makes a third shape a RED test instead of a silent gap: the same discipline
-#: the poison-shape registry uses one file over.
-PROMOTION_REPORT_SHAPES = ("result[key] = … under `if promoted:`",
-                           "**({key: …} if promoted else {}) in a returned literal")
+#: The SHAPES a producer uses to report a promotion, and how many sites each has today.
+#: Declared rather than counted: an undeclared shape reads as "no producer" and passes.
+PROMOTION_REPORT_SHAPES = {"row-spread-promoted": 2, "conditional-record-get": 1}
 
 
-def _promotion_keys_the_producer_sets() -> tuple[set[str], int]:
-    """Every key a promoting branch reports, and how many SITES report one.
+def _promotion_keys_the_producer_sets() -> tuple[set[str], dict[str, int]]:
+    """Every key a promoting branch reports, and how many sites report it per shape.
 
     Read from the producer's AST, not from a list here: a test that spelled the key out
     would be written by whoever chose the key, so it agrees with them by construction and
     cannot catch a rename on either side.
 
-    The site count is returned so the caller can assert the walk still sees BOTH producers.
-    Without it, a walk that silently stopped matching one of them would look exactly like a
-    codebase with one promoting path — the shape of failure this whole file is about.
+    The site counts are returned so the caller can assert the walk still sees every
+    producer. Without it, a walk that silently stopped matching one of them would look
+    exactly like a codebase with one promoting path — the shape of failure this file is about.
     """
     from tests.knowledge_modules import knowledge_tree
 
     tree = knowledge_tree()
     keys: set[str] = set()
-    sites = 0
+    shapes: dict[str, int] = {}
 
-    def _guarded_by_promoted(test: ast.expr) -> bool:
-        # `promoted`, or `<record>.promoted` once a path carries its outcome in a record (RF-2.7).
-        return (isinstance(test, ast.Name) and test.id == "promoted") or (
-            isinstance(test, ast.Attribute) and test.attr == "promoted"
+    def _is_promoted(expr: ast.expr) -> bool:
+        return (isinstance(expr, ast.Name) and expr.id == "promoted") or (
+            isinstance(expr, ast.Attribute) and expr.attr == "promoted"
         )
 
     for node in ast.walk(tree):
-        # Shape 1: `if promoted: result["x"] = ...`
-        if isinstance(node, ast.If) and _guarded_by_promoted(node.test):
+        # Shape 1: `{**row, "key": promoted}` in a returned literal.
+        if isinstance(node, ast.Dict):
             found = False
-            for stmt in ast.walk(node):
-                if not isinstance(stmt, ast.Assign):
-                    continue
-                for target in stmt.targets:
-                    if (
-                        isinstance(target, ast.Subscript)
-                        and isinstance(target.value, ast.Name)
-                        and target.value.id == "result"
-                        and isinstance(target.slice, ast.Constant)
-                        and isinstance(target.slice.value, str)
-                    ):
-                        keys.add(target.slice.value)
-                        found = True
-            sites += 1 if found else 0
-        # Shape 2: `**({"x": ...} if promoted else {})` inside a returned dict literal
-        if isinstance(node, ast.IfExp) and _guarded_by_promoted(node.test):
-            body = node.body
-            if isinstance(body, ast.Dict):
+            for key, value in zip(node.keys, node.values, strict=False):
+                if isinstance(key, ast.Constant) and isinstance(key.value, str) and _is_promoted(value):
+                    keys.add(key.value)
+                    found = True
+            if found:
+                shapes["row-spread-promoted"] = shapes.get("row-spread-promoted", 0) + 1
+        # Shape 2: `**({"key": ...} if <record>.get("key") else {})`.
+        if isinstance(node, ast.IfExp) and isinstance(node.body, ast.Dict):
+            test = node.test
+            if isinstance(test, ast.Call) and isinstance(test.func, ast.Attribute) and test.func.attr == "get":
+                asked = {a.value for a in test.args if isinstance(a, ast.Constant) and isinstance(a.value, str)}
                 found = False
-                for key in body.keys:
-                    if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                for key, value in zip(node.body.keys, node.body.values, strict=False):
+                    if (
+                        isinstance(key, ast.Constant) and isinstance(key.value, str)
+                        and key.value in asked
+                        and isinstance(value, ast.Constant) and value.value is True
+                    ):
                         keys.add(key.value)
                         found = True
-                sites += 1 if found else 0
-    return keys, sites
+                if found:
+                    shapes["conditional-record-get"] = shapes.get("conditional-record-get", 0) + 1
+    return keys, shapes
 
 
 def test_the_renderer_reads_every_key_the_promotion_branch_sets() -> None:
-    keys, sites = _promotion_keys_the_producer_sets()
-    assert sites == len(PROMOTION_REPORT_SHAPES), (
-        f"the walk found {sites} promoting site(s) and this file declares "
-        f"{len(PROMOTION_REPORT_SHAPES)}: {PROMOTION_REPORT_SHAPES}. Either a path stopped "
-        f"reporting its promotion, or one was written in a shape nobody declared — and an "
-        f"undeclared shape reads as 'no producer', which passes."
+    keys, shapes = _promotion_keys_the_producer_sets()
+    assert shapes == PROMOTION_REPORT_SHAPES, (
+        f"the walk found promoting sites {shapes} and this file declares "
+        f"{PROMOTION_REPORT_SHAPES}. Either a path stopped reporting its promotion, or one "
+        f"was written in a shape nobody declared — and an undeclared shape reads as 'no "
+        f"producer', which passes."
     )
     assert keys, (
         "no `result[...] = ...` found under `if promoted:` in graph-service — either the "

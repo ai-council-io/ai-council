@@ -16,7 +16,7 @@
 
 use std::path::Path;
 
-use super::kb_gate::{dirs, or, Call, KB_TOOLS};
+use super::kb_gate::{current_window, or, Call, KB_TOOLS};
 use crate::event::ToolKind;
 use crate::project::Project;
 use crate::{bash_reads, exclude, plan_work, window, written};
@@ -65,12 +65,12 @@ pub(super) fn touched(call: &Call) -> Option<Touched> {
 }
 
 fn shell(call: &Call, command: &str, root: &str) -> Option<Touched> {
-    let Some(read) = bash_reads::reads(command, &call.project_dir) else {
+    let from = shell_directory(call, command);
+    let Some(read) = bash_reads::reads_from(command, root, &from) else {
         call.log
             .step("Bash reads nothing inside the project — allow");
         return None;
     };
-    let from = shell_directory(call, command);
     // As `$(…)` hands the lines over: an operand with a line break is two lines, the last ones gone.
     let joined = read.join("\n");
     for line in joined.trim_end_matches('\n').split('\n') {
@@ -168,12 +168,16 @@ pub(super) fn territory_of(path: &str) -> String {
 
 /// `hook_kb_marker_in WINDOW PROJECT [TERRITORY]`.
 pub(super) fn marker(window: &Path, project_id: &str, territory: &str) -> std::path::PathBuf {
+    window.join(marker_name(project_id, territory))
+}
+
+pub(super) fn marker_name(project_id: &str, territory: &str) -> String {
     let suffix = if territory.is_empty() {
         String::new()
     } else {
         format!("-{}", territory.replace('/', "_"))
     };
-    window.join(format!("kb-ok-{project_id}{suffix}"))
+    format!("kb-ok-{project_id}{suffix}")
 }
 
 /// Step 4; `None` when the place is open (the call is let through, and logged).
@@ -215,7 +219,7 @@ fn territory(call: &Call, gated_file: &str) -> String {
 
 /// The marker of this window and territory.
 fn marked(call: &Call, project: &Project, place: &Place) -> bool {
-    let (_, window) = dirs(call, place);
+    let window = current_window(call, place);
     let opened = window.is_some_and(|w| marker(&w, &project.id, &place.territory).is_file());
     !call.event.session_id.is_empty() && opened
 }

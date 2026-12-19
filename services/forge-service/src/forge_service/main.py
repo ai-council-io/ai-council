@@ -70,6 +70,8 @@ async def _serve_grpc(deps: ForgeServiceDeps) -> None:
 
 async def main() -> None:
     setup_tracing(settings)
+    # HTTPcore debug traces can include proxy headers and request details.
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
     logger.info(
         "Starting %s: gRPC=%d, HTTP=%d",
         settings.service_name,

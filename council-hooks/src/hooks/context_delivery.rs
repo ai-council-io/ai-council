@@ -319,7 +319,13 @@ fn park(
     outcome: &mut Outcome,
 ) -> bool {
     let queue = reader.agent_dir.join("pending-delivery");
-    if !ledger::park(&queue, &reader.item, rendered.message(), rendered) {
+    if !ledger::park(
+        &queue,
+        &reader.item,
+        rendered.message(),
+        rendered,
+        reader.gate_marker.as_deref(),
+    ) {
         call.log
             .step("could not queue context — printing inline, the client may evict the tail");
         return false;

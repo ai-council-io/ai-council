@@ -10,6 +10,8 @@ they do not require ``provider`` to be a forge; the forge-credential RPCs do.
 from __future__ import annotations
 
 import json
+import re
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -32,6 +34,8 @@ from ai_council_proto.ai_council.state.v1 import (
     GetForgeCredentialResponse,
     GetUserOAuthTokenRequest,
     GetUserOAuthTokenResponse,
+    ListForgeDestinationsRequest,
+    ListForgeDestinationsResponse,
     ListForgeInstallationsRequest,
     ListForgeInstallationsResponse,
     UpsertForgeCredentialRequest,
@@ -52,7 +56,7 @@ from ai_council_proto.ai_council.state.v1 import (
 from ai_council_proto.ai_council.state.v1 import UserOAuthToken as ProtoUserOAuthToken
 from ai_council_shared.forge_providers import FORGE_PROVIDER_KEYS, AuthMethod, forge_provider
 
-from state_service.connection_storage import StoredToken
+from state_service.connection_storage import ForgeConnectionChangedError, StoredToken
 from state_service.crypto import SystemConfigCipher
 from state_service.models import (
     ForgeInstallation,
@@ -126,6 +130,12 @@ class ConnectionRpcs:
     _repo: StateRepository
     _system_config_cipher: SystemConfigCipher | None
 
+    async def list_forge_destinations(
+        self, _request: ListForgeDestinationsRequest,
+    ) -> AsyncIterator[ListForgeDestinationsResponse]:
+        async for page in self._repo.forge_destination_pages():
+            yield page
+
     async def get_user_o_auth_token(
         self,
         get_user_o_auth_token_request: GetUserOAuthTokenRequest,
@@ -133,7 +143,7 @@ class ConnectionRpcs:
         """Fetch the encrypted token row for (user_id, provider)."""
         req = get_user_o_auth_token_request
         _require_user_id_and_provider(req.user_id, req.provider)
-        row = await self._repo.get_user_oauth_token(req.user_id, req.provider)
+        row = await self._repo.get_user_oauth_token(req.user_id, req.provider, req.expected_forge_revision)
         if row is None:
             return GetUserOAuthTokenResponse(found=False)
         return GetUserOAuthTokenResponse(
@@ -147,9 +157,16 @@ class ConnectionRpcs:
         """Insert or update the sealed token row; an empty account keeps the stored one."""
         req = upsert_user_o_auth_token_request
         _require_user_id_and_provider(req.user_id, req.provider)
-        row = await self._repo.upsert_user_oauth_token(
-            user_id=req.user_id, provider=req.provider, token=_stored_token(req),
-        )
+        token = _stored_token(req)
+        if (req.provider in FORGE_PROVIDER_KEYS and AuthMethod.OAUTH_APP in forge_provider(req.provider).auth_methods
+                and (not token.expected_revision or not token.forge_binding)):
+            raise _invalid("OAuth exchange requires a current forge application")
+        try:
+            row = await self._repo.upsert_user_oauth_token(user_id=req.user_id, provider=req.provider, token=token)
+        except ForgeConnectionChangedError as exc:
+            raise grpclib.GRPCError(
+                grpclib.Status.FAILED_PRECONDITION, "Forge connection changed — reconnect",
+            ) from exc
         return UpsertUserOAuthTokenResponse(token=_oauth_token_to_proto(row))
 
     async def delete_user_o_auth_token(
@@ -433,8 +450,8 @@ def _require_token_connection(req: UpsertForgeTokenConnectionRequest) -> None:
             f"(it is connected by: {', '.join(sorted(methods))})",
         )
     _require_instance(req.provider, req.base_url, "token")
-    if not req.access_token_enc:
-        raise _invalid("access_token_enc is required")
+    if not req.forge_binding:
+        raise _invalid("forge_binding is required")
 
 
 def _stored_token(
@@ -445,7 +462,12 @@ def _stored_token(
     expires_at = None
     if req.expires_at and req.expires_at.seconds > 0:
         expires_at = datetime.fromtimestamp(req.expires_at.seconds, tz=UTC)
+    if req.forge_binding and not re.fullmatch("[0-9a-f]{64}", req.forge_binding):
+        raise _invalid("Invalid forge_binding")
     return StoredToken(
+        forge_binding=req.forge_binding,
+        expected_revision=getattr(req, "expected_forge_revision", ""),
+        expected_access_token_enc=getattr(req, "expected_access_token_enc", b""),
         access_token_enc=req.access_token_enc,
         # Protobuf bytes default to b"" — empty is "no refresh token", not a zero-length
         # ciphertext. A token-connection request carries none at all.
@@ -480,7 +502,7 @@ def _oauth_token_to_proto(row: UserOAuthToken) -> ProtoUserOAuthToken:
         created_at=_timestamp(row.created_at),
         updated_at=_timestamp(row.updated_at),
         account_username=row.account_username or "",
-        token_login=row.token_login or "",
+        token_login=row.token_login or "", forge_binding=row.forge_binding or "",
     )
 
 
@@ -497,7 +519,7 @@ def _forge_credential_to_proto(row: ForgeCredential) -> ForgeCredentialEntry:
         has_secret=bool(row.client_secret_enc),
         updated_at=Timestamp(seconds=int(row.updated_at.timestamp())),
         base_url=row.base_url or "",
-        auth_method=row.auth_method,
+        auth_method=row.auth_method, forge_revision=row.forge_revision or "",
     )
 
 

@@ -27,6 +27,7 @@ from tests.size_ratchet import (
     limits,
     load_baseline,
     measure,
+    save_baseline,
     tighten,
 )
 
@@ -202,6 +203,31 @@ class TestTheRatchetOnFiles:
         assert _names(judge(measure(repo), joined, limits())) == ["long_one"], "the grown function stays red"
         with pytest.raises(SystemExit, match="already records File"):
             initial_kind(measure(repo), limits(), joined, "File")
+
+
+def test_tighten_moves_a_record_to_the_paid_baseline(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    open_path = repo / "tests" / BASELINE.name
+    paid_path = repo / "ee" / BASELINE.name
+    monkeypatch.setattr(size_ratchet, "BASELINE", open_path)
+    monkeypatch.setattr(size_ratchet, "PAID_BASELINE", paid_path)
+    lim = limits()
+    before = initial(measure(repo), lim)
+    save_baseline(before)
+    assert load_baseline(open_path) == before
+    assert not paid_path.exists()
+
+    paid_path.parent.mkdir()
+    _git(repo, "mv", "pkg/work.py", "ee/work.py")
+    current = measure(repo)
+    assert not judge(current, load_baseline(), lim)
+    save_baseline(tighten(current, load_baseline(), lim))
+
+    assert load_baseline(open_path) == {}
+    paid = load_baseline(paid_path)
+    assert len(paid) == 1 and next(iter(paid)).startswith("ee:")
+    assert list(paid.values()) == list(before.values())
+    assert load_baseline() == paid
+    assert not judge(current, load_baseline(), lim)
 
 
 class TestTheRepository:

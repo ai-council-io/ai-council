@@ -20,10 +20,9 @@ describe('layoutPresets', () => {
     expect(layoutPresets.circle.name).toBe('circle')
   })
 
-  it('all layouts have animation enabled', () => {
-    for (const layout of Object.values(layoutPresets)) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      expect((layout as any).animate).toBe(true)
-    }
+  it('animates the final force positions and keeps the motion in the other layouts', () => {
+    expect(layoutPresets.force).toHaveProperty('animate', 'end')
+    expect(layoutPresets.hierarchical).toHaveProperty('animate', true)
+    expect(layoutPresets.circle).toHaveProperty('animate', true)
   })
 })

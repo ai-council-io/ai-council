@@ -20,6 +20,8 @@ from ai_council_plugins.l0_stack.guides.loader import (
 )
 from ai_council_plugins.l0_stack.registry import DETECTOR_BY_NAME, DETECTORS
 
+from tests.scale_profile import HEADROOM, L0_MANIFESTS_PER_FORMAT_LARGEST
+
 # ---------------------------------------------------------------------------
 # Helper
 # ---------------------------------------------------------------------------
@@ -32,6 +34,56 @@ def _make_project(tmp_path: Path, files: dict[str, str]) -> Path:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content)
     return tmp_path
+
+
+def test_cargo_package_version_takes_precedence_over_dependency_requirements(tmp_path: Path):
+    project = _make_project(tmp_path, {
+        "benches/Cargo.toml": '[dependencies]\ntokio = { version = "1.5.0", path = "../tokio" }\n',
+        "tokio/Cargo.toml": '[package]\nname = "tokio"\nversion = "1.54.1"\n',
+        "tokio-util/Cargo.toml": '[dependencies]\ntokio = "1.51.0"\n',
+    })
+    result = detect_technology_stack(project, "proj1")
+    tokio = next(node.properties for node in result.nodes if node.properties["name"] == "tokio")
+    assert tokio["version"] == "1.54.1"
+    evidence = json.loads(tokio["evidence"])
+    assert evidence["version_kind"] == "package_version"
+    assert evidence["path"] == "tokio/Cargo.toml"
+
+
+def test_conflicting_manifest_requirements_have_no_single_version(tmp_path: Path):
+    project = _make_project(tmp_path, {
+        "a/package.json": json.dumps({"dependencies": {"react": "^18.2.0"}}),
+        "b/package.json": json.dumps({"devDependencies": {"react": "~18.2.0"}}),
+        "a/composer.json": json.dumps({"require": {"laravel/framework": "^10.0"}}),
+        "b/composer.json": json.dumps({"require": {"laravel/framework": "^12.0"}}),
+    })
+    result = detect_technology_stack(project, "proj1")
+    items = {node.properties["name"]: node.properties for node in result.nodes}
+    for name, manifest, first, second in (
+        ("react", "package.json", "^18.2.0", "~18.2.0"),
+        ("laravel", "composer.json", "^10.0", "^12.0"),
+    ):
+        assert items[name]["version"] == ""
+        evidence = json.loads(items[name]["evidence"])
+        assert evidence["version_kind"] == "different_requirements"
+        assert (evidence["path"], evidence["declaration"]) == (f"a/{manifest}", first)
+        assert (evidence["other_path"], evidence["other_declaration"]) == (f"b/{manifest}", second)
+
+
+def test_last_workspace_member_can_show_a_different_requirement(tmp_path: Path):
+    count = HEADROOM * L0_MANIFESTS_PER_FORMAT_LARGEST
+    files = {
+        f"member-{index:04}/package.json": json.dumps({"dependencies": {"react": "^18"}})
+        for index in range(count - 1)
+    }
+    last_path = f"member-{count - 1:04}/package.json"
+    files[last_path] = json.dumps({"dependencies": {"react": "^19"}})
+    result = detect_technology_stack(_make_project(tmp_path, files), "proj1")
+    react = next(node.properties for node in result.nodes if node.properties["name"] == "react")
+    assert react["version"] == ""
+    evidence = json.loads(react["evidence"])
+    assert evidence["path"] == "member-0000/package.json"
+    assert evidence["other_path"] == last_path
 
 
 # ===========================================================================
@@ -340,6 +392,9 @@ class TestDetectNodeProject:
         react_nodes = [n for n in result.nodes if n.properties["name"] == "react"]
         assert len(react_nodes) == 1
         assert react_nodes[0].properties["version"] == "18.2.0"
+        evidence = json.loads(react_nodes[0].properties["evidence"])
+        assert evidence["version_kind"] == "dependency_requirement"
+        assert evidence["declaration"] == "^18.2.0"
 
 
 class TestDetectPhpProject:
@@ -445,7 +500,9 @@ class TestEdges:
         })
         result = detect_technology_stack(project, "proj1")
 
-        assert len(result.edges) == len(result.nodes)
+        assert {edge.target_fqn for edge in result.edges} == {
+            node.fqn for node in result.nodes if node.label == "Technology"
+        }
         for edge in result.edges:
             assert edge.edge_type == "USES_TECHNOLOGY"
             assert edge.source_fqn == "proj1::project/proj1"
@@ -459,7 +516,7 @@ class TestEmptyProject:
         result = detect_technology_stack(project, "proj1")
 
         assert result.layer == "L0_stack"
-        assert len(result.nodes) == 0
+        assert [(node.label, node.fqn) for node in result.nodes] == [("Project", "proj1::project/proj1")]
         assert len(result.edges) == 0
 
 
@@ -486,7 +543,7 @@ class TestMultiLanguageProject:
         assert "vite" in names
         assert "docker" in names
 
-        categories = {n.properties["category"] for n in result.nodes}
+        categories = {n.properties["category"] for n in result.nodes if n.label == "Technology"}
         assert "backend_framework" in categories
         assert "frontend_framework" in categories
         assert "build_tool" in categories

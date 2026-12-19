@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -69,7 +70,7 @@ class TestEveryParameterIsSupplied:
         # `resolve_fqn` and the knowledge sub-call do their own queries through other paths;
         # this test is about the parameter contract of the gathered cyphers.
         monkeypatch.setattr(entity, "resolve_fqn", _fake_resolve)
-        monkeypatch.setattr(entity, "get_knowledge_for_entity", _fake_knowledge)
+        monkeypatch.setattr(entity, "get_knowledge_for_entity", AsyncMock(return_value=[]))
 
         await entity.get_entity_context(
             repo,  # type: ignore[arg-type]
@@ -94,10 +95,3 @@ class TestEveryParameterIsSupplied:
 async def _fake_resolve(fqn: str, project_id: str, repo: Any) -> str:
     del project_id, repo
     return fqn
-
-
-async def _fake_knowledge(
-    repo: Any, project_id: str, fqn: str, caller_user_id: str = "",
-) -> list[dict[str, Any]]:
-    del repo, project_id, fqn, caller_user_id
-    return []

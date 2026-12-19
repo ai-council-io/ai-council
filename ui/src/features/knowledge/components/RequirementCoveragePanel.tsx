@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Link } from 'react-router'
 import { ChevronRight, ListChecks } from 'lucide-react'
 import { Card } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
 import { ShowMoreRows } from '@/components/common/ShowMoreRows'
 import { useIncrementalReveal } from '@/lib/use-incremental-reveal'
 import type { ReviewClaim } from '@/types/api'
@@ -287,10 +288,38 @@ function ItemsWithoutStatus({ items, projectId, claims }: { items: RequirementEn
   )
 }
 
+function RequirementsSummary({ report, open }: { report: RequirementCoverageReport; open: boolean }) {
+  const breaks = BREAKS.reduce((sum, kind) => sum + breakCount(report, kind.key), 0)
+  const testsUnknown = report.untested_unknown
+  return (
+    <>
+      <ChevronRight className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-90' : ''}`} />
+      <ListChecks className="h-4 w-4 shrink-0 text-muted-foreground" />
+      <span>Requirements</span>
+      <span className="text-xs text-muted-foreground tabular-nums">
+        {report.requirements.length}
+        <span className="sr-only"> requirements,</span>
+      </span>
+      {/* "traced" requires a reading of the tests. */}
+      {(breaks > 0 || !testsUnknown) && (
+        <span className={`text-xs ${breaks > 0 ? ATTENTION_TEXT : FINE_TEXT}`}>
+          {breaks > 0 ? plural(breaks, 'break') : 'traced'}
+        </span>
+      )}
+      {testsUnknown && (
+        <span className="text-xs text-muted-foreground" title={`Not measurable: ${testsUnknown}`}>
+          tests not read
+        </span>
+      )}
+    </>
+  )
+}
+
 /** The requirements panel. Coverage knows nothing of review, so the marks of the entries it names come
  * from one read of their addresses on the page's line (`branch`, KR-47), only while it is open. */
 export function RequirementCoveragePanel({ projectId, branch = '' }: { projectId: string; branch?: string }) {
   const [open, setOpen] = useState(false)
+  const reportId = useId()
   const { data, isLoading } = useRequirementCoverage(projectId)
   const marks = useReviewClaims(projectId, namedEntries(data), { branch, enabled: open })
   const total = data?.requirements.length ?? 0
@@ -300,7 +329,6 @@ export function RequirementCoveragePanel({ projectId, branch = '' }: { projectId
   // A project without a spec has nothing to trace — unless its tests name numbers nobody holds.
   if (total === 0 && data.unknown_references.length === 0) return null
 
-  const breaks = BREAKS.reduce((sum, kind) => sum + breakCount(data, kind.key), 0)
   const testsUnknown = data.untested_unknown
   const untested = new Set(data.untested)
   const unnamed = new Set(data.unnamed)
@@ -313,38 +341,23 @@ export function RequirementCoveragePanel({ projectId, branch = '' }: { projectId
   ])
 
   return (
-    <Card className={open ? 'p-4' : 'px-4 py-2'}>
-      <button
+    <>
+      <Button
+        data-testid="knowledge-requirements-toggle"
         type="button"
+        size="sm"
+        variant={open ? 'secondary' : 'outline'}
         aria-expanded={open}
+        aria-controls={open ? reportId : undefined}
         onClick={() => setOpen((prev) => !prev)}
-        className="-m-1 flex min-w-0 items-center gap-2 rounded p-1 text-left transition-colors hover:text-foreground/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="h-auto min-h-8 max-w-full flex-wrap gap-1.5 whitespace-normal text-xs"
       >
-        <ChevronRight
-          className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-90' : ''}`}
-        />
-        <ListChecks className="h-4 w-4 shrink-0 text-muted-foreground" />
-        <h4 className="text-sm font-medium">Requirements</h4>
-        {/* Two numbers sit side by side here; the hidden word keeps "45 32 breaks" from being read aloud. */}
-        <span className="text-xs text-muted-foreground tabular-nums">
-          {total}
-          <span className="sr-only"> requirements,</span>
-        </span>
-        {/* "traced" claims every requirement was checked; with files unread it is not a claim to make. */}
-        {(breaks > 0 || !testsUnknown) && (
-          <span className={`text-xs ${breaks > 0 ? ATTENTION_TEXT : FINE_TEXT}`}>
-            {breaks > 0 ? plural(breaks, 'break') : 'traced'}
-          </span>
-        )}
-        {testsUnknown && (
-          <span className="text-xs text-muted-foreground" title={`Not measurable: ${testsUnknown}`}>
-            tests not read
-          </span>
-        )}
-      </button>
+        <RequirementsSummary report={data} open={open} />
+      </Button>
 
       {open && (
-        <div className="mt-3 space-y-4">
+        <Card id={reportId} data-testid="knowledge-requirements-report"
+          className="max-h-[clamp(6rem,17dvh,14rem)] min-w-0 basis-full space-y-4 overflow-y-auto overscroll-contain p-3">
           <ReviewMarksUnread unread={marks.unread} />
           <ul className="space-y-1">
             {BREAKS.map((kind) => (
@@ -402,8 +415,8 @@ export function RequirementCoveragePanel({ projectId, branch = '' }: { projectId
               />
             </div>
           )}
-        </div>
+        </Card>
       )}
-    </Card>
+    </>
   )
 }

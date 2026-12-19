@@ -59,6 +59,7 @@ export interface ForgeHealth {
   checking: boolean
   expired: boolean
   unreachable: boolean
+  message?: string
 }
 
 function healthWords(h: ForgeHealth, remedy: string): { text: string; tone: string } {
@@ -74,9 +75,12 @@ function healthWords(h: ForgeHealth, remedy: string): { text: string; tone: stri
 export function ForgeHealthStatus({ health, remedy = 'reconnect' }: { health: ForgeHealth; remedy?: string }) {
   const words = healthWords(health, remedy)
   return (
-    <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.18em]">
-      <ForgeHealthDot {...health} />
-      <span className={words.tone}>{words.text}</span>
+    <div className="space-y-1">
+      <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.18em]">
+        <ForgeHealthDot {...health} />
+        <span className={words.tone}>{words.text}</span>
+      </div>
+      {health.message && <p className="max-w-sm text-xs text-muted-foreground">{health.message}</p>}
     </div>
   )
 }

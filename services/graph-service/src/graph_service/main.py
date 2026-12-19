@@ -424,6 +424,24 @@ async def _reconcile_convention_bindings(repo: Neo4jRepository) -> None:
         logger.warning("convention binding reconciliation (ADR-148) failed", exc_info=True)
 
 
+async def _clear_obsolete_review_waiting_marks(repo: Neo4jRepository) -> None:
+    """Repair waiting marks left on obsolete review work before b897f72a."""
+    from graph_service.domain.claim_review_queue import PROBE_LABEL
+    from graph_service.domain.claim_reviews import REQUEST_LABEL, REQUEST_OBSOLETE
+
+    for label in (REQUEST_LABEL, PROBE_LABEL):
+        try:
+            await repo.query(f"""
+                // store-wide: graph-service background startup repair
+                MATCH (r:{label} {{status: $obsolete}})
+                USING INDEX SEEK r:{label}(status)
+                WHERE r.waiting_for IS NOT NULL
+                CALL (r) {{ REMOVE r.waiting_for }} IN TRANSACTIONS OF 1000 ROWS
+            """, obsolete=REQUEST_OBSOLETE)
+        except Exception:
+            logger.warning("Failed to clear waiting marks on obsolete %s nodes", label, exc_info=True)
+
+
 async def _repair_stored_records(repo: Neo4jRepository) -> None:
     """Stored records an earlier version wrote in a form the current code does not read are repaired, once
     per start, each pass on its own: a failure of one stops neither the next nor the start.
@@ -442,6 +460,7 @@ async def _repair_stored_records(repo: Neo4jRepository) -> None:
     await _rekey_unaddressable_conventions(repo)
     await _reconcile_convention_bindings(repo)
     await _retire_curation_records(repo)
+    await _clear_obsolete_review_waiting_marks(repo)
 
 
 async def _backfill_default_conventions(repo: Neo4jRepository) -> None:

@@ -235,6 +235,10 @@ def _sites_in(path: Path, source: str, module: ModuleType | None) -> list[_Site]
             cypher_node = kwargs.get("cypher")
             cypher = _resolve(cypher_node, module_consts, local) if cypher_node is not None else None
             sent = _sent_text(cypher_node, top_level, module) if cypher_node is not None else None
+            # A module constant whose value is assembled from helpers (project_scope_match,
+            # governed_exclusion, …) cannot be read statically; the imported module's own value is
+            # the text the server receives, so the gate reads that instead of calling it unread.
+            cypher = cypher if cypher is not None else sent
             sites.append(_Site(
                 path, node.lineno, declares, cypher,
                 supplied=_supplied_keys(kwargs.get("parameters")), sent=sent,

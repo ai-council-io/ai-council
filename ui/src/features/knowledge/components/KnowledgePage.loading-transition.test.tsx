@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { KnowledgeItem, KnowledgeListResponse } from '@/types/api'
@@ -7,12 +7,9 @@ import type { KnowledgeItem, KnowledgeListResponse } from '@/types/api'
 /**
  * The page survives its own loading branch — the render nothing else performs.
  *
- * Every existing KnowledgePage test answers the listing hook with `isLoading: false`,
- * so the `if (isLoading) return <spinner>` early return above the render is never
- * taken and the component is only ever mounted in ONE of its two shapes. A hook
- * placed below that return then runs on the loaded render and not on the loading
- * one — different hook counts across two renders of the same instance, which React
- * refuses with error #310.
+ * The page used to exit early while the list loaded. A hook placed below that
+ * return ran only on the loaded render, which React refuses with error #310.
+ * The list now owns the spinner, so the surrounding layout can render both states.
  *
  * Measured 2026-08-26, and this is why the test exists rather than a reviewer's
  * note: with the defect present the whole `src/features/knowledge` suite — 54 tests
@@ -35,8 +32,11 @@ vi.mock('react-router', () => ({
   Navigate: () => null,
 }))
 
+const RELEASE_BRANCH = 'release-2026-11-13-2015-x86-64-v2'
+
 /** Flipped between renders, exactly as a real query resolves under the component. */
 let loading = true
+let refreshing = false
 
 const noopMutation = () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false })
 
@@ -57,13 +57,17 @@ const LISTING: KnowledgeListResponse = {
   ],
   total: 1,
   by_type: { note: 1 },
+  out_of_scope: { total: 21, branches: [RELEASE_BRANCH] },
 } as KnowledgeListResponse
 
 vi.mock('../api/use-knowledge', () => ({
-  useKnowledgePages: () => ({
-    first: loading ? undefined : LISTING,
+  useKnowledgePages: (_project: string, { branch }: { branch?: string }) => ({
+    first: loading ? undefined : branch === RELEASE_BRANCH && !refreshing
+      ? { ...LISTING, out_of_scope: { total: 356 } }
+      : LISTING,
     entries: loading ? [] : LISTING.entries,
     isLoading: loading,
+    isRefreshing: refreshing,
     hasMore: false,
     isLoadingMore: false,
     loadMore: vi.fn(),
@@ -104,6 +108,7 @@ function wrapper() {
 describe('KnowledgePage across its own loading branch', () => {
   beforeEach(() => {
     loading = true
+    refreshing = false
   })
 
   it('renders loading, then loaded, on one mounted instance', () => {
@@ -111,6 +116,8 @@ describe('KnowledgePage across its own loading branch', () => {
     // thrown error out of `rerender` rather than as a missing element. Caught and
     // re-reported by hand, because the bare stack says only "Minified React error".
     const { rerender } = render(<KnowledgePage />, { wrapper: wrapper() })
+    const list = screen.getByRole('region', { name: 'Knowledge entries' })
+    expect(list).toHaveAttribute('aria-busy', 'true')
 
     loading = false
     expect(() => rerender(<KnowledgePage />)).not.toThrow()
@@ -119,5 +126,24 @@ describe('KnowledgePage across its own loading branch', () => {
     // rendered nothing at all on the second pass, which is a different failure
     // wearing the same green.
     expect(screen.getByText('The one entry')).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Knowledge entries' })).toBe(list)
+    expect(list).not.toHaveAttribute('aria-busy')
+  })
+
+  it('labels the hidden count for the selected branch after its listing arrives', () => {
+    loading = false
+    const { rerender } = render(<KnowledgePage />, { wrapper: wrapper() })
+    expect(screen.getByText('default-branch view')).toBeInTheDocument()
+    expect(screen.getByText('21 entries')).toBeInTheDocument()
+
+    refreshing = true
+    fireEvent.click(screen.getByRole('button', { name: RELEASE_BRANCH }))
+    expect(screen.getByText('The one entry')).toBeInTheDocument()
+    expect(screen.queryByText('21 entries')).not.toBeInTheDocument()
+
+    refreshing = false
+    rerender(<KnowledgePage />)
+    expect(screen.getByText(`view of ${RELEASE_BRANCH}`)).toBeInTheDocument()
+    expect(screen.getByText('356 entries')).toBeInTheDocument()
   })
 })

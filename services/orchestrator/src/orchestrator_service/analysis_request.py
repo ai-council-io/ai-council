@@ -19,10 +19,14 @@ deleted the newer repositories' clones and graph data while reporting
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 # A runtime import, not a TYPE_CHECKING one: Temporal resolves ``AnalyzeProjectInput``'s field
 # types by name in THIS module when it decodes the input inside the workflow sandbox.
 from orchestrator_service.activities.prepare_project_root import RepoToPrepare
+
+if TYPE_CHECKING:
+    from ai_council_proto.ai_council.orchestrator.v1 import StartAnalysisRequest
 
 
 def queue_workflow_id(project_id: str) -> str:
@@ -59,12 +63,9 @@ class AnalysisRequestSpec:
     questions; ``request_key`` is exactly that discriminator.
 
     The key is not the only thing that collapses a request, and this docstring used to say
-    it was ("N clicks -> N honest analyses"). Since ``analysis-queue-coalesce`` the queue also
-    reads the SHAPE of a request: a whole-project one arriving while an identical whole-project
-    one is still WAITING is answered by that one (``AnalysisQueueWorkflow._covering_request``).
-    So a unique key still guarantees the request is not mistaken for a re-fire of its own
-    trigger — it no longer guarantees a separate analysis. The fields below are what decides
-    the shape, which is why ``layers``, ``changed_files`` and ``commit_sha`` are read there.
+    it was ("N clicks -> N honest analyses"). The queue also coalesces equivalent unpinned
+    requests that are still waiting, including main polls and structural refreshes from the same requester.
+    See ``AnalysisQueueWorkflow._covering_request``.
     """
 
     project_id: str
@@ -75,14 +76,29 @@ class AnalysisRequestSpec:
     mode: str = "full"
     layers: list[str] | None = None
     changed_files: list[str] | None = None
-    # Head pinned by the caller. The poll sweep sets the SHA it observed; a
-    # full run leaves it empty and the resolve step falls back to the project's
-    # ``last_polled_sha`` watermark.
+    # A poll records the head it observed. Preparation fetches the branch at drain time.
+    # The job's repo_heads record which revisions were actually analysed.
     commit_sha: str | None = None
     # Who asked. Used only as the owner-token FALLBACK when the project owner
     # has no forge token. Empty for sweeps (never an admin — no cross-tenant
     # clone-credential leak).
     requester_user_id: str = ""
+
+
+def analysis_spec_from_rpc(req: StartAnalysisRequest, job_id: str) -> AnalysisRequestSpec:
+    """Resolve the hot selector to the existing structural mode for file-change notifications."""
+    layers = list(req.layers)
+    changed_files = list(req.changed_files) or None
+    hot_refresh = layers == ["hot"] and changed_files is None
+    return AnalysisRequestSpec(
+        project_id=req.project_id,
+        job_id=job_id,
+        request_key=job_id,
+        mode="hot" if hot_refresh else "full",
+        layers=None if hot_refresh else layers or None,
+        changed_files=changed_files,
+        requester_user_id=req.user_id,
+    )
 
 
 @dataclass
@@ -153,6 +169,7 @@ class AnalyzeProjectInput:
 QUEUE_WORKFLOW_TYPE = "AnalysisQueueWorkflow"
 ENQUEUE_SIGNAL = "enqueue"
 ACTIVE_JOB_IDS_QUERY = "active_job_ids"
+MAIN_POLL_RETRY_SHA_QUERY = "main_poll_retry_sha"
 
 
 @dataclass
@@ -165,3 +182,5 @@ class AnalysisQueueInput:
     # Jobs cancelled before their request was seen. Carried too: dropping them
     # on rotation would run an analysis the user already cancelled.
     cancelled: list[str] = field(default_factory=list)
+    latest_poll_job_id: str = ""
+    main_poll_retry_sha: str = ""

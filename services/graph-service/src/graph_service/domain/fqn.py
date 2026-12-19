@@ -111,6 +111,8 @@ async def _unique_by_suffix(
     project_id: str,
     type_hint: str,
     suffix: str,
+    *,
+    prefer_production_packages: bool,
 ) -> str | None:
     """The one entity whose FQN ends with ``suffix`` at a segment boundary, or ``None``.
 
@@ -126,28 +128,33 @@ async def _unique_by_suffix(
     "not found", because it looks like an answer: the caller sees its own input echoed
     back and cannot tell that a different entity was consulted.
     """
+    # Keep the type check out of index selection so Neo4j seeks by the suffix.
     cypher = (
-        "MATCH (n:Entity {project_id: $pid}) "
-        "WHERE (n.fqn ENDS WITH $dotted OR n.fqn ENDS WITH $slashed)"
+        "MATCH (n:Entity) USING TEXT INDEX n:Entity(fqn) "
+        "WHERE n.fqn ENDS WITH $suffix AND n.project_id = $pid "
+        "AND (n.fqn ENDS WITH $dotted OR n.fqn ENDS WITH $slashed) "
+        "AND coalesce(n.fqn, '') CONTAINS $type_hint "
     )
-    params: dict[str, object] = {
-        "dotted": f".{suffix}",
-        "slashed": f"/{suffix}",
-        "pid": project_id,
-    }
-    if type_hint:
-        cypher += " AND n.fqn CONTAINS $type_hint"
-        params["type_hint"] = type_hint
-    cypher += " RETURN n.fqn AS fqn LIMIT 5"
-
-    rows = await repo.query(cypher, **params)
-    if len(rows) == 1:
+    if prefer_production_packages:
+        cypher += (
+            "RETURN n.fqn AS fqn, (n:CodePackage AND coalesce(n.is_test, 'false') <> 'true') AS preferred "
+            "ORDER BY preferred DESC LIMIT 2"
+        )
+    else:
+        cypher += "RETURN n.fqn AS fqn LIMIT 2"
+    rows = await repo.query(
+        cypher, pid=project_id, suffix=suffix, dotted=f".{suffix}",
+        slashed=f"/{suffix}", type_hint=type_hint,
+    )
+    if len(rows) == 1 or (
+        len(rows) == 2 and rows[0].get("preferred") and not rows[1].get("preferred")
+    ):
         return str(rows[0].get("fqn") or "") or None
     return None
 
 
 async def resolve_fqn(
-    fqn: str, project_id: str, repo: GraphQuery,
+    fqn: str, project_id: str, repo: GraphQuery, *, prefer_production_packages: bool = False,
 ) -> str:
     """Resolve a potentially cleaned FQN to the full FQN stored in Neo4j.
 
@@ -155,6 +162,8 @@ async def resolve_fqn(
     2. Tries exact match
     3. Falls back to the longest UNIQUE segment-boundary suffix, dropping leading
        segments one at a time
+
+    A production-only package view prefers a unique production package when names collide.
 
     Returns the input (project-prefixed) when nothing resolves uniquely. That is how this
     function says "no": the caller's own query then matches nothing, and reports not-found
@@ -191,13 +200,9 @@ async def resolve_fqn(
     if rows:
         return rows[0].get("fqn", full_fqn)
 
-    after_uuid = full_fqn.split("::", 1)[-1] if "::" in full_fqn else full_fqn
-    if "/" in after_uuid:
-        type_hint, path_suffix = after_uuid.split("/", 1)
-        type_hint += "/"
-    else:
-        path_suffix = after_uuid
-        type_hint = ""
+    after_uuid = full_fqn.split("::", 1)[-1]
+    type_name, separator, path = after_uuid.partition("/")
+    type_hint, path_suffix = (type_name + separator, path) if separator else ("", after_uuid)
 
     # --- Step 2: longest unique boundary suffix, shortening from the left ---
     # Longest first, so the most specific interpretation of the caller's input wins and a
@@ -205,7 +210,13 @@ async def resolve_fqn(
     segments = path_suffix.split(".")
     for start in range(min(len(segments), _MAX_SUFFIX_ATTEMPTS)):
         candidate = ".".join(segments[start:])
-        resolved = await _unique_by_suffix(repo, project_id, type_hint, candidate)
+        # An empty suffix matches every indexed FQN.
+        if not candidate:
+            continue
+        resolved = await _unique_by_suffix(
+            repo, project_id, type_hint, candidate,
+            prefer_production_packages=prefer_production_packages,
+        )
         if resolved:
             logger.debug("FQN resolved via suffix %r: %s -> %s", candidate, fqn, resolved)
             return resolved

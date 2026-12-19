@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
-from ai_council_plugins.context import EdgeData, NodeData
+from ai_council_plugins.context import AnalysisResult, EdgeData, Language, NodeData
 from ai_council_shared.graph_batch import LAYER_STORE_PROPERTY
 from analysis_worker import storage
 from neo4j import AsyncDriver, AsyncGraphDatabase
@@ -150,3 +150,43 @@ async def test_each_layer_sweeps_its_own_edges_and_leaves_another_layer_s(
         "L4 swept the package violation it no longer emits"
     )
     assert await _has(driver, SRC, "CONTAINS", GEN_C) and await _has(driver, SRC, "CONTAINS", UTIL_C)
+
+
+@pytest.mark.parametrize("rerun", ["full", "error", "incremental"])
+async def test_empty_layer_reconciles_only_a_successful_full_result(
+    neo4j_container: Neo4jContainer, driver: AsyncDriver, rerun: str,
+) -> None:
+    layer = "L4_architecture"
+    initial = AnalysisResult(
+        layer=layer, language=Language.PYTHON, nodes=L4_NODES,
+        edges=[_edge(PACKAGE, DOMAIN, "VIOLATES_DEPENDENCY")],
+    )
+    empty = AnalysisResult(
+        layer=layer, language=Language.PYTHON,
+        errors=["L1_structure and L2_dependencies results required"] if rerun == "error" else [],
+    )
+    with GraphServiceProcess(neo4j_url=neo4j_container.get_connection_url()) as graph, patch.object(
+        storage.settings, "graph_service_host", graph.address,
+    ):
+        await storage.store_layer_results(
+            PID, "L1_structure", AnalysisResult(layer="L1_structure", language=Language.PYTHON, nodes=L1_NODES),
+        )
+        await storage.store_layer_results(PID, layer, initial, job_id="first")
+        assert await _has(driver, PACKAGE, "VIOLATES_DEPENDENCY", DOMAIN)
+        assert layer in await storage.get_completed_layers(PID, job_id="first")
+
+        await storage.store_layer_results(
+            PID, layer, empty, job_id="second",
+            incremental_cleanup_fqns={PACKAGE} if rerun == "incremental" else None,
+        )
+        completed = await storage.get_completed_layers(PID, job_id="second")
+        if rerun == "error":
+            assert layer in await storage.get_completed_layers(PID, job_id="first")
+
+    nodes = await driver.execute_query(
+        "MATCH (n:Entity) WHERE n.fqn IN $fqns RETURN collect(n.fqn) AS fqns",
+        fqns=[CORE, PACKAGE, DOMAIN],
+    )
+    assert set(nodes.records[0]["fqns"]) == ({PACKAGE, DOMAIN} if rerun == "full" else {CORE, PACKAGE, DOMAIN})
+    assert await _has(driver, PACKAGE, "VIOLATES_DEPENDENCY", DOMAIN) == (rerun != "full")
+    assert (layer in completed) == (rerun != "error")

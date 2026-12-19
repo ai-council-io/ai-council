@@ -57,7 +57,7 @@ logger = logging.getLogger(__name__)
 READER_DEMAND_REFRESH_S = 600.0
 
 
-def _entity_reader(request: ProjectEntityRequest) -> visibility.ReaderLine:
+def _entity_reader(request: ProjectEntityRequest | GetEntityContextRequest) -> visibility.ReaderLine:
     """Where the reader of an entity read stands, as its request states it. ``task_id`` is not read here: on this
     request it names a writer's stand (``approve``), and the entity reads have never taken one."""
     return visibility.ReaderLine(branch=request.branch, repo_id=request.repo_id, base=request.base)
@@ -103,8 +103,10 @@ class DeliveryRpcs:
             request.project_id,
             request.fqn,
             caller_user_id=request.caller_user_id,
-            repo_roots=await repository_roots.repo_roots(
-                settings.state_service_host, request.project_id,
+            scope=entity.EntityContextScope(
+                repo_roots=await repository_roots.repo_roots(settings.state_service_host, request.project_id),
+                line=_entity_reader(request),
+                apply_branch_scope=settings.branch_scoped_reads,
             ),
         ))
 

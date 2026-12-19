@@ -326,7 +326,7 @@ DATA_CLASSES: tuple[DataClass, ...] = (
         "an end-to-end test feeds the screen the text a person wrote",
         "the owner writes roadmap questions and programs in Russian, and the leg judges the screen on "
         "that text as the base stores it; translating the fixture would test a page nobody uses",
-        file=re.compile(r"^ui/e2e/[\w.-]+\.spec\.ts$"),
+        file=re.compile(r"^ui/e2e/(?:[\w.-]+\.spec\.ts|lib/knowledge-(?:geometry-fixture|visual-fixtures)\.ts)$"),
         line=_UI_INPUT,
     ),
     DataClass(

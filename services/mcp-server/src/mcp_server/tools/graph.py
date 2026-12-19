@@ -15,7 +15,7 @@ from mcp_server.client import (
 )
 from mcp_server.gateway_client import AsyncHTTPClient
 from mcp_server.server import mcp
-from mcp_server.tools.branch_anchors import read_branch
+from mcp_server.tools.branch_anchors import read_branch, read_line
 from mcp_server.tools.formatters import (
     fmt_degraded,
     format_architecture_history,
@@ -35,6 +35,7 @@ async def explore_entity(
     project: str | None = None,
     snippet_lines: int = 30,
     include_tests: bool = False,
+    repo: str | None = None,
 ) -> str:
     """Call to understand one specific class/function/module you are about to touch — INSTEAD of reading the whole file.
     Returns location, dependencies, dependents, children, knowledge excerpts, and a source snippet.
@@ -42,19 +43,21 @@ async def explore_entity(
     Returns properties, breadcrumb path, children (methods for classes),
     code smells, patterns, and architecture group for the entity.
 
-        Response size: `snippet_lines` is clamped to 100 and knowledge comes as excerpts,
-        so the page cannot grow with the entity (audit AF-107).
+    Response size: entity sections share a whole-response budget and report omissions.
+    Rules are delivered whole. Source snippets contain at most 100 lines.
 
     Args:
         fqn: Fully Qualified Name (e.g. "mypackage.module.ClassName")
         project: Project UUID or name (e.g. directory name). Omit to see available projects.
         snippet_lines: Number of source lines to include (1-100, default 30)
         include_tests: Include test code in dependents (excluded by default to reduce noise)
+        repo: Repository name or UUID when the reader's branch belongs to one repository.
     """
     project_id = await resolve_project(project)
     client = get_client()
     result = await client.get_entity_context(
         project_id, fqn, snippet_lines=min(snippet_lines, 100),
+        line=await read_line(client, project_id, await resolve_repo(project_id, repo)),
     )
     if not result.get("entity"):
         return await _suggest_entities(client, project_id, fqn)
@@ -199,8 +202,8 @@ async def find_usages(
     says whether the target's language has them: where it says not_built, no caller listed is not
     "unused".
 
-        Response size: `limit` rows, and a usage row carries no free text — one element per
-        caller, so `limit` bounds the bytes (audit AF-107).
+    Response size: the page holds up to `limit` usage rows; `total` counts all matching rows and
+    `hidden_test_usages` counts rows excluded by the test filter.
 
     Args:
         fqn: Fully qualified name of the entity to find usages for
@@ -210,8 +213,8 @@ async def find_usages(
     """
     project_id = await resolve_project(project)
     client = get_client()
-    data = await client.find_usages(project_id, fqn, limit=limit)
-    return format_usages(data, exclude_tests=not include_tests)
+    data = await client.find_usages(project_id, fqn, limit=limit, exclude_tests=not include_tests)
+    return format_usages(data)
 
 
 @mcp.tool()
@@ -222,8 +225,8 @@ async def find_path(
     max_depth: int = 8,
     rels: str | list[str] | None = None,
 ) -> str:
-    """Call to trace HOW two entities connect — the dependency/call chain — INSTEAD of walking imports.
-    Answers "what connects X to Y?" (e.g. auth to the database). Each edge on the
+    """Call to trace a directed dependency or call chain from the source to the target.
+    Test entities appear only as explicitly requested endpoints. Each edge on the
     path is tagged with its provenance ([EXTRACTED] = from source, [INFERRED] =
     heuristic) so you know which links are ground truth. `<call_coverage>` says, for both ends,
     whether that language has call edges at all.

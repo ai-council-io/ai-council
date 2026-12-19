@@ -13,6 +13,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from graph_service.claim_review_storage import PAIRS_COUNTED
 from graph_service.domain import claim_review_queue as queue
 
 NOW = datetime(2026, 11, 5, 12, 0, tzinfo=UTC)
@@ -122,8 +123,8 @@ class TestOneRuleForBothScreens:
 
     def test_a_pair_is_counted_by_one_expression_in_both_statements(self) -> None:
         """A second spelling of "what is a pair" is how two screens come to disagree."""
-        assert queue._PAIRS_COUNTED in queue.QUEUE_CYPHER
-        assert queue._PAIRS_COUNTED in queue.SPENT_CYPHER
+        assert PAIRS_COUNTED in queue.QUEUE_CYPHER
+        assert PAIRS_COUNTED in queue.SPENT_CYPHER
 
 
 class TestEveryKeyTheReaderReadsIsAskedFor:

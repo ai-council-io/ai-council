@@ -50,6 +50,8 @@ _BODY_TYPES = (
     "class_body", "interface_body", "enum_body", "annotation_type_body",
 )
 _MEMBER_HOLDERS = (*_BODY_TYPES, "enum_body_declarations")
+_METHOD_KINDS = ("method_declaration", "constructor_declaration")
+NO_JAVADOC = -1  # Zero is a valid UTF-8 byte offset.
 
 
 class JavaMetricsPlugin:
@@ -192,6 +194,58 @@ def _members(body: Node | None) -> list[Node]:
     return members
 
 
+def _declaration_location(decl: Node) -> dict[str, int]:
+    """Keep the Javadoc's UTF-8 byte offset, never the comment text, on the graph node."""
+    return {
+        "start_line": decl.start_point[0] + 1,
+        "end_line": decl.end_point[0] + 1,
+        "javadoc_start_byte": _javadoc_start_byte(decl),
+    }
+
+
+def _javadoc_start_byte(decl: Node) -> int:
+    """Start of the declaration's own Javadoc, or -1 when there is none.
+
+    Annotations belong to the declaration. Only adjacent comment tokens can precede them.
+    """
+    sibling = decl.prev_sibling
+    while sibling is not None and sibling.type in ("line_comment", "block_comment"):
+        text = sibling.text or b""
+        if text.startswith(b"/**") and text != b"/**/":
+            return sibling.start_byte
+        if _is_markdown_doc(text):
+            return _markdown_start_byte(sibling)
+        sibling = sibling.prev_sibling
+    return NO_JAVADOC
+
+
+def _is_markdown_doc(text: bytes) -> bool:
+    return text.startswith(b"///") and not text.startswith(b"////")
+
+
+def _markdown_start_byte(last: Node) -> int:
+    first = last
+    while (prev := first.prev_sibling) is not None and prev.end_point[0] == first.start_point[0] - 1:
+        if not _is_markdown_doc(prev.text or b""):
+            break
+        first = prev
+    return first.start_byte
+
+
+def javadoc_offsets_by_line(source: bytes) -> dict[int, int | None]:
+    """Resolve line-only lookups. A line with multiple declarations has no unique answer."""
+    offsets: dict[int, int | None] = {}
+    pending = [parse_source(source, "java").root_node]
+    while pending:
+        node = pending.pop()
+        if node.type in _TYPE_DECL_KINDS or node.type in _METHOD_KINDS:
+            line = node.start_point[0] + 1
+            offsets[line] = None if line in offsets else _javadoc_start_byte(node)
+        if node.type in _TYPE_DECL_KINDS or node.type in _MEMBER_HOLDERS or node.type == "program":
+            pending.extend(node.named_children)
+    return offsets
+
+
 def _process_type(
     decl: Node,
     project_id: str,
@@ -224,8 +278,7 @@ def _process_type(
             "methods_count": len(methods),
             "complexity_avg": avg_complexity(methods),
             "loc": declaration_loc(decl),
-            "start_line": decl.start_point[0] + 1,
-            "end_line": decl.end_point[0] + 1,
+            **_declaration_location(decl),
             "file_path": file_path_str,
             "decorators": json.dumps(_annotations(decl)),
             "base_names": json.dumps(_extends_names(decl) + _implements_names(decl)),
@@ -255,7 +308,7 @@ def _parse_methods(
     fields = _instance_fields(body)
     declared: list[tuple[Node, str]] = []
     for meth in _members(body):
-        if meth.type not in ("method_declaration", "constructor_declaration"):
+        if meth.type not in _METHOD_KINDS:
             continue
         name_node = find_child(meth, "identifier")
         if name_node:
@@ -302,8 +355,7 @@ def _build_method_node(
             "cyclomatic_complexity": cyclomatic,
             "cognitive_complexity": cognitive,
             "signature": f"{name}{node_text(params_node) if params_node else '()'}",
-            "start_line": meth.start_point[0] + 1,
-            "end_line": meth.end_point[0] + 1,
+            **_declaration_location(meth),
             "file_path": file_path_str,
             "is_accessor": (
                 is_get_set_accessor(name, cyclomatic, loc) and _reads_or_writes_a_field(body, fields)

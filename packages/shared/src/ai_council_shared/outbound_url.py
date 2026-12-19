@@ -1,51 +1,13 @@
-"""Guard for outgoing URLs that a user supplied (SSRF, roadmap tier E item 116).
+"""Resolve and check destinations for outgoing HTTP(S) requests.
 
-Several integrations fetch an address the user typed: their GitLab origin
-(`forge_credential.base_url`, ADR-062), their SonarQube, their ticketing system.
-The server then makes a request to it — which means the user chooses where the
-server's own network stack points. Aimed at `http://neo4j:7474`, at a sibling on
-the docker network, or at `http://169.254.169.254`, the response status and error
-text are enough to read the answer back out, and the metadata endpoint hands out
-credentials for the whole cloud account.
-
-`claude-bridge.egress_policy` already classifies internal addresses for the
-agent's egress allowlist. This module is the same judgement asked in the other
-direction — "may the server fetch this?" — and it lives in `shared` because three
-services need it. The two are deliberately separate: egress policy answers what an
-AGENT may reach and is a product feature; this answers what the SERVER may be
-talked into reaching and is a security boundary.
-
-## The policy
-
-Internal addresses are refused by default, and an operator may open specific ones
-through `AI_COUNCIL_OUTBOUND_ALLOWED_INTERNAL`. That order is deliberate (user
-decision, 2026-08-13): an on-prem GitLab on `10.x` is a legitimate deployment, so
-the escape hatch has to exist — but making every install permissive so that a
-minority need not configure anything is the wrong way round.
-
-The cloud metadata addresses are the one thing no configuration may open. Allowing
-a private range is a deployment shape; naming the metadata endpoint is not, and an
-allowlist entry that covers it can only be an attack or an accident.
-
-## Two things that are easy to get wrong
-
-**Judge the address, not the text.** `internal.example.com` is an ordinary-looking
-public hostname that can resolve to `10.1.2.3`. The name has to be resolved and
-the resulting addresses judged.
-
-**Judge every answer, not the first.** A host may return one public and one
-private record. Accepting on `resolved[0]` makes the outcome depend on record
-order — which whoever controls that DNS also controls.
-
-Neither closes DNS rebinding: the name can resolve differently between this check
-and the request. Fixing that requires pinning the checked address into the
-connection itself, which is a bigger change than this guard; the guard raises the
-cost of the attack from "type a URL" to "control a DNS server and win a race", and
-that limit is stated here rather than left for someone to assume away.
+The check applies to one DNS answer. Callers must connect to a returned numeric
+address to carry that decision into the connection. Request origin and TLS
+identity remain the caller's responsibility.
 """
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import os
 import socket
@@ -59,21 +21,24 @@ __all__ = [
     "allowed_internal_from_env",
     "assert_fetchable",
     "check_outbound_url",
+    "resolve_outbound_url",
 ]
 
 #: Env var an operator uses to open specific internal hosts or ranges.
 ALLOWLIST_ENV = "AI_COUNCIL_OUTBOUND_ALLOWED_INTERNAL"
 
 #: Link-local addresses that cloud providers use to serve instance credentials.
-#: Never openable — see the module docstring.
+#: These addresses are refused before applying the operator's allowlist.
 METADATA_ADDRESSES = frozenset({
     "169.254.169.254",   # AWS, GCP, Azure, DigitalOcean, OpenStack
     "fd00:ec2::254",     # AWS IPv6
 })
 
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
+_DEFAULT_RESOLUTION_TIMEOUT_S = 5.0
 
 Resolver = Callable[[str], list[str]]
+_IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 
 class OutboundUrlRefusedError(Exception):
@@ -84,9 +49,15 @@ class OutboundUrlRefusedError(Exception):
     private range — and a bare refusal leaves them guessing.
     """
 
-    def __init__(self, reason: str) -> None:
+    def __init__(
+        self, reason: str, *, code: str = "invalid", address: _IPAddress | None = None, host: str = "",
+    ) -> None:
         super().__init__(reason)
         self.reason = reason
+        self.code = code
+        self.address = str(address).split("%", 1)[0] if address is not None else ""
+        self.host = host
+        self.destination_role = ""
 
 
 class OutboundUrlUnresolvedError(OutboundUrlRefusedError):
@@ -128,9 +99,13 @@ def _is_temporary_resolution_failure(exc: OSError) -> bool:
 
 
 def _default_resolver(host: str) -> list[str]:
-    # getaddrinfo's sockaddr is (host, port) for v4 and a 4-tuple for v6; the
-    # first element is the address in both, and it is typed as str | int.
-    return [str(info[4][0]) for info in socket.getaddrinfo(host, None)]
+    addresses: list[str] = []
+    for _, _, _, _, sockaddr in socket.getaddrinfo(host, None):
+        address = str(sockaddr[0])
+        if len(sockaddr) == 4 and sockaddr[3]:
+            address = f"{address.split('%', 1)[0]}%{sockaddr[3]}"
+        addresses.append(address)
+    return addresses
 
 
 def allowed_internal_from_env(env: dict[str, str] | None = None) -> frozenset[str]:
@@ -139,11 +114,7 @@ def allowed_internal_from_env(env: dict[str, str] | None = None) -> frozenset[st
     return frozenset(part.strip() for part in raw.split(",") if part.strip())
 
 
-def _is_metadata(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    return str(ip) in METADATA_ADDRESSES
-
-
-def _is_internal(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+def _is_internal(ip: _IPAddress) -> bool:
     return (
         ip.is_loopback
         or ip.is_private       # RFC1918 and IPv6 fc00::/7; also covers 0.0.0.0
@@ -154,7 +125,8 @@ def _is_internal(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
 
 
 def _covered_by_allowlist(
-    ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
+    ip: _IPAddress,
+    policy_ip: _IPAddress,
     host: str,
     allowed: Iterable[str],
 ) -> bool:
@@ -162,11 +134,122 @@ def _covered_by_allowlist(
         if entry.lower() == host.lower():
             return True
         try:
-            if ip in ipaddress.ip_network(entry, strict=False):
-                return True
+            network = ipaddress.ip_network(entry, strict=False)
         except ValueError:
             continue  # a hostname entry that did not match; not a CIDR
+        if ip in network or policy_ip in network:
+            return True
     return False
+
+
+def _checked_host(url: str) -> str:
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname
+    except ValueError:
+        raise OutboundUrlRefusedError("invalid outbound URL") from None
+    if parsed.scheme not in _ALLOWED_SCHEMES:
+        raise OutboundUrlRefusedError(
+            f"only http and https may be fetched, got "
+            f"{parsed.scheme or 'no scheme'!r} in {url!r}"
+        )
+    if not host:
+        raise OutboundUrlRefusedError(f"no host in {url!r}")
+    return host
+
+
+def _temporary_resolution_error(host: str, reason: str) -> OutboundUrlUnresolvedError:
+    return OutboundUrlUnresolvedError(
+        f"could not resolve {host!r} right now ({reason}). This is a TEMPORARY "
+        "name-resolution failure. Retry rather than changing the configuration."
+    )
+
+
+def _lookup(host: str, resolver: Resolver | None) -> list[str]:
+    resolve = resolver if resolver is not None else _default_resolver
+    try:
+        return resolve(host)
+    except TimeoutError:
+        raise _temporary_resolution_error(host, "DNS lookup timed out") from None
+    except OSError as exc:
+        if _is_temporary_resolution_failure(exc):
+            raise _temporary_resolution_error(host, str(exc)) from None
+        raise OutboundUrlRefusedError(f"could not resolve {host!r} ({exc})", code="dns_name") from None
+
+
+def _check_address(host: str, ip: _IPAddress, allowed: frozenset[str]) -> None:
+    policy_ip = ip
+    if isinstance(ip, ipaddress.IPv6Address):
+        policy_ip = ip.ipv4_mapped or ipaddress.IPv6Address(int(ip))
+    if str(policy_ip) in METADATA_ADDRESSES:
+        raise OutboundUrlRefusedError(
+            f"{host!r} resolves to {ip}, the cloud metadata endpoint. This is "
+            f"refused unconditionally and cannot be permitted through "
+            f"{ALLOWLIST_ENV} — it serves credentials for the whole account.",
+            code="metadata", address=ip, host=host,
+        )
+    if _is_internal(policy_ip) and not _covered_by_allowlist(ip, policy_ip, host, allowed):
+        raise OutboundUrlRefusedError(
+            f"{host!r} resolves to {ip}, an internal address, and the server "
+            f"does not fetch internal addresses by default. If this host is "
+            f"genuinely yours (an on-prem forge, for example), add it or its "
+            f"range to {ALLOWLIST_ENV} — e.g. "
+            f"{ALLOWLIST_ENV}={host} or {ALLOWLIST_ENV}=10.0.0.0/8.",
+            code="internal", address=ip, host=host,
+        )
+
+
+def _checked_addresses(
+    host: str,
+    addresses: list[str],
+    allowed_internal: Iterable[str] | None,
+) -> tuple[_IPAddress, ...]:
+    if not addresses:
+        raise OutboundUrlRefusedError(f"could not resolve {host!r} (no addresses)", code="dns_name")
+    allowed = (
+        frozenset(allowed_internal) if allowed_internal is not None else allowed_internal_from_env()
+    )
+    checked: dict[_IPAddress, None] = {}
+    internal: OutboundUrlRefusedError | None = None
+    for raw in addresses:
+        try:
+            ip = ipaddress.ip_address(raw)
+        except ValueError:
+            raise OutboundUrlRefusedError(
+                f"{host!r} resolved to an unusable address {raw!r}"
+            ) from None
+        if ip not in checked:
+            try:
+                _check_address(host, ip, allowed)
+            except OutboundUrlRefusedError as exc:
+                # A later metadata address overrides any suggestion to grant access.
+                if exc.code != "internal":
+                    raise
+                internal = exc
+            checked[ip] = None
+    if internal is not None:
+        raise internal
+    return tuple(checked)
+
+
+async def resolve_outbound_url(
+    url: str,
+    *,
+    allowed_internal: Iterable[str] | None = None,
+    resolver: Resolver | None = None,
+    timeout: float = _DEFAULT_RESOLUTION_TIMEOUT_S,
+) -> tuple[_IPAddress, ...]:
+    """Return all checked IPs in resolver order, with duplicates removed.
+
+    The timeout bounds the caller's DNS wait in seconds. A system lookup already
+    running in a worker thread may finish after the caller has stopped waiting.
+    """
+    host = _checked_host(url)
+    try:
+        addresses = await asyncio.wait_for(asyncio.to_thread(_lookup, host, resolver), timeout)
+    except TimeoutError:
+        raise _temporary_resolution_error(host, "DNS lookup timed out") from None
+    return _checked_addresses(host, addresses, allowed_internal)
 
 
 def check_outbound_url(
@@ -185,88 +268,11 @@ def check_outbound_url(
     :class:`OutboundUrlUnresolvedError` for the first. This function keeps its
     two-value shape so no existing caller changes.
     """
-    ok, reason, _temporary = _evaluate(
-        url, allowed_internal=allowed_internal, resolver=resolver,
-    )
-    return ok, reason
-
-
-def _evaluate(
-    url: str,
-    *,
-    allowed_internal: Iterable[str] | None = None,
-    resolver: Resolver | None = None,
-) -> tuple[bool, str, bool]:
-    """``(ok, reason, temporary)`` — the third value is decided HERE, once.
-
-    It travels as a field rather than being recovered later by inspecting
-    ``reason``: a substring standing in for a field is a defect this repository has
-    paid for repeatedly, and a refusal's wording is exactly the kind of text somebody
-    improves without knowing anyone parses it.
-
-    ``temporary`` is True for exactly one thing — the resolver did not answer. Every
-    other refusal is a statement about the ADDRESS and is permanent until a human
-    changes something.
-    """
-    allowed = frozenset(allowed_internal) if allowed_internal is not None else allowed_internal_from_env()
-    resolve = resolver or _default_resolver
-
-    parsed = urlparse(url)
-    if parsed.scheme not in _ALLOWED_SCHEMES:
-        return False, (
-            f"only http and https may be fetched, got "
-            f"{parsed.scheme or 'no scheme'!r} in {url!r}"
-        ), False
-    host = parsed.hostname
-    if not host:
-        return False, f"no host in {url!r}", False
-
     try:
-        addresses = resolve(host)
-    except OSError as exc:
-        # No evidence means no permission: an unresolvable name is refused rather
-        # than passed through to fail later, where the failure would be reported
-        # as an outage instead of a rejected address.
-        #
-        # WHICH refusal matters, because the two ask for opposite actions. A name
-        # that does not exist is a configuration error somebody must fix; a resolver
-        # answering "try again" is our own outage they must wait out. Reporting the
-        # second as the first sent an operator to check a Redmine URL that was
-        # correct all along (2026-09-10, ticket-source-poll).
-        if _is_temporary_resolution_failure(exc):
-            return False, (
-                f"could not resolve {host!r} right now ({exc}). This is a TEMPORARY "
-                f"name-resolution failure: the resolver did not answer, which says "
-                f"nothing about the address itself. The fetch is refused because an "
-                f"address that could not be evaluated is never fetched — retry "
-                f"rather than changing the configuration."
-            ), True
-        return False, f"could not resolve {host!r} ({exc})", False
-    if not addresses:
-        return False, f"could not resolve {host!r} (no addresses)", False
-
-    for raw in addresses:
-        try:
-            ip = ipaddress.ip_address(raw.split("%", 1)[0])  # strip zone id
-        except ValueError:
-            return False, f"{host!r} resolved to an unusable address {raw!r}", False
-
-        if _is_metadata(ip):
-            return False, (
-                f"{host!r} resolves to {ip}, the cloud metadata endpoint. This is "
-                f"refused unconditionally and cannot be permitted through "
-                f"{ALLOWLIST_ENV} — it serves credentials for the whole account."
-            ), False
-        if _is_internal(ip) and not _covered_by_allowlist(ip, host, allowed):
-            return False, (
-                f"{host!r} resolves to {ip}, an internal address, and the server "
-                f"does not fetch internal addresses by default. If this host is "
-                f"genuinely yours (an on-prem forge, for example), add it or its "
-                f"range to {ALLOWLIST_ENV} — e.g. "
-                f"{ALLOWLIST_ENV}={host} or {ALLOWLIST_ENV}=10.0.0.0/8."
-            ), False
-
-    return True, "", False
+        assert_fetchable(url, allowed_internal=allowed_internal, resolver=resolver)
+    except OutboundUrlRefusedError as exc:
+        return False, exc.reason
+    return True, ""
 
 
 def assert_fetchable(
@@ -276,9 +282,5 @@ def assert_fetchable(
     resolver: Resolver | None = None,
 ) -> None:
     """Raise :class:`OutboundUrlRefusedError` unless the server may fetch ``url``."""
-    ok, reason, temporary = _evaluate(
-        url, allowed_internal=allowed_internal, resolver=resolver,
-    )
-    if ok:
-        return
-    raise (OutboundUrlUnresolvedError if temporary else OutboundUrlRefusedError)(reason)
+    host = _checked_host(url)
+    _checked_addresses(host, _lookup(host, resolver), allowed_internal)

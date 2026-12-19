@@ -82,8 +82,8 @@ function renderTree(selectedFqn: string | null = null, onSelect = vi.fn()) {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mockedGet.mockImplementation(async (url: string, config?: { params?: Record<string, unknown> }) =>
-    ({ data: answer(url, config?.params) }) as AxiosResponse)
+  mockedGet.mockImplementation(async (url, config) =>
+    ({ data: answer(url, config?.params as Record<string, unknown> | undefined) }) as AxiosResponse)
   levels = {
     '|0': level('', [node(ROOT, '/', 'Directory', 1)], 1),
     [`${ROOT}|0`]: level(ROOT, [node(REPO, 'repo', 'Repository', 3)], 1),

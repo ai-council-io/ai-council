@@ -1,12 +1,10 @@
 """Forge-HTTPS git hardening — council-agent LOCAL copy.
 
-Byte-for-byte the same helpers as ``ai_council_shared.git_http`` but kept
-HERE because the VM agent deliberately does NOT depend on ``ai-council-shared``
-(see pyproject — it pulls in heavy deps the slim bundle must not carry). The
-bundle installs only the council-agent / proto / bridge wheels, so importing
-``ai_council_shared`` would ``ModuleNotFoundError`` at startup and fail the
-toolkit-update smoke test. The two copies are pinned equal by
-``tests/unit/test_council_agent/test_git_http_parity``.
+The slim council-agent bundle ships the council-agent, proto and bridge
+wheels. This local implementation keeps the helpers available without a
+dependency on ``ai_council_shared``. ADR-025 defines the shared contract.
+``test_git_http_parity.py`` compares the two modules' ``__all__`` exports,
+public constant values and helper results on sample inputs.
 
 A self-hosted GitLab behind nginx (a production forge) resets large transfers
 mid-pack over HTTP/2 (``gnutls_handshake() … non-properly terminated`` /

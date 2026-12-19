@@ -546,7 +546,7 @@ class TestGraphFiltering:
 class TestTheFiltersReadTheSharedTestRule:
     """`exclude_tests` asks `ai_council_shared.testness.is_test_fqn` — the rule the graph is marked by.
 
-    The formatter kept its own copy (a `tests.` or `test_` prefix only), so `find_usages`,
+    The formatter kept its own copy (a `tests.` or `test_` prefix only), so
     `explore_entity` and `get_dependency_graph` showed Keycloak's test harness, `__tests__` modules and
     nested `….tests.…` packages as production while the graph, L4, L7 and L9 called them test code.
     """
@@ -566,17 +566,6 @@ class TestTheFiltersReadTheSharedTestRule:
         assert len(kept) == 2, "the fixture holds two production FQNs and each kind of test FQN"
         return kept
 
-    def test_usages_keep_exactly_what_the_shared_rule_calls_production(self) -> None:
-        data = {"target_fqn": "pkg.MyClass",
-                "usages": [{"fqn": fqn, "name": fqn.rsplit(".", 1)[-1], "edge_type": "CALLS"} for fqn in self._FQNS]}
-
-        xml = format_usages(data, exclude_tests=True)
-
-        assert f'total="{len(self._production())}"' in xml
-        for fqn in self._FQNS:
-            name = fqn.rsplit(".", 1)[-1]
-            assert (f'name="{name}"' in xml) == (fqn in self._production()), name
-
     def test_graph_and_entity_filters_agree(self) -> None:
         graph = format_graph({"nodes": [{"fqn": fqn, "node_type": "Class"} for fqn in self._FQNS], "edges": []},
                              exclude_tests=True)
@@ -589,22 +578,19 @@ class TestTheFiltersReadTheSharedTestRule:
         assert f'<dependents count="{len(self._production())}">' in entity
 
 
-class TestUsagesTestFiltering:
-    def test_exclude_tests_default(self) -> None:
+class TestUsagesServerPage:
+    def test_keeps_the_counts_for_the_full_selection(self) -> None:
         data = {
             "target_fqn": "pkg.MyClass",
             "usages": [
                 {"fqn": "pkg.consumer.Handler", "name": "Handler", "edge_type": "IMPORTS"},
-                {"fqn": "tests.unit.test_handler.TestHandler", "name": "TestHandler", "edge_type": "IMPORTS"},
-                {"fqn": "test_integration.TestMyClass", "name": "TestMyClass", "edge_type": "IMPORTS"},
             ],
             "total": 3,
+            "hidden_test_usages": 5,
         }
-        xml = format_usages(data, exclude_tests=True)
-        assert 'total="1"' in xml
+        xml = format_usages(data)
+        assert 'total="3" hidden_test_usages="5"' in xml
         assert 'name="Handler"' in xml
-        assert "TestHandler" not in xml
-        assert "TestMyClass" not in xml
 
     def test_include_tests(self) -> None:
         data = {
@@ -615,7 +601,7 @@ class TestUsagesTestFiltering:
             ],
             "total": 2,
         }
-        xml = format_usages(data, exclude_tests=False)
+        xml = format_usages(data)
         assert 'total="2"' in xml
         assert "TestHandler" in xml
 

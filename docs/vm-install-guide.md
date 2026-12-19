@@ -74,7 +74,11 @@ A gateway usually does not recognize aliases such as `opus` and `sonnet`, which 
 A VM installed before the runtime archive existed (from PyPI wheels, no `/opt/ai-council`) cannot update this way: its updater cannot read the new manifest. Its agent reports no capabilities when it connects, so `agent-gateway` refuses the update without contacting the agent. The page shows `dispatch failed` immediately, its tooltip names the guide section to follow, and nothing changes on the VM. Run the installer on that VM once, with the token it already has, so that no second machine is registered:
 
 ```bash
-sudo bash -c 'AI_COUNCIL_API_TOKEN="$(sed -n "s/^AI_COUNCIL_AGENT_JWT_TOKEN=//p" /etc/council-agent/config.env)" COUNCIL_HOST=<host> COUNCIL_SCHEME=https bash -c "$(curl -fsSL https://<host>/install-council-agent.sh)"'
+sudo bash -c '
+  installer=$(curl -fsSL "https://<host>/install-council-agent.sh") &&
+  AI_COUNCIL_API_TOKEN="$(sed -n "s/^AI_COUNCIL_AGENT_JWT_TOKEN=//p" /etc/council-agent/config.env)" \
+    COUNCIL_HOST="<host>" COUNCIL_SCHEME=https bash -c "$installer"
+'
 ```
 
 A reinstall keeps the settings added to `config.env`, `~/.claude/settings.json`, the vendor CLI logins and the VM's task mode. On a `sysbox` VM it needs internet access again. If it cannot get it, it stops before touching the running agent; adding `WORKSPACE_CONTAINER_MODE=host` to the command moves the VM off Model B (the `sysbox` mode).

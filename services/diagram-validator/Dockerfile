@@ -42,8 +42,8 @@ RUN npm run bundle
 # ---------------------------------------------------------------------------
 # Stage 2: runtime dependencies — jsdom only.
 #
-# The pin is not repeated here: we reuse the service's own package.json and
-# strip everything that got bundled, so jsdom has exactly one source of truth.
+# Keep jsdom and its transitive dependencies on the same lockfile used by the
+# bundle stage. npm ci installs only the remaining manifest dependencies.
 # ---------------------------------------------------------------------------
 FROM node:22-alpine AS runtime-deps
 # `apk upgrade`, not just the pinned tag: Alpine publishes fixes into the branch
@@ -59,7 +59,7 @@ WORKDIR /rt
 COPY services/diagram-validator/package.json services/diagram-validator/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm \
     npm pkg delete dependencies.mermaid devDependencies scripts \
- && npm install --omit=dev --no-package-lock --no-audit --no-fund
+ && npm ci --omit=dev --no-audit --no-fund
 
 # ---------------------------------------------------------------------------
 # Stage 3: runtime.

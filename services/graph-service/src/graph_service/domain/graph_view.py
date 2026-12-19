@@ -131,13 +131,13 @@ async def get_project_graph(
     the languages shown (ADR-158). Empty at a level that reads no calls, never absent.
     """
     edge_types = LEVEL_TO_EDGES.get(level, ["DEPENDS_ON"])
-    edge_match = "|".join(edge_types)
-    reads_calls = "CALLS" in edge_types
 
     if start_fqn:
-        resolved_fqn = await resolve_fqn(start_fqn, project_id, repo)
+        resolved_fqn = await resolve_fqn(
+            start_fqn, project_id, repo, prefer_production_packages=level == "package" and not include_tests,
+        )
         graph = await _ego_graph(
-            repo, project_id, resolved_fqn, edge_match, depth,
+            repo, project_id, resolved_fqn, "|".join(edge_types), depth,
             include_tests=include_tests,
         )
         # Name the centre, because the CALLER cannot work it out. `resolve_fqn`
@@ -151,7 +151,7 @@ async def get_project_graph(
         graph["start_fqn"] = resolved_fqn
         graph["call_coverage"] = (
             await coverage_of(repo, project_id, [resolved_fqn, *(node["fqn"] for node in graph["nodes"])])
-            if reads_calls else []
+            if "CALLS" in edge_types else []
         )
         return graph
 
@@ -162,7 +162,7 @@ async def get_project_graph(
     graph["start_fqn"] = ""
     # The project's languages, not the view's nodes: a language whose analysis builds no call
     # edges contributes no node here, and is exactly the one the note is for.
-    graph["call_coverage"] = await coverage_of_project(repo, project_id) if reads_calls else []
+    graph["call_coverage"] = await coverage_of_project(repo, project_id) if "CALLS" in edge_types else []
     return graph
 
 

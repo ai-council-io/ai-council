@@ -21,7 +21,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::context_delivery;
+use super::{context_delivery, kb_gate_place};
 use crate::budget::Budget;
 use crate::config::{self, Config};
 use crate::event::{Event, Inbound, Reply, ToolKind};
@@ -225,6 +225,7 @@ pub(super) struct Reader {
     pub(super) window: PathBuf,
     pub(super) item: String,
     pub(super) key: String,
+    pub(super) gate_marker: Option<String>,
     /// The path the server is asked about, as the stand-in for a parked text names it.
     pub(super) path: String,
 }
@@ -268,12 +269,19 @@ fn reader_of(call: &Call, place: &Place) -> Option<Reader> {
     let window = window::window_dir(root, session, agent, own)?;
     let key = seen::key(&place.project.id, &place.path);
     let (item, path) = (format!("context-{key}"), place.path.clone());
+    let gate_marker = (!crate::path_text::is_absolute(&place.checkout)).then(|| {
+        kb_gate_place::marker_name(
+            &place.project.id,
+            &kb_gate_place::territory_of(&place.checkout),
+        )
+    });
     Some(Reader {
         session_dir,
         agent_dir,
         window,
         item,
         key,
+        gate_marker,
         path,
     })
 }

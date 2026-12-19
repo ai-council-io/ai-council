@@ -1,15 +1,12 @@
 import { memo } from 'react'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { EntryRowActions } from './EntryRowActions'
+import { KnowledgeSummary } from './KnowledgeSummary'
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip'
 import {
-  Trash2,
   Link2,
   Clock,
-  Pencil,
-  RotateCcw,
-  CheckCircle2,
   GitBranch,
   FlaskConical,
   GitMerge,
@@ -38,9 +35,11 @@ const TYPE_COLORS: Record<string, string> = {
 }
 
 interface KnowledgeCardProps {
+  query?: string
+  differenceAt?: number
   entry: KnowledgeItem
-  onDelete: (fqn: string) => void
-  onEdit: (fqn: string) => void
+  onDelete?: (fqn: string) => void
+  onEdit?: (fqn: string) => void
   onRestore?: (fqn: string) => void
   onApprove?: (fqn: string) => void
   selected?: boolean
@@ -64,7 +63,7 @@ interface KnowledgeCardProps {
  * page of them.
  */
 export const KnowledgeCard = memo(function KnowledgeCard({
-  entry,
+  entry, query = '', differenceAt,
   onDelete,
   onEdit,
   onRestore,
@@ -102,7 +101,8 @@ export const KnowledgeCard = memo(function KnowledgeCard({
     <Card
       className={cn(
         'overflow-hidden transition-colors',
-        (selected || (selectable && checked)) && 'ring-2 ring-primary',
+        selected && 'ring-2 ring-primary',
+        selectable && checked && 'border-primary bg-primary/10',
         isDeleted && 'opacity-60',
         (selectable || onSelect) && 'cursor-pointer hover:bg-accent/50',
       )}
@@ -111,8 +111,13 @@ export const KnowledgeCard = memo(function KnowledgeCard({
       }
     >
       <CardHeader className="pb-2 pt-3 px-4">
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-2 flex-wrap">
+        <KnowledgeSummary entry={entry} query={query} differenceAt={differenceAt} selected={selected}
+          onOpen={selectable ? undefined : onSelect}
+          actions={!selectable && onEdit && onDelete && <div className="flex shrink-0" onClick={event => event.stopPropagation()}>
+            <EntryRowActions entry={entry} onEdit={onEdit} onDelete={onDelete} onApprove={onApprove} onRestore={onRestore} />
+          </div>} />
+        <div>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             {selectable && (
               <SelectCheckbox
                 checked={!!checked}
@@ -162,6 +167,7 @@ export const KnowledgeCard = memo(function KnowledgeCard({
                   : `supersedes another${supersedes > 1 ? ` ×${supersedes}` : ''}`}
               </Badge>
             )}
+            {entry.validation_state === 'unvalidated' && <Badge variant="outline">unvalidated</Badge>}
             <ReviewMarkBadges claim={entry.claim} />
             {assembledFrom > 0 && (
               // AF-232. Not a property of the entry so much as a caveat about it: the
@@ -184,13 +190,15 @@ export const KnowledgeCard = memo(function KnowledgeCard({
             {tickets !== null && entry.history && (
               <Badge
                 variant="outline"
-                className="gap-1 border-foreground/40 text-muted-foreground"
+                className="max-w-full gap-1 whitespace-normal border-foreground/40 text-muted-foreground"
                 title={`Ticket history, not how the code works now: distilled from ${
                   ticketsPhrase(entry.history) ?? 'a ticket'
                 }`}
               >
-                <History className="h-3 w-3" />
-                {tickets.length > 0 ? `history ${tickets.map((n) => `#${n}`).join(' ')}` : 'history'}
+                <History className="h-3 w-3 shrink-0" />
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {tickets.length > 0 ? `history ${ticketsPhrase(entry.history, false)}` : 'history'}
+                </span>
               </Badge>
             )}
             {waiting && entry.uncommitted && (
@@ -218,88 +226,8 @@ export const KnowledgeCard = memo(function KnowledgeCard({
                 deleted
               </Badge>
             )}
-            {entry.tags.map((tag) => (
-              <Badge key={tag} variant="secondary" className="text-xs">
-                {tag}
-              </Badge>
-            ))}
-          </div>
-          <div
-            className={cn('flex items-center gap-0.5', selectable && 'hidden')}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {isDeleted ? (
-              // An entry in the trash is only ever restored: knowledge has no permanent delete, and a
-              // second delete changes nothing (the server answers `already_deleted`).
-              onRestore && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
-                    onClick={() => onRestore(entry.fqn)}
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>Restore entry</TooltipContent>
-              </Tooltip>
-              )
-            ) : isDraft && onApprove ? (
-              <>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 w-7 p-0 text-muted-foreground hover:text-primary"
-                      onClick={() => onApprove(entry.fqn)}
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Approve draft</TooltipContent>
-                </Tooltip>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
-                  onClick={() => onDelete(entry.fqn)}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
-                  onClick={() => onEdit(entry.fqn)}
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
-                  onClick={() => onDelete(entry.fqn)}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
-              </>
-            )}
           </div>
         </div>
-        <h3
-          className={cn(
-            'font-semibold text-sm mt-1',
-            isDeleted && 'line-through text-muted-foreground',
-          )}
-        >
-          {entry.title}
-        </h3>
         {isUnreviewed && (
           <p className="mt-1 text-xs text-muted-foreground">
             {entry.source === 'seed'
@@ -332,7 +260,7 @@ export const KnowledgeCard = memo(function KnowledgeCard({
         )}
       </CardHeader>
       <CardContent className="px-4 pb-3 pt-0">
-        <div className="flex items-center gap-3 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
           {entry.authors && entry.authors.length > 0 && (
             <AuthorBadges authors={entry.authors} />
           )}
@@ -348,7 +276,7 @@ export const KnowledgeCard = memo(function KnowledgeCard({
           {entry.branches && entry.branches.length > 0 && (
             <span className="flex items-center gap-1" title="Branches this entry lives on">
               <GitBranch className="h-3 w-3" />
-              <span className="font-mono">{entry.branches.join(', ')}</span>
+              <span className="min-w-0 font-mono [overflow-wrap:anywhere]">{entry.branches.join(', ')}</span>
             </span>
           )}
           {(entry.updated_at || entry.created_at) && (

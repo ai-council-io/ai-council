@@ -18,12 +18,16 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::refusal::{self, Debtor, Verdict};
 use crate::{ledger, rulebook};
 
 /// `OWED_UNKNOWN_MAX`'s default: verdict-less calls to wait before handing the material over again.
 pub const UNKNOWN_MAX: u32 = 2;
+// Sibling PreToolUse hooks may still be running before the client records a refusal. A batch
+// can consume the whole count in milliseconds, so give the client a full context-hook timeout.
+const RECEIPT_GRACE: Duration = Duration::from_secs(35);
 
 /// The hook's places for this reader.
 #[derive(Debug, Clone, Copy)]
@@ -62,14 +66,14 @@ pub fn settle_all(debtor: &Debtor, places: &Places, unknown_max: u32, now: i64) 
         match verdict {
             Verdict::Arrived => {
                 let how = "confirmed by the transcript — the model has it";
-                settled.log.extend(commit(&owed, places, how, now));
+                settled.log.extend(commit(&owed, places, how, now, true));
             }
             Verdict::Lost => {
                 let why = "LOST to another hook's refusal on the same call";
                 settled.log.extend(give_back(&owed, places.queue, why));
                 settled.lost_notice = Some(LOST);
             }
-            Verdict::Unknown if unknowns >= unknown_max => {
+            Verdict::Unknown if unknowns >= unknown_max && receipt_grace_elapsed(&owed) => {
                 let why = format!("UNCONFIRMED after {unknowns} calls");
                 settled.log.extend(give_back(&owed, places.queue, &why));
                 settled.lost_notice = Some(UNCONFIRMED);
@@ -84,6 +88,10 @@ pub fn settle_all(debtor: &Debtor, places: &Places, unknown_max: u32, now: i64) 
         }
     }
     settled
+}
+
+fn receipt_grace_elapsed(owed: &Path) -> bool {
+    !crate::reanalysis::touched_within(&owed.join("phrase"), RECEIPT_GRACE)
 }
 
 fn name_of(path: &Path) -> String {
@@ -112,8 +120,8 @@ fn files_in(dir: &Path) -> Vec<PathBuf> {
 pub fn give_back(owed: &Path, queue: &Path, why: &str) -> Vec<String> {
     let mut log = Vec::new();
     let _ = fs::create_dir_all(queue);
-    let items = files_in(&owed.join("items"));
-    for item in items.into_iter().chain(files_in(&owed.join("ledgers"))) {
+    let ledgers = files_in(&owed.join("ledgers"));
+    for item in ledgers.into_iter().chain(files_in(&owed.join("items"))) {
         let name = name_of(&item);
         if fs::rename(&item, queue.join(&name)).is_err() {
             log.push(format!(
@@ -131,12 +139,12 @@ pub fn give_back(owed: &Path, queue: &Path, why: &str) -> Vec<String> {
 
 /// `_hook_commit_owed`: the books of a hand-over that reached the reader. `how` says how that is
 /// known — the transcript, or nothing at all for a call without a `tool_use_id`.
-pub fn commit(owed: &Path, places: &Places, how: &str, now: i64) -> Vec<String> {
+pub fn commit(owed: &Path, places: &Places, how: &str, now: i64, confirmed: bool) -> Vec<String> {
     let mut log = Vec::new();
     let printed_in = fs::read_to_string(owed.join("window")).unwrap_or_default();
     let printed_in = printed_in.split('\n').next().unwrap_or("");
     if !printed_in.is_empty() && Path::new(printed_in) == places.window {
-        commit_ledgers(&owed.join("ledgers"), places.window, now);
+        commit_ledgers(&owed.join("ledgers"), places.window, now, confirmed);
         log.extend(commit_rulebook(owed));
     } else if !printed_in.is_empty() {
         log.push(format!(
@@ -150,7 +158,23 @@ pub fn commit(owed: &Path, places: &Places, how: &str, now: i64) -> Vec<String> 
     log
 }
 
-fn commit_ledgers(ledgers: &Path, window: &Path, now: i64) {
+fn commit_place(window: &Path, item: &str, marker: &str) {
+    let Some(key) = item
+        .strip_prefix("context-")
+        .filter(|k| crate::window::is_plain_name(k))
+    else {
+        return;
+    };
+    if marker.starts_with("kb-ok-") && Path::new(marker).file_name() == Some(marker.as_ref()) {
+        let _ = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(window.join(marker));
+        crate::seen::mark(window, key);
+    }
+}
+
+fn commit_ledgers(ledgers: &Path, window: &Path, now: i64, confirmed: bool) {
     for file in files_in(ledgers) {
         let name = name_of(&file);
         let Ok(text) = fs::read_to_string(&file) else {
@@ -160,6 +184,11 @@ fn commit_ledgers(ledgers: &Path, window: &Path, now: i64) {
             ledger::commit_conventions(&text, window, now);
         } else if name.starts_with(".kno-") {
             ledger::commit_knowledge(&text, window, now);
+        } else if let Some(item) = name
+            .strip_prefix(ledger::PLACE_PREFIX)
+            .filter(|_| confirmed)
+        {
+            commit_place(window, item, &text);
         }
     }
 }

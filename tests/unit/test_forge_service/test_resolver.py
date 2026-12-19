@@ -27,11 +27,11 @@ from ai_council_proto.ai_council.state.v1 import (
     ListForgeInstallationsRequest,
     ListForgeInstallationsResponse,
 )
-from ai_council_shared.forge_providers import forge_provider
+from ai_council_shared.forge_providers import AuthMethod, forge_provider
 from cryptography.fernet import Fernet
 from forge_service.adapter import PushToken
 from forge_service.config import Settings
-from forge_service.credential_resolver import ForgeCredentialResolver
+from forge_service.credential_resolver import ForgeCredentialResolver, UserForgeCredential
 from forge_service.crypto import TokenCipher
 from forge_service.factory import ForgeProviderFactory
 from forge_service.forge_build import ForgeBuild
@@ -606,7 +606,7 @@ class _StubTokenProvider:
     async def get_access_token(self) -> str:
         return "access-token"
 
-    async def refresh_access_token(self) -> str:
+    async def refresh_access_token(self, _rejected_token: str | None = None, /) -> str:
         return "access-token"
 
     async def mint_push_token(self) -> PushToken:
@@ -619,12 +619,15 @@ class _StubUserScopedFactory:
     def __init__(self, base_url: str = "https://gitlab.example", forges: ForgeTable = STAND_IN_TABLE) -> None:
         self.base_url = base_url
         self.forges = forges
-        self.provider_calls = 0
         self.generation = 0
 
-    async def user_token_provider(self, provider: str, user_id: str) -> _StubTokenProvider:
-        self.provider_calls += 1
-        return _StubTokenProvider(self.base_url)
+    async def adapter_credentials(self, provider: str, user_id: str) -> UserForgeCredential:  # noqa: ARG002
+        return UserForgeCredential(AuthMethod.OAUTH_APP, "app", "secret", self.base_url, "revision")
+
+    def token_provider_for(
+        self, user_id: str, creds: UserForgeCredential, at: ForgeInstance,  # noqa: ARG002
+    ) -> _StubTokenProvider:
+        return _StubTokenProvider(creds.base_url)
 
     def connection_generation(self, provider: str, user_id: str) -> int:  # noqa: ARG002
         return self.generation
@@ -774,7 +777,7 @@ class TestUserScopedAdapterTTL:
         await resolver.close()
 
     async def test_base_url_change_retires_and_rebuilds_client(self) -> None:
-        """An origin rotation is the one case that must displace the client.
+        """An origin rotation must displace the client.
 
         Pooled connections point at the old host, so the transport cannot be
         reused — but it is retired, not aclosed under a possible concurrent

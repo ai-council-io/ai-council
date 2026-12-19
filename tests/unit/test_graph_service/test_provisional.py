@@ -125,6 +125,8 @@ class TestTheReadFilter:
 class TestTheListingHonoursTheAcceptance:
     """"A draft is not visible in `list_knowledge` by default" — at the real builder."""
 
+    _LIST_GUARD = f"k.{PROVISIONAL_UNTIL} IS NULL OR"
+
     @staticmethod
     def _build(**over: object) -> tuple[str, str]:
         from graph_service.domain.knowledge.listing import _build_list_knowledge_cypher
@@ -138,21 +140,22 @@ class TestTheListingHonoursTheAcceptance:
 
     def test_the_default_listing_excludes_provisional_entries(self) -> None:
         page, count = self._build()
-        assert f"k.{PROVISIONAL_UNTIL} IS NULL" in page
-        assert f"k.{PROVISIONAL_UNTIL} IS NULL" in count, (
+        assert self._LIST_GUARD in page
+        assert self._LIST_GUARD in count, (
             "the count query kept provisional rows, so `total` would exceed the page"
         )
 
     def test_asking_for_provisional_entries_drops_the_restriction(self) -> None:
         from graph_service.domain.knowledge.listing import ListingLayers
 
-        page, _count = self._build(layers=ListingLayers(include_provisional=True))
-        assert f"k.{PROVISIONAL_UNTIL} IS NULL" not in page
+        page, count = self._build(layers=ListingLayers(include_provisional=True))
+        assert self._LIST_GUARD not in page
+        assert self._LIST_GUARD not in count
 
     def test_the_restriction_is_independent_of_the_deleted_flag(self) -> None:
         """Two different exclusions: deleted is retired, provisional is unverified."""
         page, _ = self._build(include_deleted=True)
-        assert f"k.{PROVISIONAL_UNTIL} IS NULL" in page
+        assert self._LIST_GUARD in page
         assert "k.deleted_at IS NULL" not in page
 
 
@@ -436,21 +439,20 @@ class TestPromotionRunsItsOwnPath:
 
     @pytest.mark.asyncio
     async def test_the_writer_is_told_when_their_write_promoted_a_draft(self) -> None:
-        """`create_knowledge`'s half of the contract, with the promotion mocked ONLY
-        because what is under test here is the reporting, not the promotion."""
+        """A store by title carries the promotion reported by its edit through to the writer."""
         from unittest.mock import AsyncMock, patch
 
         from graph_service.domain.knowledge.entries import create_knowledge
         from graph_service.domain.knowledge.rows import _TitleLookup
 
         for promoted, expected in ((True, True), (False, None)):
+            edited: dict[str, object] = {"fqn": "existing"}
+            if promoted:
+                edited["promoted_from_provisional"] = True
             with (
                 patch(f"{_TITLE_ROAD_MODULE}._find_entry_by_title_type",
                       AsyncMock(return_value=_TitleLookup(fqn="existing"))),
-                patch(f"{_KNOWLEDGE_MODULE}._upsert_existing_entry",
-                      AsyncMock(return_value={"fqn": "existing"})),
-                patch(f"{_KNOWLEDGE_MODULE}._promote_if_provisional",
-                      AsyncMock(return_value=promoted)),
+                patch(f"{_KNOWLEDGE_MODULE}.update_knowledge", AsyncMock(return_value=edited)),
             ):
                 result = await create_knowledge(
                     AsyncMock(), "proj", "note", "T", "c", upsert_by_title=True,

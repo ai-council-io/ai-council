@@ -271,6 +271,8 @@ export interface ReviewRequest {
 export interface ReviewActivity {
   /** A run of this line going now; EMPTY when none is. */
   run_id: string
+  /** Latest attempt if it ended without a result, empty after completion, absent without a receipt. */
+  incomplete_run_id?: string | null
   /** Its model calls answered and planned so far (ADR-169); both 0 until anything is planned. */
   calls_done: number
   calls_total: number

@@ -274,28 +274,27 @@ def tags_json(tags: Iterable[str]) -> str:
 #: Every text of an entry holds its number, not only the head: a revision any line wrote (ADR-233 BR-D4) — on a
 #: branch the writer may not read, or one later deleted — so a number a branch gave an entry is not handed to
 #: another entry on main and collides when the branch merges. The entry's own revisions are its own (``k.fqn <>
-#: $fqn``). A revision's holder is answered with ``revision`` set, and its title is not read back: it is the text of
-#: a line the writer may not see. Revisions are looked for under entries that ever recorded one (``revision_seq``,
-#: set by the revision's own write): measured on the stand graph, 13 765 store accesses against 13 761 for the heads
-#: alone, where a look under every entry cost 71 419.
+#: $fqn``). A revision's title is withheld from the refusal because it may belong to a line the writer cannot see.
+#: Traverse revisions from the indexed entry and only when it has a revision sequence (defect 05ac45b4).
 REQUIREMENT_NUMBER_HOLDERS_CYPHER = """
 // knowledge:requirement-number-holders
 MATCH (k:KnowledgeEntry {project_id: $pid})
 USING INDEX SEEK k:KnowledgeEntry(project_id, content_hash)
-WHERE k.content_hash IS NOT NULL AND k.fqn <> $fqn AND k.title STARTS WITH $number
-  AND any(needle IN $requirement_tag WHERE k.tags CONTAINS needle)
-RETURN k.fqn AS fqn, k.title AS title, '' AS revision, k.title AS head_title, k.deleted_at AS deleted_at,
+WHERE k.content_hash IS NOT NULL AND k.fqn <> $fqn
+WITH k,
+     CASE WHEN k.title STARTS WITH $number AND any(needle IN $requirement_tag WHERE k.tags CONTAINS needle)
+          THEN [{title: k.title, revision: ''}] ELSE [] END AS head,
+     CASE WHEN k.revision_seq IS NOT NULL THEN
+          [(k)<-[:REVISION_OF]-(r:KnowledgeRevision)
+           WHERE r.title STARTS WITH $number AND any(needle IN $requirement_tag WHERE r.tags CONTAINS needle)
+           | {title: r.title, revision: r.fqn}]
+          ELSE [] END AS revisions
+UNWIND head + revisions AS holder
+RETURN k.fqn AS fqn, holder.title AS title, holder.revision AS revision,
+       k.title AS head_title, k.deleted_at AS deleted_at,
        coalesce(toLower(toString(k.is_draft)), '') = 'true' AS is_draft,
        coalesce(k.draft_owner_id, '') AS draft_owner_id
-UNION ALL
-MATCH (k:KnowledgeEntry {project_id: $pid})
-USING INDEX SEEK k:KnowledgeEntry(project_id, content_hash)
-WHERE k.content_hash IS NOT NULL AND k.fqn <> $fqn AND k.revision_seq IS NOT NULL
-MATCH (r:KnowledgeRevision)-[:REVISION_OF]->(k)
-WHERE r.title STARTS WITH $number AND any(needle IN $requirement_tag WHERE r.tags CONTAINS needle)
-RETURN k.fqn AS fqn, r.title AS title, r.fqn AS revision, k.title AS head_title, k.deleted_at AS deleted_at,
-       coalesce(toLower(toString(k.is_draft)), '') = 'true' AS is_draft,
-       coalesce(k.draft_owner_id, '') AS draft_owner_id
+ORDER BY revision <> ''
 """
 
 

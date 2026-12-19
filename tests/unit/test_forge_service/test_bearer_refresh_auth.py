@@ -21,13 +21,15 @@ class _FakeTokenProvider:
         self.refreshed = refreshed
         self.get_calls = 0
         self.refresh_calls = 0
+        self.rejected_tokens: list[str | None] = []
 
     async def get_access_token(self) -> str:
         self.get_calls += 1
         return self.access
 
-    async def refresh_access_token(self) -> str:
+    async def refresh_access_token(self, rejected_token: str | None = None, /) -> str:
         self.refresh_calls += 1
+        self.rejected_tokens.append(rejected_token)
         return self.refreshed
 
     async def mint_push_token(self) -> PushToken:  # pragma: no cover - unused here
@@ -76,6 +78,7 @@ async def test_auth_refreshes_exactly_once_on_401() -> None:
     assert call_count == 2
     assert seen_auth == ["Bearer expired", "Bearer fresh"]
     assert provider.refresh_calls == 1
+    assert provider.rejected_tokens == ["expired"]
 
 
 @pytest.mark.asyncio

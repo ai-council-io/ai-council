@@ -109,7 +109,7 @@ impl Claimed {
         let mut reports = String::new();
         for name in &self.names {
             let _ = fs::rename(self.dir.join(name), items.join(name));
-            for kind in [".reg-", ".kno-", ".rcp-"] {
+            for kind in [".reg-", ".kno-", ".rcp-", crate::ledger::PLACE_PREFIX] {
                 for side in [&self.dir, &self.queue] {
                     let ledger = side.join(format!("{kind}{name}"));
                     if ledger.is_file() {
@@ -197,6 +197,27 @@ pub struct Handover<'a> {
     pub hook_self: &'a str,
 }
 
+/// The refusal's own first line: what the reader's record is asked about when the call's id cannot
+/// name the result (`refusal::words_witness`). One spelling, used by `reason` as well.
+pub fn sentence(handover: &Handover) -> String {
+    let tool = if handover.tool.is_empty() {
+        "This tool"
+    } else {
+        handover.tool
+    };
+    let parts = if handover.parts.is_empty() {
+        "material"
+    } else {
+        handover.parts
+    };
+    let whose = if handover.rulebook_project.is_empty() {
+        String::new()
+    } else {
+        format!(" (project {})", handover.rulebook_project)
+    };
+    format!("{tool} {PHRASE} {parts} first{whose}.")
+}
+
 /// The refusal's reason, word for word as the bash hook's heredoc writes it; `None` for an empty
 /// payload.
 pub fn reason(handover: &Handover) -> Option<String> {
@@ -209,21 +230,12 @@ pub fn reason(handover: &Handover) -> Option<String> {
     } else {
         handover.tool
     };
-    let parts = if handover.parts.is_empty() {
-        "material"
-    } else {
-        handover.parts
-    };
     let project = handover.rulebook_project;
-    let whose = if project.is_empty() {
-        String::new()
-    } else {
-        format!(" (project {project})")
-    };
     let notice = crate::refusal::notice("deliver-to-agent", tool, handover.hook_self)?;
     let what = what_it_is(project);
+    let sentence = sentence(handover);
     Some(format!(
-        "{notice}\n\n{tool} {PHRASE} {parts} first{whose}.\n\n{body}\n\n{what}\n\
+        "{notice}\n\n{sentence}\n\n{body}\n\n{what}\n\
          The hook blocks only this one call and has now handed over what it held: the\n\
          same call, sent again, goes through unless more was queued meanwhile, which\n\
          arrives the same way. Nothing about your task or its data has changed."

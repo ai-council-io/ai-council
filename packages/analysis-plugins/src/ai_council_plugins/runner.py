@@ -413,7 +413,7 @@ async def _run_l0_stack_detection(
     results["L0_stack"] = l0_result
     logger.info(
         "[%s] L0 stack detection completed in %.1fs: %d technologies",
-        project_id, l0_elapsed, len(l0_result.nodes),
+        project_id, l0_elapsed, len(l0_result.edges),
     )
     if on_layer_complete is not None:
         await on_layer_complete("L0_stack", "L0", l0_result)

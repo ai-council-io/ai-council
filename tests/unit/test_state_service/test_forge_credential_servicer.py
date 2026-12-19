@@ -42,6 +42,7 @@ def _row(
     row.client_secret_enc = secret_enc
     row.base_url = base_url
     row.auth_method = "oauth_app"
+    row.forge_revision = "22222222-2222-2222-2222-222222222222"
     row.updated_at = datetime(2026, 7, 14, tzinfo=UTC)
     return row
 
@@ -80,6 +81,7 @@ class TestUpsert:
         # Response carries only metadata — no secret field exists on the entry.
         assert resp.entry.client_id == "cid"
         assert resp.entry.has_secret is True
+        assert resp.entry.forge_revision == "22222222-2222-2222-2222-222222222222"
         assert not hasattr(resp.entry, "client_secret")
 
     async def test_missing_client_id_rejected(self, servicer: StateServiceImpl) -> None:
@@ -144,6 +146,7 @@ class TestGet:
         assert resp.found is True
         assert resp.entry.client_id == "cid"
         assert resp.entry.has_secret is True
+        assert resp.entry.forge_revision == "22222222-2222-2222-2222-222222222222"
         assert resp.client_secret == "s3cret"
         # The instance travels with the pair — a client_id alone cannot be used.
         assert resp.entry.base_url == "https://gitlab.example"

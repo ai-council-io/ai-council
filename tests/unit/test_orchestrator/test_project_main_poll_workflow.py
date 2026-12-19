@@ -21,22 +21,37 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from datetime import timedelta
 
 import pytest
+from orchestrator_service.activities import analysis_queue as queue_activities
 from orchestrator_service.activities.project_poll import (
     ForgeProjectToPoll,
     PollResult,
     RepoToPoll,
 )
-from orchestrator_service.analysis_request import AnalysisRequestSpec
+from orchestrator_service.activities.resolve_analyze_input import ResolvedAnalyzeInput
+from orchestrator_service.analysis_request import (
+    AnalysisRequestSpec,
+    AnalyzeProjectInput,
+    analysis_child_workflow_id,
+    queue_workflow_id,
+)
+from orchestrator_service.workflows.analysis_queue import AnalysisQueueWorkflow
+from orchestrator_service.workflows.analyze_project import AnalyzeProjectOutput
 from orchestrator_service.workflows.project_main_poll import (
     ProjectMainPollSweepInput,
     ProjectMainPollSweepOutput,
     ProjectMainPollSweepWorkflow,
 )
-from temporalio import activity
+from temporalio import activity, workflow
+from temporalio.client import WorkflowFailureError
+from temporalio.common import RetryPolicy
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Worker
+from temporalio.worker import Replayer, Worker
+
+from tests.waiting import wait_until_awaited
 
 QUEUE = "test-project-main-poll"
 
@@ -71,6 +86,11 @@ async def fake_create_job(project_id: str) -> str:
 @activity.defn(name="enqueue_analysis")
 async def fake_enqueue(spec: AnalysisRequestSpec) -> None:
     _enqueued.append(spec)
+
+
+@activity.defn(name="read_main_poll_retry_sha")
+async def no_failed_poll(project_id: str) -> str:
+    return ""
 
 
 @activity.defn(name="poll_repository_commits")
@@ -118,7 +138,7 @@ async def _run(env: WorkflowEnvironment) -> ProjectMainPollSweepOutput:
         workflows=[ProjectMainPollSweepWorkflow],
         activities=[
             fake_list, fake_poll_repo, fake_repo_watermark, fake_watermark,
-            fake_create_job, fake_enqueue,
+            fake_create_job, fake_enqueue, no_failed_poll,
         ],
     )
     task = asyncio.create_task(_worker_run(worker))
@@ -156,6 +176,145 @@ def _project(
             is_first=True,
         )],
     )
+
+
+@workflow.defn(name="AnalyzeProjectWorkflow", sandboxed=False)
+class PollAnalysis:
+    @workflow.run
+    async def run(self, inp: AnalyzeProjectInput) -> AnalyzeProjectOutput:
+        return await workflow.execute_activity(
+            "analyse_tip",
+            inp,
+            result_type=AnalyzeProjectOutput,
+            start_to_close_timeout=timedelta(seconds=30),
+            retry_policy=RetryPolicy(maximum_attempts=1),
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["exception", "failed", "cancelled"])
+@pytest.mark.parametrize("coalesced", [False, True])
+async def test_quiet_poll_retries_failed_analysis(
+    monkeypatch: pytest.MonkeyPatch, outcome: str, coalesced: bool,
+) -> None:
+    project_id = "recovery"
+    tip = "0" * 40
+    blocker = asyncio.Event()
+    initial_started = asyncio.Event()
+    analysed: list[tuple[str, str]] = []
+    job_statuses: dict[str, tuple[str, str]] = {}
+    jobs = 0
+
+    @activity.defn(name="list_forge_projects_for_poll")
+    async def list_at_watermark() -> list[ForgeProjectToPoll]:
+        sha = _repo_watermark_calls[-1][1] if _repo_watermark_calls else "0" * 40
+        return [_project(project_id, sha)]
+
+    @activity.defn(name="poll_repository_commits")
+    async def poll_tip(owner_id: str, project_id: str, repo: RepoToPoll) -> PollResult:
+        return PollResult(
+            project_id=project_id,
+            has_new_commits=tip != repo.last_polled_sha,
+            new_head_sha=tip if tip != repo.last_polled_sha else "",
+        )
+
+    @activity.defn(name="create_analysis_job")
+    async def create_job(project_id: str) -> str:
+        nonlocal jobs
+        jobs += 1
+        return f"poll-job-{jobs}"
+
+    @activity.defn(name="resolve_analyze_input")
+    async def resolve(spec: AnalysisRequestSpec) -> ResolvedAnalyzeInput:
+        return ResolvedAnalyzeInput(input=AnalyzeProjectInput(
+            project_id=spec.project_id, repository_url="", job_id=spec.job_id, mode=spec.mode,
+        ))
+
+    @activity.defn(name="update_job_progress")
+    async def mark(
+        job_id: str, status: str, layer: str, progress: float, error: str, repo_heads: str,
+    ) -> None:
+        job_statuses[job_id] = (status, error)
+
+    failing_job = "poll-job-2" if coalesced else "poll-job-1"
+
+    @activity.defn
+    async def analyse_tip(inp: AnalyzeProjectInput) -> AnalyzeProjectOutput:
+        if inp.job_id == "poll-job-1":
+            initial_started.set()
+            await blocker.wait()
+        if inp.job_id == failing_job:
+            if outcome == "exception":
+                raise ApplicationError("temporary clone error", non_retryable=True)
+            if outcome == "failed":
+                return AnalyzeProjectOutput(project_id, "failed", [], ["temporary clone error"])
+        analysed.append((inp.job_id or "", tip))
+        return AnalyzeProjectOutput(project_id, "completed", ["L1"], [])
+
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        monkeypatch.setattr(queue_activities, "_resolve_temporal_client", lambda: env.client)
+        monkeypatch.setattr(queue_activities.settings, "task_queue", QUEUE)
+        async with Worker(
+            env.client,
+            task_queue=QUEUE,
+            workflows=[ProjectMainPollSweepWorkflow, AnalysisQueueWorkflow, PollAnalysis],
+            activities=[
+                list_at_watermark, poll_tip, create_job, fake_repo_watermark, fake_watermark,
+                queue_activities.enqueue_analysis, queue_activities.read_main_poll_retry_sha,
+                resolve, mark, analyse_tip,
+            ],
+        ):
+            async def sweep() -> ProjectMainPollSweepOutput:
+                result = await env.client.execute_workflow(
+                    ProjectMainPollSweepWorkflow.run, ProjectMainPollSweepInput(),
+                    id="test-project-poll-sweep", task_queue=QUEUE,
+                )
+                assert result.failed_project_ids == []
+                return result
+
+            assert (await sweep()).analyses_triggered == 0  # no queue exists yet
+            tip = "a" * 40
+            assert (await sweep()).analyses_triggered == 1
+            await asyncio.wait_for(initial_started.wait(), timeout=10)
+            assert (await sweep()).analyses_triggered == 0  # active analysis
+            queue = env.client.get_workflow_handle(queue_workflow_id(project_id))
+            if coalesced:
+                tip = "b" * 40
+                assert (await sweep()).analyses_triggered == 1
+                tip = "c" * 40
+                assert (await sweep()).analyses_triggered == 1
+                assert await queue.query(AnalysisQueueWorkflow.pending_keys) == ["poll-bbbbbbbb"]
+            if outcome == "cancelled":
+                if coalesced:
+                    await queue.signal(AnalysisQueueWorkflow.cancel_request, failing_job)
+                else:
+                    child = env.client.get_workflow_handle(analysis_child_workflow_id(
+                        project_id, failing_job,
+                    ))
+                    await child.cancel()
+                    with pytest.raises(WorkflowFailureError):
+                        await child.result()
+            blocker.set()
+
+            async def queue_idle() -> bool:
+                return not await queue.query(AnalysisQueueWorkflow.active_job_ids)
+
+            await wait_until_awaited(queue_idle, "the initial analyses reach terminal state")
+            assert dict(_repo_watermark_calls)[f"{project_id}-r1"] == tip
+            if coalesced:
+                assert job_statuses["poll-job-3"] == (
+                    "cancelled", "covered by queued job poll-job-2",
+                )
+            retry = await sweep()
+            assert retry.projects_with_new_commits == 0
+            assert retry.analyses_triggered == (0 if outcome == "cancelled" else 1)
+            await wait_until_awaited(queue_idle, "the retry reaches terminal state")
+            if outcome != "cancelled":
+                assert analysed[-1] == (f"poll-job-{jobs}", tip)
+            assert (await sweep()).analyses_triggered == 0
+            history = await queue.fetch_history()
+
+    await Replayer(workflows=[AnalysisQueueWorkflow]).replay_workflow(history)
 
 
 @pytest.mark.asyncio

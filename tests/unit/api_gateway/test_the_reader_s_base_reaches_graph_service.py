@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
-from api_gateway.routes import conventions
+from api_gateway.routes import conventions, entity_context, tickets
 from api_gateway.routes.conventions import router
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 from httpx import ASGITransport, AsyncClient
 
 PROJECT = "a1000000-0000-4000-8000-000000000001"
@@ -184,6 +185,43 @@ async def test_one_entry_without_a_base_forwards_none(monkeypatch: pytest.Monkey
     forwarded = await _entry_forwarded("branch=feat/x", monkeypatch)
 
     assert (forwarded.base, forwarded.branch) == ("", "feat/x")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("route", "path", "rpc", "payload"),
+    [(entity_context.router, "entity-context/file/a.py", "get_entity_context", "{}"),
+     (tickets.router, "tickets/42", "get_ticket_detail", '{"ticket": {"external_id": "42"}}')],
+)
+@pytest.mark.parametrize("line", [("", "", ""), ("feat/x", REPO, BASE)])
+async def test_context_and_ticket_forward_the_reader_line(
+    route: APIRouter, path: str, rpc: str, payload: str, line: tuple[str, str, str],
+) -> None:
+    answer = AsyncMock(return_value=_FakeState(json_payload=payload))
+    app = FastAPI()
+    app.include_router(route)
+    app.state.grpc_pool = _FakeState(
+        graph=_FakeState(**{rpc: answer}),
+        state=_FakeState(get_project=AsyncMock(return_value=_FakeState(project=_FakeState(path="")))),
+    )
+
+    @app.middleware("http")
+    async def _auth(request, call_next):  # type: ignore[no-untyped-def]
+        request.state.user_id = "u1"
+        return await call_next(request)
+
+    branch, repo_id, base = line
+    params: dict[str, str] = {"branch": branch, "repo_id": repo_id, "base": base} if branch else {}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get(f"/api/v1/projects/{PROJECT}/{path}", params=params)
+    assert response.status_code == 200, response.text
+    answer.assert_awaited_once()
+    sent = answer.await_args
+    assert sent is not None
+    request = sent.args[0]
+    decoded = type(request)().parse(bytes(request))
+    assert decoded.caller_user_id == "u1"
+    assert (decoded.branch, decoded.repo_id, decoded.base) == line
 
 
 async def _rag_forwarded(path: str, body: dict[str, Any]) -> Any:  # noqa: ANN401

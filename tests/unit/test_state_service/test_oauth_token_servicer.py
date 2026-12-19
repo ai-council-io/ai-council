@@ -143,7 +143,9 @@ class TestUpsertUserOAuthToken:
     ) -> None:
         await servicer.upsert_user_o_auth_token(
             UpsertUserOAuthTokenRequest(
-                user_id="u-1", provider="gitlab", access_token_enc=b"A", account_username="jdoe",
+                user_id="u-1", provider="gitlab", access_token_enc=b"A",
+                forge_binding="a" * 64, expected_forge_revision="11111111-1111-1111-1111-111111111111",
+                account_username="jdoe",
             ),
         )
         assert repo_mock.upsert_user_oauth_token.await_args.kwargs["token"].account_username == "jdoe"
@@ -184,6 +186,7 @@ class TestUpsertUserOAuthToken:
         await servicer.upsert_user_o_auth_token(
             UpsertUserOAuthTokenRequest(
                 user_id="u-1", provider="gitlab", access_token_enc=b"A",
+                forge_binding="a" * 64, expected_forge_revision="11111111-1111-1111-1111-111111111111",
             ),
         )
         assert repo_mock.upsert_user_oauth_token.await_args.kwargs["token"].expires_at is None

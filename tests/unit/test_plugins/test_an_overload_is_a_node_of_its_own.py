@@ -39,7 +39,6 @@ from ai_council_plugins.l3_metrics.python import PythonMetricsPlugin
 from ai_council_plugins.l3_metrics.typescript import TypeScriptMetricsPlugin
 from ai_council_shared.call_coverage import call_coverage
 from ai_council_shared.edge_provenance import resolve_provenance
-from analysis_worker.reanalyze import _with_own_l1
 from tree_sitter_language_pack import get_parser
 
 _JAVA = "p::java_function/"
@@ -63,17 +62,11 @@ def _write(tmp_path: Path, files: dict[str, str]) -> list[Path]:
 def _layer3(
     tmp_path: Path, language: Language, structure, metrics, paths: list[Path], only: str | None = None,  # noqa: ANN001
 ) -> AnalysisResult:
-    """L1 then L3 over the whole project — or over one file the way the edit hook runs it
-    (`reanalyze._run_plugins_for_file`): the project's L1 metadata with the file's own laid over it."""
+    """L1 over the whole project, then L3 over the project or a single source file."""
     l1 = structure.analyze_structure(context=AnalysisContext("p", tmp_path, language, paths))
     assert l1 is not None
     if only is not None:
         paths = [tmp_path / only]
-        own = structure.analyze_structure(context=AnalysisContext("p", tmp_path, language, paths))
-        l1 = AnalysisResult(
-            layer="L1_structure", language=language, nodes=own.nodes if own else [], edges=own.edges if own else [],
-            metadata=_with_own_l1(l1.metadata, own),
-        )
     l3 = metrics.compute_metrics(context=AnalysisContext(
         "p", tmp_path, language, paths, previous_results={"L1_structure": l1},
     ))

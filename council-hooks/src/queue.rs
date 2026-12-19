@@ -28,7 +28,7 @@ pub fn instead_of_beside(channels: Option<Channels>, agent_dir: &Path) -> Option
 /// `text` queued as `item`: written under a dot-name the drain's listing skips and renamed, so a drain
 /// at work on the same call never carries half of it.
 pub fn put(queue: &Path, item: &str, text: &str) -> bool {
-    let part = queue.join(format!(".part-{item}"));
+    let part = queue.join(format!(".part-{item}.{}", std::process::id()));
     let put = fs::create_dir_all(queue).is_ok()
         && fs::write(&part, text).is_ok()
         && fs::rename(&part, queue.join(item)).is_ok();

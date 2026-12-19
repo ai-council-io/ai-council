@@ -500,5 +500,21 @@ describe('ForgesSettingsPage', () => {
       setup({ connections: [] })
       expect(toast.error).not.toHaveBeenCalled()
     })
+
+    it.each([
+      ['forge_internal_address', /edit.*AI_COUNCIL_OUTBOUND_ALLOWED_INTERNAL/i],
+      ['forge_metadata_address', /cloud metadata.*edit/i],
+      ['forge_dns_temporary', /DNS resolver.*start the connection again/i],
+      ['forge_reauth_required', /reconnect your forge account/i],
+      ['forge_oauth_client', /check the OAuth application credentials/i],
+      ['forge_token_response', /invalid OAuth token response/i],
+    ])('shows the action for %s and clears it from the URL', (code, guidance) => {
+      setup({ forgeError: code })
+      expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(guidance))
+      expect(mockSetSearchParams).toHaveBeenCalledWith(new URLSearchParams(), { replace: true })
+      if (code === 'forge_metadata_address') {
+        expect(toast.error).not.toHaveBeenCalledWith(expect.stringContaining('AI_COUNCIL_OUTBOUND_ALLOWED_INTERNAL'))
+      }
+    })
   })
 })

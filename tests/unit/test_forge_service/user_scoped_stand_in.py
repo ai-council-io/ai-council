@@ -82,10 +82,6 @@ def _api_base_url(_settings: Settings, instance_url: str) -> str:
     return instance_url
 
 
-def _client(api_base_url: str, token_provider: UserTokenProvider) -> httpx.AsyncClient:
-    return httpx.AsyncClient(base_url=api_base_url, auth=BearerRefreshAuth(token_provider))
-
-
 async def _probe(_instance: ForgeInstance, _http: httpx.AsyncClient) -> ConnectionTestResult:
     return ConnectionTestResult(ok=True)
 
@@ -103,7 +99,7 @@ def stand_in_edition(
         dialect=_dialect(provider, scope),
         api_base_url=_api_base_url,
         auth=BearerRefreshAuth,
-        client=_client,
+        api_paths=("/api",),
         adapter=_adapter,
         probe=probe,
         verify_token=verify_token,

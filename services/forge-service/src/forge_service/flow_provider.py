@@ -1,31 +1,4 @@
-"""Lazy OAuth flow provider for forge-service (T1.11.b.c, ADR-024 / P1.11).
-
-T1.11.b.c moves the decision "is GitLab/GitHub OAuth configured?" from
-boot time (``bootstrap.build_forge_deps``) to per-RPC: the servicer
-asks :class:`OAuthFlowProvider` for a flow on every Connect /
-Disconnect / callback call, and the provider reads the relevant
-``forge.*`` keys from state-service ``system_config`` (cached upstream
-by :class:`~forge_service.system_config_cache.SystemConfigReader`).
-
-This solves the deployment gap that has kept ``forge-service`` out of
-``infrastructure/docker-compose.yml`` since T1.5.f — operators no
-longer need OAuth App credentials in env vars before the container
-boots.  See knowledge decision
-``forge-service-boot-time-config-is-a-design-dead-end-runtime-editable-required-follow-up-to-t1-5-f``
-for the full context.
-
-Flow handlers are constructed cheaply (:class:`AuthorizationCodeFlow` and
-:class:`GitHubAppInstallFlow` accept their credentials as ctor args
-since T1.11.b.c).  The shared ``httpx.AsyncClient`` for the token
-exchanges lives on the provider so TCP/TLS pools are
-amortised across calls — same shape as the
-:class:`~forge_service.factory.ForgeProviderFactory` clients.
-
-Returns ``None`` (not raise) when credentials are absent.  The
-servicer translates that to ``FAILED_PRECONDITION`` per the T1.11.b
-design contract; the provider stays neutral about the gRPC status
-code.
-"""
+"""User-scoped flows share only network pools. GitHub App has a separate operator-configured client."""
 from __future__ import annotations
 
 import hashlib
@@ -52,7 +25,9 @@ from ai_council_proto.ai_council.state.v1 import (
     UpsertUserOAuthTokenResponse,
 )
 from ai_council_shared.forge_providers import AuthMethod
+from ai_council_shared.outbound_url import OutboundUrlRefusedError
 
+from forge_service.connection_diagnostics import probe_failure_message
 from forge_service.connection_test import (
     ConnectionTestResult,
     GitHubAppInstallations,
@@ -64,13 +39,13 @@ from forge_service.credential_resolver import ForgeCredentialResolver
 from forge_service.crypto import TokenCipher
 from forge_service.errors import not_set_up
 from forge_service.forge_build import ForgeBuild
+from forge_service.forge_http import Endpoint, ForgeHTTP, check_bases, connection_client
 from forge_service.oauth import (
     AuthorizationCodeFlow,
     FlowDeps,
     GitHubAppInstallFlow,
     ReposFetcher,
 )
-from forge_service.oauth_dialect import OAuthDialect
 from forge_service.provider_table import ForgeTable
 from forge_service.token_connection import (
     TokenConnectionStateClient,
@@ -170,19 +145,9 @@ class OAuthFlowProvider:
         self._credential_resolver = credential_resolver
         self._repos_fetcher = repos_fetcher
         self._owns_http = http_client is None
-        # OAuth handshakes hit the provider's TLS endpoint cold. Slow or
-        # geo-distant self-hosted GitLab installations can take 20+
-        # seconds to complete the first TLS handshake (live observation
-        # 2026-04-25: a self-hosted GitLab's first cold connect ~18-33s). We
-        # set a generous 60s connect timeout AND wire in 2 transport
-        # retries so a flaky first attempt is silently re-tried with
-        # exponential backoff before surfacing as a user-visible 503.
-        # OAuth flows fire rarely (per user Connect / Disconnect /
-        # refresh) so the worst-case 3×60s tail is acceptable; a clean
-        # success on the first cold attempt remains the common path.
-        self._http = http_client or httpx.AsyncClient(
-            timeout=httpx.Timeout(connect=60.0, read=30.0, write=30.0, pool=30.0),
-            transport=httpx.AsyncHTTPTransport(retries=2),
+        self._http = http_client or ForgeHTTP()
+        self._github_http = http_client or httpx.AsyncClient(
+            timeout=httpx.Timeout(30.0, connect=60.0), transport=httpx.AsyncHTTPTransport(retries=2),
         )
         # (api base, app id, key digest) -> (the App's page, monotonic expiry).
         self._github_app_pages: dict[tuple[str, str, str], tuple[str, float]] = {}
@@ -197,25 +162,22 @@ class OAuthFlowProvider:
         the servicer maps it to ``FAILED_PRECONDITION``. Used by the start and disconnect
         roads, where the acting user is known up front, so the user's ``client_id`` can be
         baked into the authorize URL; the callback goes through
-        :meth:`get_code_completion_flow`. A fresh handler per call, so a credential rotation
-        propagates without a restart; only the shared ``httpx.AsyncClient`` is heavy.
+        :meth:`get_code_completion_flow`. Each handler gets fresh credentials.
+        The provider owns the shared transport pools.
         """
         self._ensure_open()
-        # Same reason as `test_connection`: CONNECT is a click, made moments
-        # after the credentials were saved, and a cached negative would refuse
-        # it. Machine paths (push-credential minting, adapter builds) keep the
-        # cache — the distinction is manual verification versus automated use,
-        # not "important" versus "unimportant".
-        self._credential_resolver.invalidate(user_id, provider)
-        creds = await self._credential_resolver.get_credential(user_id, provider)
+        creds = await self._credential_resolver.fresh(user_id, provider)
         if creds is None or creds.auth_method is not AuthMethod.OAUTH_APP:
             # A pasted token is connected through ``token_connector``; it has no application.
             return None
         return AuthorizationCodeFlow(
             provider=provider,
-            dialect_at=self._dialect_at(provider),
+            instance_at=partial(self._build.user_forge_at, provider),
             app=creds.app,
-            deps=FlowDeps(cipher=self._cipher, state_client=self._state, http_client=self._http),
+            deps=FlowDeps(
+                cipher=self._cipher, state_client=self._state, http_client=self._http,
+                credential_resolver=self._credential_resolver,
+            ),
         )
 
     async def get_code_completion_flow(self, provider: str) -> AuthorizationCodeFlow | None:
@@ -233,7 +195,7 @@ class OAuthFlowProvider:
         self._ensure_open()
         return AuthorizationCodeFlow(
             provider=provider,
-            dialect_at=self._dialect_at(provider),
+            instance_at=partial(self._build.user_forge_at, provider),
             app=None,
             deps=FlowDeps(
                 cipher=self._cipher, state_client=self._state, http_client=self._http,
@@ -259,11 +221,7 @@ class OAuthFlowProvider:
         """The ``scope`` the authorize redirect of ``provider`` sends at ``instance_url`` — read
         off the dialect the flow itself is built with, so what the settings card shows and
         what the forge is asked for are one value."""
-        return self._dialect_at(provider)(instance_url).scope
-
-    def _dialect_at(self, provider: str) -> Callable[[str], OAuthDialect]:
-        """The OAuth dialect of ``provider`` at an instance, under this deployment's settings."""
-        return lambda instance_url: self._build.user_forge_at(provider, instance_url).dialect
+        return self._build.user_forge_at(provider, instance_url).dialect.scope
 
     async def get_github_flow(self) -> GitHubAppInstallFlow | None:
         """Build a :class:`GitHubAppInstallFlow` from current ``system_config``.
@@ -329,7 +287,7 @@ class OAuthFlowProvider:
             app_id=app_id,
             private_key_pem=private_key_pem,
             api_base_url=api_base_url,
-            http=self._http,
+            http=self._github_http,
         )
         self._github_app_pages[key] = (app.html_url, now + _GITHUB_APP_PAGE_TTL_S)
         return app.html_url
@@ -353,7 +311,7 @@ class OAuthFlowProvider:
             app_id=app_id,
             private_key_pem=private_key_pem,
             api_base_url=self._settings.github_api_base_url,
-            http=self._http,
+            http=self._github_http,
         )
 
     async def test_connection(
@@ -367,8 +325,6 @@ class OAuthFlowProvider:
         state-service read failure propagates as the underlying ``GRPCError`` (the servicer
         maps it to ``UNAVAILABLE``); it is never masked as ``ok=true``.
 
-        The shared ``_http`` pool (no-auth, generous cold-TLS connect timeout + transport
-        retries) backs every probe; a dedicated pool would buy nothing.
         """
         self._ensure_open()
         if provider in self._build.forges.user_scoped:
@@ -380,18 +336,21 @@ class OAuthFlowProvider:
         )
 
     async def _test_user_scoped(self, user_id: str, provider: str) -> ConnectionTestResult:
-        # A user pressing TEST is asking about the state right now, so this path must
-        # not be answered from a cache the user's own write has already invalidated. The
-        # resolver caches NEGATIVES for 60 s, and the settings page fills that cache on
-        # load (`providers/status` resolves), so "open page, save credentials, press
-        # test" reliably reported "not configured" for up to a minute (reported from the
-        # live install 2026-08-24).
-        self._credential_resolver.invalidate(user_id, provider)
-        creds = await self._credential_resolver.get_credential(user_id, provider)
+        creds = await self._credential_resolver.fresh(user_id, provider)
         if creds is None:
             return ConnectionTestResult(ok=False, error_message=not_set_up(provider))
-        instance = self._build.user_forge_at(provider, creds.base_url)
-        return await instance.edition.probe(instance, self._http)
+        try:
+            instance = self._build.user_forge_at(provider, creds.base_url)
+            check_bases(instance)
+            target = Endpoint(instance.api_base_url, "GET", (instance.edition.probe_path,))
+            async with connection_client(self._http, target) as http:
+                return await instance.edition.probe(instance, http)
+        except (OutboundUrlRefusedError, httpx.HTTPError) as exc:
+            return ConnectionTestResult(
+                ok=False, error_message=probe_failure_message(exc, operation=f"{provider} API probe"),
+            )
+        except ValueError:
+            return ConnectionTestResult(ok=False, error_message="Invalid forge web or API address")
 
     async def _test_github_app(self) -> ConnectionTestResult:
         # The same read the install road makes (`get_github_flow`), so the test
@@ -415,7 +374,7 @@ class OAuthFlowProvider:
             app_id=app_id,
             private_key_pem=pem,
             api_base_url=self._settings.github_api_base_url,
-            http=self._http,
+            http=self._github_http,
         )
 
     async def close(self) -> None:
@@ -425,6 +384,7 @@ class OAuthFlowProvider:
         self._closed = True
         if self._owns_http:
             await self._http.aclose()
+            await self._github_http.aclose()
 
     def _ensure_open(self) -> None:
         if self._closed:

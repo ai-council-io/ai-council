@@ -146,7 +146,6 @@ _CANNOT_FEED: dict[str, str] = {
 #: `xfail(strict=True)`, so fixing one without removing it here fails the build — a known defect
 #: that quietly heals must not stay marked as broken.
 _KNOWN_OVER = {
-    "format_entity": "AF-386: explore_entity renders every section unbounded",
     "_fmt_brief": "AF-387: brief_me_on bounds two sections and sums them with four more",
 }
 

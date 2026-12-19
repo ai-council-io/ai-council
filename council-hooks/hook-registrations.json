@@ -17,7 +17,7 @@
     {"event": "PostToolUse", "matcher": "Bash", "hook": "workspace-env-urls", "timeout": 20},
     {"event": "PostToolUse", "matcher": "mcp__ai-council__store_knowledge|mcp__ai-council__update_knowledge|mcp__ai-council__merge_knowledge|mcp__ai-council__store_knowledge_files", "hook": "knowledge-provenance", "timeout": 10, "async": true},
     {"event": "PostToolUse", "matcher": "mcp__ai-council__store_knowledge|mcp__ai-council__update_knowledge|mcp__ai-council__batch_store_knowledge|mcp__ai-council__store_knowledge_files", "hook": "knowledge-tree", "timeout": 10, "async": true},
-    {"event": "PostToolUse", "matcher": "mcp__ai-council__list_knowledge|mcp__ai-council__get_knowledge|mcp__ai-council__brief_me_on|mcp__ai-council__list_conventions|mcp__ai-council__ask_question", "hook": "kb-marker", "timeout": 5},
+    {"event": "PostToolUse", "matcher": "^mcp__ai-council__[A-Za-z0-9_]+$", "hook": "kb-marker", "timeout": 5},
     {"event": "PostToolUse", "matcher": "mcp__ai-council__get_knowledge|mcp__ai-council__brief_me_on", "hook": "knowledge-read", "timeout": 5},
     {"event": "PostToolUse", "matcher": "mcp__ai-council__list_knowledge|mcp__ai-council__get_knowledge|mcp__ai-council__brief_me_on|mcp__ai-council__list_conventions|mcp__ai-council__ask_question|mcp__ai-council__store_knowledge", "hook": "session-link", "timeout": 10, "async": true},
     {"event": "PreToolUse", "matcher": "Read|Grep|Glob|Edit|Write|MultiEdit|NotebookEdit|Bash|Task|Agent", "hook": "kb-gate", "timeout": 10},

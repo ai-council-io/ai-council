@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import shlex
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -238,31 +239,7 @@ def _proto_vm_to_dict(
 
 
 def _install_command(token: str, *, scheme: str, host: str) -> str:
-    """Build the copy-paste bootstrap snippet the UI hands to the developer.
-
-    The developer runs it on their VM once; it downloads the install
-    script (T3.7) and passes the token + Council host/scheme through env.
-    Kept server-side (not templated in the UI) so the script URL and the
-    shell escaping stay a single backend concern.
-
-    ``scheme``/``host`` come from ``council_origin`` — the origin
-    the operator actually reached Council at, NOT a static setting that
-    can drift to ``localhost``.  An empty ``host`` renders a
-    ``<COUNCIL_HOST>`` placeholder the developer fills in by hand; an
-    explicit marker beats emitting an unusable curl URL.
-
-    The whole thing is wrapped in ``sudo bash -c "..."`` because the
-    install script asserts ``EUID == 0`` (it writes /etc/netplan,
-    /etc/systemd/system, and apt-installs Python).
-
-    The inner ``$`` is backslash-escaped (rendered as ``\\$``) so the
-    command substitution runs in the privileged INNER shell — the one
-    carrying ``COUNCIL_HOST`` et al. — instead of the operator's paste
-    shell.  Without the escape the outer shell expands ``$(curl …)``
-    first, fetching the script with none of the env set and splicing its
-    text into a double-quoted context that mangles its own quotes and
-    heredocs.
-    """
+    """Build the root bootstrap command using the origin supplied by ``council_origin``."""
     if host:
         council_host = host
         council_scheme = scheme or "https"
@@ -272,12 +249,13 @@ def _install_command(token: str, *, scheme: str, host: str) -> str:
         council_host = "<COUNCIL_HOST>"
         download_url = "https://<COUNCIL_HOST>/install-council-agent.sh"
     inner = (
-        f"AI_COUNCIL_API_TOKEN={token} "
-        f"COUNCIL_HOST={council_host} "
-        f"COUNCIL_SCHEME={council_scheme} "
-        f'bash -c \\"\\$(curl -fsSL {download_url})\\"'
+        f"installer=$(curl -fsSL {shlex.quote(download_url)}) && "
+        f"AI_COUNCIL_API_TOKEN={shlex.quote(token)} "
+        f"COUNCIL_HOST={shlex.quote(council_host)} "
+        f"COUNCIL_SCHEME={shlex.quote(council_scheme)} "
+        'bash -c "$installer"'
     )
-    return f'sudo bash -c "{inner}"'
+    return f"sudo bash -c {shlex.quote(inner)}"
 
 
 @router.get("", response_model=ListVMsResponse)

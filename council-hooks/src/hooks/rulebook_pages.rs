@@ -7,7 +7,9 @@
 //! sentence, and its version is dropped from the window's journal, so nothing claims the window holds
 //! it. Nor does it say the whole rulebook is in the window: writing the marker is the last page's
 //! business, and a page's sentence says "part k of n of the project rulebook", which the transcript
-//! witness does not read as a delivery (`crate::rulebook::transcript_holds`).
+//! witness does not read as a delivery (`crate::rulebook::transcript_holds`). A page is not a refusal:
+//! it rides beside the call as `additionalContext`, and the page state moves on when it is handed over
+//! (`deliver_to_agent::hand_over`).
 
 use std::fs;
 use std::path::{Path, PathBuf};

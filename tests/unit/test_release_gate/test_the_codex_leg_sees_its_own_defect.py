@@ -284,8 +284,19 @@ def test_a_call_under_another_session_reddens_only_the_attribution(tmp_path: Pat
     _assert_only(out, "FAIL  codex[call-is-attributed]")
 
 
-def test_a_session_the_bridge_did_not_read_from_the_marker_reddens_only_the_attribution(tmp_path: Path) -> None:
+def test_an_unverified_marker_reddens_only_the_attribution(tmp_path: Path) -> None:
     out = _run(tmp_path, lambda d: _rewrite_calls(d, lambda row: row.update(source="hook-unverified")))
+    _assert_only(out, "FAIL  codex[call-is-attributed]")
+
+
+def test_the_bridge_can_name_codex_s_thread_from_the_request(tmp_path: Path) -> None:
+    out = _run(tmp_path, lambda d: _rewrite_calls(d, lambda row: row.update(thread=row["session"], source="spawner")))
+    assert "PASS  codex[call-is-attributed]" in out, out
+    assert "TOTALS pass=11 fail=0 warn=1" in out, out
+
+
+def test_a_marker_cannot_replace_the_thread_in_a_codex_request(tmp_path: Path) -> None:
+    out = _run(tmp_path, lambda d: _rewrite_calls(d, lambda row: row.update(thread="another-thread")))
     _assert_only(out, "FAIL  codex[call-is-attributed]")
 
 

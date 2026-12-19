@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 from dataclasses import dataclass
+from typing import Annotated
 
 from ai_council_proto.ai_council.graph.v1 import (
     GetEntityContextRequest,
@@ -18,10 +19,12 @@ from ai_council_proto.ai_council.parser.v1 import ReadSourceSnippetRequest
 from ai_council_proto.ai_council.state.v1 import (
     GetProjectRequest as ProtoGetProject,
 )
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from grpclib import GRPCError
 
+from api_gateway.grpc_clients import GRPCClientPool
 from api_gateway.grpc_errors import grpc_error_to_http
+from api_gateway.reader_at import NOWHERE, ReaderAt, reader_at
 from api_gateway.schemas.entity_context import EntityContextResponse
 
 logger = logging.getLogger(__name__)
@@ -162,33 +165,27 @@ async def get_entity_context(
     request: Request,
     project_id: str,
     fqn: str,
-    snippet_lines: int | None = Query(
-        None,
-        ge=1,
-        le=MAX_SNIPPET_LINES,
-        description=(
-            "Cap on source snippet lines. Omit to get the entity in full — "
-            "the whole file for a File node, the whole body for a class or "
-            "function. Token-budgeted callers (MCP) pass their own cap."
-        ),
-    ),
+    snippet_lines: int | None = Query(None, ge=1, le=MAX_SNIPPET_LINES, description="Omit to read the full entity."),
+    reader: Annotated[ReaderAt, Depends(reader_at)] = NOWHERE,
 ) -> dict[str, object]:
     """Get entity context: breadcrumb chain, smells, patterns, arch group."""
-    grpc_pool = request.app.state.grpc_pool
+    rpc_request = GetEntityContextRequest(
+        project_id=project_id, fqn=fqn, caller_user_id=request.state.user_id,
+        branch=reader.branch, repo_id=reader.repo_id, base=reader.base,
+    )
+    return await _load_context(request.app.state.grpc_pool, rpc_request, snippet_lines or 0)
+
+
+async def _load_context(
+    grpc_pool: GRPCClientPool, request: GetEntityContextRequest, max_lines: int,
+) -> dict[str, object]:
     try:
-        # Fetch graph data and project path in parallel
-        graph_coro = grpc_pool.graph.get_entity_context(
-            GetEntityContextRequest(
-                project_id=project_id,
-                fqn=fqn,
-                caller_user_id=request.state.user_id,
-            ),
-        )
-        path_coro = _resolve_project_path(grpc_pool, project_id)
+        graph_coro = grpc_pool.graph.get_entity_context(request)
+        path_coro = _resolve_project_path(grpc_pool, request.project_id)
         resp, project = await asyncio.gather(graph_coro, path_coro)
 
         data = json.loads(resp.json_payload)
-        source = await _read_source(grpc_pool, data, project, snippet_lines or 0)
+        source = await _read_source(grpc_pool, data, project, max_lines)
         data.update(source.fields())
         return data
     except RuntimeError as exc:

@@ -114,6 +114,7 @@ def test_council_lands_at_every_level_and_the_person_s_settings_stay(
         "command": str(program), "args": ["mcp-bridge"],
         "env": {"AI_COUNCIL_MCP_URL": fake_mcp, "AI_COUNCIL_MCP_TOKEN": KEY},
     }
+    assert config.pop("features") == {"mcp_tool_list_changed": True}
     assert config == tomllib.loads(CONFIG), "the person's and Codex's own tables are as they were"
     assert config_text.startswith(CONFIG)
     assert stat.S_IMODE((codex / "config.toml").stat().st_mode) & 0o077 == 0, "the key is the owner's alone"
@@ -157,7 +158,7 @@ def test_council_lands_at_every_level_and_the_person_s_settings_stay(
         "a recollection beside the call that acts, after the gate and the file's context (HK-7.42)")
     opened = [group for group in hooks_doc["PostToolUse"] if group["hooks"][0]["command"].endswith(" kb-marker")]
     assert [group["matcher"] for group in opened] == [
-        "|".join(f"mcp__ai_council__{tool}" for tool in LINKED[:5])], "a knowledge call opens the gate's window"
+        "^mcp__ai_council__[A-Za-z0-9_]+$"], "a Council tool call opens the gate's window"
     update = [group for group in hooks_doc["SessionStart"] if group["hooks"][0]["command"].endswith(" self-update")]
     assert update == [{"hooks": [{"type": "command", "command": f"{program} --agent codex self-update",
                                   "timeout": 5}]}], "self-update at the session's start keeps the machine current"

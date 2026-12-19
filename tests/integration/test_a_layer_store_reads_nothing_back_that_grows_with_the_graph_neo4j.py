@@ -44,7 +44,7 @@ from ai_council_plugins.context import EdgeData, NodeData
 from ai_council_proto.ai_council.graph.v1 import BatchUpsertRequest, BatchUpsertResponse, QueryRequest, QueryResponse
 from ai_council_shared.graph_batch import decode_rows
 from ai_council_shared.graph_query import query_rows
-from analysis_worker import storage
+from analysis_worker import node_sweep, storage
 from grpclib.const import Status
 from grpclib.exceptions import GRPCError
 from neo4j import AsyncDriver, AsyncGraphDatabase
@@ -205,7 +205,7 @@ async def test_the_store_removes_exactly_what_the_run_did_not_write_again(
     encode_id = await _plant_neighbours(driver)
 
     with GraphServiceProcess(neo4j_url=neo4j_container.get_connection_url()) as graph, caplog.at_level(
-        logging.INFO, logger=storage.logger.name,
+        logging.INFO, logger=node_sweep.logger.name,
     ):
         await _store(graph.address)
 

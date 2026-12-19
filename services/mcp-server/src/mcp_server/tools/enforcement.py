@@ -26,6 +26,7 @@ from mcp_server.tools.formatters import (
     fmt_review,
     fmt_uncommitted,
     history_numbers,
+    history_sentence,
     inherited_from,
     review_mark_clause,
     uncommitted_state,
@@ -139,6 +140,14 @@ def _brief_reply(data: dict[str, Any]) -> str:
     return f"{_brief_tag(data)}{xml_text(summary)}</brief>"
 
 
+def _history_attrs(entry: dict[str, Any]) -> str:
+    numbers = history_numbers(entry)
+    if numbers is None:
+        return ""
+    details = history_sentence(entry["history"])
+    return f' history="{xml_attr(",".join(numbers))}" ticket_details="{xml_attr(details)}"'
+
+
 def _fmt_brief(data: dict[str, Any]) -> str:
     """Format brief_me_on result as XML."""
     lines: list[str] = [_brief_tag(data)]
@@ -229,8 +238,7 @@ def _fmt_brief(data: dict[str, Any]) -> str:
         why = f' matched_by="{xml_attr(anchors)}"' if anchors else ""
         marked = review_mark_clause(k.get("claim") or {}) if isinstance(k.get("claim"), dict) else ""
         review = f' review="{xml_attr(marked)}"' if marked else ""
-        numbers = history_numbers(k)
-        review += f' history="{xml_attr(",".join(numbers))}"' if numbers is not None else ""
+        review += _history_attrs(k)
         waits = uncommitted_state(k)
         review += f' uncommitted="{xml_attr(waits)}"' if waits is not None else ""
         # R-KR-25: named here only because it replaces an entry the target names — say which.

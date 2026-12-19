@@ -18,6 +18,23 @@ from typing import Any
 import pytest
 from api_gateway import branch_memo
 from api_gateway.reader_at import ReaderAt
+from api_gateway.routes.conventions import get_project_scope_conventions
+
+
+class _IndexWrite:
+    def __init__(self, store: _FakeRedis) -> None:
+        self.store = store
+
+    def sadd(self, key: str, member: str) -> None:
+        self.key, self.member = key, member
+
+    def expire(self, key: str, seconds: int) -> None:
+        assert key == self.key and seconds == branch_memo.BRANCH_MEMO_TTL_SECONDS
+        self.expiry = seconds
+
+    async def execute(self) -> None:
+        assert self.expiry
+        await self.store.sadd(self.key, self.member)
 
 
 class _FakeRedis:
@@ -27,6 +44,10 @@ class _FakeRedis:
         self.strings: dict[str, str] = {}
         self.hashes: dict[str, dict[str, str]] = {}
         self.sets: dict[str, set[str]] = {}
+
+    def pipeline(self, *, transaction: bool) -> _IndexWrite:
+        assert transaction
+        return _IndexWrite(self)
 
     async def set(self, key: str, value: str, ex: int | None = None) -> None:
         self.strings[key] = value
@@ -76,6 +97,29 @@ async def _ask(session_id: str = "", tree: str = "", user_id: str = "u") -> dict
     from api_gateway.routes import session_memo
 
     return await session_memo.get_session_projects(_caller(user_id), session_id=session_id, tree=tree)
+
+
+@pytest.mark.asyncio
+async def test_a_prompt_names_only_its_session_before_any_file_or_branch(redis: _FakeRedis) -> None:
+    for project in ("proj-a", "proj-a", "proj-b"):
+        assert await get_project_scope_conventions(
+            _caller(), project, session_id="s-1", include_rules=False,
+        ) == []
+        if project == "proj-a":
+            assert await _ask("s-1") == {"projects": ["proj-a"], "source": "session"}
+
+    assert await _ask("s-1") == {"projects": ["proj-a", "proj-b"], "source": "session"}
+    assert await _ask("s-2") == await _ask("s-1", user_id="other") == {"projects": [], "source": ""}
+    assert not redis.strings and not redis.hashes
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("flag", ["treeless", "read_only"])
+async def test_restricted_callers_cannot_set_the_session_project(redis: _FakeRedis, flag: str) -> None:
+    request = _caller()
+    setattr(request.state, flag, True)
+    await get_project_scope_conventions(request, "proj-a", session_id="s-1", include_rules=False)
+    assert not redis.sets
 
 
 @pytest.mark.asyncio

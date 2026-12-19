@@ -25,11 +25,13 @@ class ConfigFileRule:
         key: Package name to look for within the section
             (e.g. "react", "django").  Matched case-insensitively.
             For flat files this is matched against parsed dep names.
+        package_declaration: Match the section's own name and version.
     """
 
     file: str
     section: str | None
     key: str
+    package_declaration: bool = False
 
 
 @dataclass(frozen=True)
@@ -97,15 +99,14 @@ def _maven(key: str) -> list[ConfigFileRule]:
 def _cargo(key: str) -> list[ConfigFileRule]:
     """Shortcut: detect a Cargo crate in Cargo.toml."""
     return [
+        ConfigFileRule("Cargo.toml", "package", key, package_declaration=True),
         ConfigFileRule("Cargo.toml", "dependencies", key),
     ]
 
 
 def _gem(key: str) -> list[ConfigFileRule]:
     """Shortcut: detect a Ruby gem in Gemfile."""
-    return [
-        ConfigFileRule("Gemfile", None, key),
-    ]
+    return [ConfigFileRule("Gemfile", None, key)]
 
 
 def _nuget(key: str) -> list[ConfigFileRule]:

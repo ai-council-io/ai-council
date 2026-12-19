@@ -16,7 +16,7 @@ Asserted invariants:
 
 * (a) a valid state whose user has creds completes and upserts the token;
 * (b) an unknown / already-consumed state fails with the opaque
-  ``FAILED_PRECONDITION`` "unknown or already consumed" — no exchange;
+  ``FAILED_PRECONDITION`` state_invalid — no exchange;
 * (c) a valid state whose user has NO configured creds fails with
   ``FAILED_PRECONDITION`` — and the one-time state is still consumed
   exactly once (replay protection intact), with no code exchange.
@@ -31,7 +31,7 @@ import grpclib
 import httpx
 import pytest
 from ai_council_proto.ai_council.common.v1 import Timestamp
-from ai_council_proto.ai_council.forge.v1 import CompleteOAuthFlowRequest
+from ai_council_proto.ai_council.forge.v1 import CompleteOAuthFlowRequest, StartOAuthFlowRequest
 from ai_council_proto.ai_council.state.v1 import (
     ConsumeOAuthStateRequest,
     ConsumeOAuthStateResponse,
@@ -50,6 +50,7 @@ from forge_service.credential_resolver import ForgeCredentialResolver
 from forge_service.crypto import TokenCipher
 from forge_service.flow_provider import OAuthFlowProvider
 from forge_service.forge_build import ForgeBuild
+from forge_service.provider_table import ForgeTable
 from forge_service.servicer import ForgeServicer
 
 from tests.unit.test_forge_service.user_scoped_stand_in import STAND_IN_TABLE
@@ -126,6 +127,7 @@ class _InMemoryState:
         return GetForgeCredentialResponse(
             found=True,
             entry=ForgeCredentialEntry(
+                forge_revision="fixture-version",
                 user_id=req.user_id,
                 provider="gitlab",
                 client_id=client_id,
@@ -152,6 +154,7 @@ def _build(
     *,
     cipher: TokenCipher,
     http: httpx.AsyncClient,
+    table: ForgeTable = STAND_IN_TABLE,
 ) -> ForgeServicer:
     settings = _settings()
 
@@ -160,7 +163,7 @@ def _build(
 
     resolver = ForgeCredentialResolver(state_client=state)
     flow_provider = OAuthFlowProvider(
-        build=ForgeBuild(settings=settings, forges=STAND_IN_TABLE),
+        build=ForgeBuild(settings=settings, forges=table),
         cipher=cipher,
         state_client=state,
         system_config=sysconfig,
@@ -169,7 +172,7 @@ def _build(
         http_client=http,
     )
     return ForgeServicer(
-        adapter_resolver=_FakeResolver(), flow_provider=flow_provider, forges=STAND_IN_TABLE,
+        adapter_resolver=_FakeResolver(), flow_provider=flow_provider, forges=table,
     )
 
 
@@ -204,18 +207,22 @@ async def _seed_state(state: _InMemoryState, *, nonce: str, user_id: str) -> Non
 
 @pytest.mark.asyncio
 class TestCompleteFlowReorder:
-    async def test_valid_state_with_creds_completes_and_upserts(self) -> None:
+    async def test_valid_state_with_creds_completes_and_upserts(self, monkeypatch: pytest.MonkeyPatch) -> None:
         state = _InMemoryState(gitlab_credential={"u-1": ("cid-1", "csecret-1")})
         cipher = TokenCipher([Fernet.generate_key()])
         captured: list[httpx.Request] = []
         http = httpx.AsyncClient(transport=httpx.MockTransport(_token_handler(captured)))
         servicer = _build(state, cipher=cipher, http=http)
-        await _seed_state(state, nonce="nonce-1", user_id="u-1")
+        monkeypatch.setattr("ai_council_shared.outbound_url._default_resolver", lambda _host: ["93.184.216.34"])
+        started = await servicer.start_o_auth_flow(
+            StartOAuthFlowRequest(user_id="u-1", provider="gitlab", redirect_uri=_REDIRECT_URI),
+        )
+        state.get_forge_credential_calls.clear()
 
         resp = await servicer.complete_o_auth_flow(
             CompleteOAuthFlowRequest(
                 provider="gitlab",
-                state="nonce-1",
+                state=started.state,
                 code="the-code",
                 redirect_uri=_REDIRECT_URI,
             ),
@@ -261,7 +268,7 @@ class TestCompleteFlowReorder:
             )
 
         assert exc.value.status == grpclib.const.Status.FAILED_PRECONDITION
-        assert "unknown or already consumed" in str(exc.value.message)
+        assert exc.value.message == "state_invalid"
         # Opaque failure: no creds lookup, no exchange, no upsert.
         assert state.get_forge_credential_calls == []
         assert captured == []
@@ -288,7 +295,7 @@ class TestCompleteFlowReorder:
             )
 
         assert exc.value.status == grpclib.const.Status.FAILED_PRECONDITION
-        assert "not configured for this user" in str(exc.value.message)
+        assert exc.value.message == "forge_reauth_required"
         # Creds were resolved for the consumed row's user_id (post-consume).
         assert state.get_forge_credential_calls == ["u-2"]
         # No code exchange, no token stored.
@@ -306,5 +313,5 @@ class TestCompleteFlowReorder:
                     redirect_uri=_REDIRECT_URI,
                 ),
             )
-        assert "unknown or already consumed" in str(exc2.value.message)
+        assert exc2.value.message == "state_invalid"
         await http.aclose()

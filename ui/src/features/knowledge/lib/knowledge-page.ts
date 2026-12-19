@@ -1,10 +1,11 @@
-// What the Knowledge page decides and says: where its panes stand, how much of the base the
-// listing shows, and what a person is told after an action. ./use-knowledge-page.ts holds the
+// What the Knowledge page decides and says: how much of the base the listing shows and what
+// a person is told after an action. ./use-knowledge-page.ts holds the
 // state and the calls; components/KnowledgePage*.tsx draw what these return.
 
 import { toast } from 'sonner'
 import { extractApiError } from '@/lib/api-errors'
 import type { KnowledgeDeleteResult } from '../api/use-knowledge'
+import type { SearchNote } from './search-explanation'
 import type {
   KnowledgeFix,
   KnowledgeListResponse,
@@ -22,19 +23,6 @@ export function whenIdle(work: () => void): () => void {
   }
   const handle = window.setTimeout(work, 200)
   return () => window.clearTimeout(handle)
-}
-
-/**
- * Where the page's header and the list stand while an entry is open (KR-43). From `lg` the list
- * sits beside the entry under the header, as it always has. Below `lg` a phone holds one pane at a
- * time: the header and the list step aside, the entry takes the screen and carries its own way back
- * (`DetailPanel`). Both are hidden by class and never unmounted — opening an entry must not redraw
- * the cards or re-read the listing (ADR-203).
- */
-export function paneClasses(entryOpen: boolean): { header: string; list: string } {
-  return entryOpen
-    ? { header: 'hidden lg:flex', list: 'hidden shrink-0 lg:block lg:w-2/5 xl:w-[34%]' }
-    : { header: '', list: 'flex-1' }
 }
 
 /**
@@ -58,15 +46,14 @@ export function selectAllLabel(hasMore: boolean, loaded: number, total: number, 
   return hasMore ? `Select all loaded (${loaded} of ${total})` : `Select all${filtered ? ' (filtered)' : ''}`
 }
 
-/** What the empty list says, and why it does not repeat advice the search note already gave. */
-export function emptyListDescription(query: string, noteCount: number): string {
-  // With a notice above, "try a different search term" is advice the reader has already been
-  // given something better than: the server has named the words it required, where the word
-  // does live, and which tag answers for it.
-  if (noteCount > 0) return 'The note above says where this word does live.'
-  return query
-    ? 'Try a different search term.'
-    : 'Knowledge entries capture architectural decisions, diagrams, and notes. Create one or use the MCP store_knowledge tool.'
+export function emptyListDescription(
+  query: string, notes: readonly SearchNote[], baseTotal: number, canEdit: boolean,
+): string | undefined {
+  if (notes.some(note => note.kind !== 'out-of-script')) return undefined
+  if (!query && baseTotal > 0) return 'Change the filters to see more entries.'
+  if (query) return 'Try a different search term.'
+  const description = 'Knowledge entries capture architectural decisions, diagrams, and notes.'
+  return canEdit ? `${description} Create one or use the MCP store_knowledge tool.` : description
 }
 
 /** A repeat delete is a no-op the server names; the toast says so rather than claim a change. */

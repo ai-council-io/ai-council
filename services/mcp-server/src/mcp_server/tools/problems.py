@@ -36,7 +36,7 @@ async def list_problem_kinds(project: str | None = None) -> str:
     client = get_client()
     data = await client.get_problem_kinds(
         project_id,
-        branch=await read_branch(client, project_id),
+        branch=(await read_branch(client, project_id)) or None,
     )
     return format_problem_kinds(data)
 
@@ -69,7 +69,7 @@ async def get_problems_of_kind(
     client = get_client()
     data = await client.get_problems_by_kind(
         project_id, kind,
-        branch=await read_branch(client, project_id),
+        branch=(await read_branch(client, project_id)) or None,
         page=(offset, limit),
     )
     return format_problems(data)
@@ -110,6 +110,6 @@ async def get_riskiest_problems(
     client = get_client()
     data = await client.get_riskiest_problems(
         project_id, limit,
-        branch=await read_branch(client, project_id),
+        branch=(await read_branch(client, project_id)) or None,
     )
     return format_riskiest_problems(data)

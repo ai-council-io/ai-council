@@ -8,7 +8,7 @@
  * What turns this red: the panel asking `…/knowledge-claims` for the distilled note again.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 
@@ -52,9 +52,12 @@ describe('the distilled note of a ticket', () => {
 
     const block = screen.getByTestId('distilled-knowledge')
     expect(within(block).getByText(TITLE)).toBeInTheDocument()
+    expect(block.textContent).toMatch(/Tracker status is Closed.*earlier status/)
     // Let every query the panel starts on mount go out before counting what it asked.
-    await vi.waitFor(() => expect(get).toHaveBeenCalled())
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await waitFor(() => {
+      expect(get).toHaveBeenCalled()
+      expect(client.isFetching()).toBe(0)
+    })
     const asked = post.mock.calls.filter(([url]) => String(url).endsWith('/knowledge-claims'))
     expect(asked).toEqual([])
     expect(screen.queryByTestId('review-marks-unread')).toBeNull()

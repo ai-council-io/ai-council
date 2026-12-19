@@ -1,15 +1,12 @@
 """Promoting a provisional draft into an entry, and keeping what it said before.
 
-A machine-written draft carries `provisional_until`. When an author writes the same work
-(`_find_provisional_by_work_ref`) or replaces the draft's text, `_promote_if_provisional` clears the
-stamp in place; `_capture_promoted_draft` keeps the draft's words as a node linked by
-`PROMOTED_FROM_EDGE` (`DRAFT_LABEL`). The writers that call this live in
-`graph_service.domain.knowledge.entries`; the provisional rules in `graph_service.domain.provisional`.
+A machine-written draft carries `provisional_until`. A qualifying edit of its head clears the stamp
+and preserves the draft's text on a node linked by `PROMOTED_FROM_EDGE`. Those changes and the edit
+share a transaction. The work-ref lookup is for deduplicating repeated capture of the same work.
 """
 
 from __future__ import annotations
 
-import logging
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -19,9 +16,10 @@ from graph_service.domain.provenance import PROVENANCE_WORK_REF
 from graph_service.domain.provisional import PROMOTED_AT, PROMOTED_FROM_HASH, PROVISIONAL_UNTIL, promote_provisional
 
 if TYPE_CHECKING:
-    from graph_service.repository import Neo4jRepository
+    from graph_service.repository import GraphTransaction, Neo4jRepository
 
-logger = logging.getLogger(__name__)
+class HeadEditNotWrittenError(RuntimeError):
+    """Roll back the transaction when its head edit did not match."""
 
 
 async def _find_provisional_by_work_ref(
@@ -69,8 +67,8 @@ PROMOTED_FROM_EDGE = "PROMOTED_FROM"
 #: Keeps a draft's text under its hash. ON CREATE only: the text under a hash cannot change, so a second
 #: promotion of the same body must not rewrite `captured_at` and claim the capture is newer than it is.
 #: Born with :Entity: project reads and the purge reach nodes through Entity(project_id).
-#: bare-write: `:KnowledgeDraft` has no fqn and nothing looks one up by it: one node per promoted body,
-#: MERGEd by (project_id, content_hash), and no fqn index would serve that.
+#: One node per promoted body, MERGEd by (project_id, content_hash); blocks that run it name DRAFT_LABEL
+#: in their write_transaction so the write-path label list stays complete.
 _CAPTURE_DRAFT_CYPHER = (
     "MATCH (k:KnowledgeEntry {fqn: $fqn}) "
     f"MERGE (d:{DRAFT_LABEL} {{project_id: $pid, content_hash: $content_hash}}) "
@@ -82,7 +80,7 @@ _CAPTURE_DRAFT_CYPHER = (
 
 
 async def _capture_promoted_draft(
-    repo: Neo4jRepository,
+    tx: GraphTransaction,
     *,
     fqn: str,
     content_hash: str,
@@ -107,16 +105,17 @@ async def _capture_promoted_draft(
     """
     if not content_hash:
         return
-    await repo.query(
+    await tx.query(
         _CAPTURE_DRAFT_CYPHER,
         fqn=fqn, pid=project_id, content_hash=content_hash,
         content=content, title=title, captured_at=captured_at,
     )
 
 
-#: The head's draft stamp, hash and text — only while it is stamped.
+#: Hold the head's write lock before reading the draft so its text cannot change before capture.
 _PROVISIONAL_HEAD_CYPHER = (
     "MATCH (k:KnowledgeEntry {fqn: $fqn}) "
+    "SET k._LOCK_ = true REMOVE k._LOCK_ WITH k "
     f"WHERE k.{PROVISIONAL_UNTIL} IS NOT NULL "
     f"RETURN k.{PROVISIONAL_UNTIL} AS until, k.content_hash AS content_hash, "
     # AF-36: the BODY, not only its hash. `promoted_from_hash` has been written since
@@ -128,27 +127,9 @@ _PROVISIONAL_HEAD_CYPHER = (
 )
 
 
-async def _promote_if_provisional(repo: Neo4jRepository, fqn: str, *, head_takes_it: bool = True) -> bool:
-    """Turn a provisional entry into trusted knowledge when it is written over (AM-6.2).
-
-    Only a write the head takes promotes (``head_takes_it``, ``line_edits.head_takes_the_write``): the stamp is the
-    head's, and so is the draft text this captures. A review recorded as a revision of another line (ADR-233 BR-D4)
-    is that line's text and carries no stamp; the head stays the machine's draft on its own line, so nothing is
-    promoted and nothing captured.
-
-    Promotion needs no new tool: `store_knowledge` upserting onto a provisional entry IS the
-    explicit act the roadmap asks for — an agent or a human deliberately writing this as
-    knowledge. The draft's stamp comes off and the provenance goes on.
-
-    The draft's ``content_hash`` is read BEFORE the overwrite, because that hash is the
-    provenance link: promotion is a review, the text usually changes, and the hash is what
-    says which draft text this entry grew out of. Reading it afterwards would record the hash
-    of the reviewed body and claim it was the draft's.
-
-    Returns whether a promotion happened, so the caller can report it rather than leaving the
-    writer to guess whether their entry is now trusted.
-    """
-    rows = await repo.query(_PROVISIONAL_HEAD_CYPHER, fqn=fqn) if head_takes_it else []
+async def _promote_if_provisional(tx: GraphTransaction, fqn: str) -> bool:
+    """Capture and promote the provisional head while holding its lock until the edit commits."""
+    rows = await tx.query(_PROVISIONAL_HEAD_CYPHER, fqn=fqn)
     if not rows:
         return False
 
@@ -165,7 +146,7 @@ async def _promote_if_provisional(repo: Neo4jRepository, fqn: str, *, head_takes
     # left to capture, and a capture that ran late would store the REVIEWED text while
     # claiming it is the draft's.
     await _capture_promoted_draft(
-        repo,
+        tx,
         fqn=fqn,
         content_hash=str(changes[PROMOTED_FROM_HASH]),
         content=str(rows[0].get("draft_content") or ""),
@@ -173,14 +154,19 @@ async def _promote_if_provisional(repo: Neo4jRepository, fqn: str, *, head_takes
         project_id=str(rows[0].get("project_id") or ""),
         captured_at=str(changes[PROMOTED_AT]),
     )
-    await repo.query(
-        "MATCH (k:KnowledgeEntry {fqn: $fqn}) "
-        f"REMOVE k.{PROVISIONAL_UNTIL} "
-        f"SET k.{PROMOTED_AT} = $promoted_at, "
-        f"    k.{PROMOTED_FROM_HASH} = $promoted_from_hash",
+    await tx.query(
+        _PROMOTE_HEAD_CYPHER,
         fqn=fqn,
         promoted_at=changes[PROMOTED_AT],
         promoted_from_hash=changes[PROMOTED_FROM_HASH],
     )
-    logger.info("Promoted provisional knowledge entry to trusted: fqn=%s", fqn)
     return True
+
+
+#: The head edit that promotes: the provisional stamp comes off and the draft's hash is recorded (AM-6.2).
+_PROMOTE_HEAD_CYPHER = (
+    "MATCH (k:KnowledgeEntry {fqn: $fqn}) "
+    f"REMOVE k.{PROVISIONAL_UNTIL} "
+    f"SET k.{PROMOTED_AT} = $promoted_at, "
+    f"    k.{PROMOTED_FROM_HASH} = $promoted_from_hash"
+)

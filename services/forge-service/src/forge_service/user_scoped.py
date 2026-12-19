@@ -3,7 +3,7 @@
 GitLab and Bitbucket are reached the same way — the user's own OAuth application on the
 instance that issued it, or a token they pasted, carried by a Bearer-authenticated REST
 client — and differ only in the pieces a :class:`ForgeEdition` names: the OAuth dialect,
-where the REST API answers relative to the instance, which client and adapter speak it, how
+where the REST API answers, which paths and authorization it uses, how
 the instance is probed for Test connection and how a pasted token is checked.
 
 One forge may speak several EDITIONS under one name. Bitbucket is the case: the cloud at
@@ -29,6 +29,7 @@ import httpx
 from ai_council_shared.repo_link import LinkGrammar
 
 from forge_service.adapter import ForgeAdapter
+from forge_service.api_client import ForgeAPIClient
 from forge_service.config import Settings
 from forge_service.connection_test import ConnectionTestResult
 from forge_service.oauth_dialect import OAuthDialect
@@ -36,7 +37,11 @@ from forge_service.token_auth import PresentedToken, UserTokenProvider
 
 
 class TokenRefusedError(Exception):
-    """The forge refused a pasted token; the message says so in the forge's terms."""
+    """A pasted token could not be verified. Carry the status independently of the message."""
+
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,19 +92,24 @@ class ForgeEdition:
     dialect: Callable[[Settings], OAuthDialect]
     #: Where the REST API answers, from the instance URL the user registered.
     api_base_url: Callable[[Settings, str], str]
-    #: How a request presents the user's token. The resolver puts it back on a reused client
-    #: when the token provider is rebuilt, so it must be the same flow ``client`` builds with.
     auth: Callable[[UserTokenProvider], httpx.Auth]
-    #: The authenticated client over that API.
-    client: Callable[[str, UserTokenProvider], httpx.AsyncClient]
+    #: Allowed API roots relative to the configured API base.
+    api_paths: tuple[str, ...]
     #: The :class:`ForgeAdapter` speaking it.
     adapter: Callable[[httpx.AsyncClient, UserTokenProvider], ForgeAdapter]
     probe: InstanceProbe
+    probe_path: str = ""
+    verification_paths: tuple[str, ...] = ()
     #: How a pasted token is checked — ``None`` for an edition nobody may connect with one.
     verify_token: TokenVerifier | None = None
     #: What the edition calls the login a pasted token is signed with, in its own words —
     #: ``""`` when a token is presented alone. Asked for on Connect; stored with the token.
     token_login: str = ""
+    #: Editions with a single configured web base must match it, including port and path.
+    fixed_web_url: str = ""
+
+    def client(self, api_base_url: str, token_provider: UserTokenProvider) -> httpx.AsyncClient:
+        return ForgeAPIClient(api_base_url, self.api_paths, self.auth(token_provider))
 
 
 @dataclass(frozen=True, slots=True)

@@ -14,14 +14,12 @@ stamping on the hook's per-file path.
 
 from __future__ import annotations
 
-import asyncio
 from typing import TYPE_CHECKING
 
 import pytest
 from ai_council_plugins.ast_fingerprint_stamp import AST_FINGERPRINT_PROPERTY, span_fingerprint
 from ai_council_plugins.context import Language
 from ai_council_plugins.runner import run_analysis
-from analysis_worker.reanalyze import _run_plugins_for_file
 
 from tests.unit.test_plugins.method_calling_its_sibling import A_CALL
 
@@ -128,23 +126,6 @@ def test_layout_alone_moves_no_fingerprint(tmp_path: Path, language: Language) -
         f"{language.value}: a blank line and trailing blanks moved a fingerprint — it reads positions or "
         "layout, not code"
     )
-
-
-def test_the_hook_s_per_file_run_stamps_too(tmp_path: Path) -> None:
-    """The hook's per-file path runs L3 through its own plugin manager, not `run_analysis`."""
-    rel, source = A_CALL[Language.JAVA]
-    path = tmp_path / rel
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(source, encoding="utf-8")
-
-    nodes, _ = asyncio.run(_run_plugins_for_file("p", tmp_path, path, Language.JAVA, {}))
-
-    stored: dict[str, dict[str, object]] = {}
-    for node in nodes:
-        if node.label in ("Function", "Class"):
-            stored.setdefault(node.fqn, {}).update(node.properties)
-    assert len(stored) >= 3
-    assert all(props.get(AST_FINGERPRINT_PROPERTY) for props in stored.values()), stored
 
 
 class TestTheSpan:

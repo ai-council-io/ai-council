@@ -1,4 +1,4 @@
-"""The Linux/macOS install command on Profile → API Keys exits non-zero when the loader was not fetched.
+"""The Profile → API Keys and Enrol VM commands report failed downloads.
 
 The command is ``sh -c "$(curl -fsSL <origin>/install-hooks.sh …)"``. A command substitution's exit
 status is lost, so a failed fetch used to hand ``sh -c`` an empty script and the command exited 0
@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 from api_gateway.routes.profile import _hooks_install_command
+from api_gateway.routes.vms import _install_command
 
 from tests.free_port import free_port
 
@@ -108,3 +109,54 @@ def test_the_loader_s_own_failure_is_the_command_s(served: tuple[str, Path], tmp
     (root / "install-hooks.sh").write_text("exit 3\n")
 
     assert _run(origin, tmp_path / "home").returncode == 3
+
+
+def _run_vm_install(origin: str, home: Path) -> subprocess.CompletedProcess[str]:
+    scheme, host = origin.split("://", 1)
+    command = _install_command(TOKEN, scheme=scheme, host=host)
+    return subprocess.run(
+        ["bash", "-c", 'sudo() { "$@"; }\n' + command],
+        env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+        cwd=home, capture_output=True, text=True, timeout=30, check=False,
+    )
+
+
+@pytest.mark.parametrize(("reachable", "expected_status"), [(True, 22), (False, 7)])
+def test_vm_install_returns_the_download_status(
+    served: tuple[str, Path], tmp_path: Path, reachable: bool, expected_status: int,
+) -> None:
+    origin = served[0] if reachable else _dead_origin()
+
+    done = _run_vm_install(origin, tmp_path)
+
+    assert done.returncode == expected_status, done.stderr
+
+
+def test_vm_install_does_not_run_a_partial_download(
+    served: tuple[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    origin, root = served
+    (root / "install-council-agent.sh").write_text("echo partial-script-ran\necho transfer-complete\n")
+    # Keep the real HTTP Content-Length and close the response after the first line.
+    monkeypatch.setattr(_Quiet, "copyfile", lambda self, source, output: output.write(source.readline()))
+
+    done = _run_vm_install(origin, tmp_path)
+
+    assert done.stdout == ""
+    assert done.returncode == 18, done.stderr
+
+
+@pytest.mark.parametrize("installer_status", [0, 17])
+def test_vm_install_passes_the_environment_and_returns_the_installer_status(
+    served: tuple[str, Path], tmp_path: Path, installer_status: int,
+) -> None:
+    origin, root = served
+    (root / "install-council-agent.sh").write_text(
+        'printf "%s\\n" "$AI_COUNCIL_API_TOKEN" "$COUNCIL_HOST" "$COUNCIL_SCHEME"\n'
+        f"exit {installer_status}\n",
+    )
+
+    done = _run_vm_install(origin, tmp_path)
+
+    assert done.returncode == installer_status, done.stderr
+    assert done.stdout.splitlines() == [TOKEN, origin.removeprefix("http://"), "http"]

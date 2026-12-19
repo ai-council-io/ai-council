@@ -128,14 +128,9 @@ export default function ProjectDeploymentSettings() {
         <CardHeader>
           <CardTitle>How this project is checked</CardTitle>
           <CardDescription>
-            One check per line. Every agent gets these at the end of a turn, and
-            so do you, on screen — each line is printed exactly as written, so
-            put the command in it. Leave this empty and the checklist falls back
-            to the lint and test commands on the Quality commands page; with
-            neither recorded it asks for the project&apos;s tests and linters
-            without naming a command, because nothing is guessed from the build
-            files — a command nobody ran is not knowledge. An agent that works
-            the commands out and runs them records them here itself.
+            Keep the project&apos;s reference checks here, one command per line.
+            The completion checklist uses checks recorded for the changed directories,
+            or the project-wide commands on the Quality commands page.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">

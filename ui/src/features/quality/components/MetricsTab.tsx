@@ -288,9 +288,9 @@ export function MetricsTab() {
       {data.fitness_functions.length > 0 && (
         <Card>
           <CardHeader className="pb-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <CardTitle className="text-base">Fitness Functions</CardTitle>
-              <div className="flex gap-2">
+              <div className="flex min-w-0 flex-wrap gap-2">
                 {Object.entries(data.fitness_summary).map(([status, count]) => (
                   <Badge
                     key={status}

@@ -1,14 +1,11 @@
 """The edge half of a full layer store's reconciliation, and the stamp both halves read (ADR-193).
 
-A layer store writes its rows under one stamp per attempt (`layer_store_stamp`), then sweeps the kinds
-its layer owns of the edges that layer wrote under an older stamp (`_sweep_layer_edges`). The node half
-and the order of the steps are `analysis_worker.storage._store_graph`'s.
+Complete stores use the same membership stamps in full and hot runs.
 """
 
 from __future__ import annotations
 
 import logging
-import uuid
 from collections.abc import Mapping, Sequence
 from typing import Final
 
@@ -23,21 +20,12 @@ logger = logging.getLogger(__name__)
 EdgeSpec = tuple[str, Sequence[str]]
 EdgeSpecs = Sequence[EdgeSpec]
 
-#: Between the writing layer and the attempt's id in a stamp. A layer key never holds it.
+#: Between the writing layer and the membership digest. A layer key never holds it.
 _STAMP_SEPARATOR: Final = ":"
 
 
-def layer_store_stamp(layer_key: str) -> str:
-    """The stamp of one layer store attempt: ``<layer>:<uuid4 hex>``, naming the layer that writes.
-
-    The edge sweep reads the writer off it (`_sweep_layer_edges`). A stamp written before it named
-    the layer is the bare hex, and the sweep treats it as naming no layer.
-    """
-    return f"{layer_key}{_STAMP_SEPARATOR}{uuid.uuid4().hex}"
-
-
 async def _sweep_layer_edges(
-    stub: GraphServiceStub, project_id: str, layer_key: str, layer_store: str, specs: Mapping[str, EdgeSpecs],
+    stub: GraphServiceStub, project_id: str, layer_key: str, live_stamps: str, specs: Mapping[str, EdgeSpecs],
 ) -> None:
     """Delete the layer's edges this store did not write: the ones the run no longer emits.
 
@@ -75,12 +63,12 @@ async def _sweep_layer_edges(
             cypher=(
                 f"MATCH (a:Entity {{project_id: $pid}})-[r:{rel}]->() "
                 f"WHERE ({label_match}) AND {governed_exclusion('a')} "
-                f"AND coalesce(r.{LAYER_STORE_PROPERTY}, '') <> $layer_store "
+                f"AND $live_stamps[coalesce(r.{LAYER_STORE_PROPERTY}, '')] IS NULL "
                 f"AND (r.{LAYER_STORE_PROPERTY} STARTS WITH $writer "
                 f"OR NOT coalesce(r.{LAYER_STORE_PROPERTY}, '') CONTAINS $separator) "
                 "DELETE r RETURN count(r) AS swept"
             ),
-            parameters={"pid": project_id, "layer_store": layer_store,
+            parameters={"pid": project_id, "live_stamps": live_stamps,
                         "writer": f"{layer_key}{_STAMP_SEPARATOR}", "separator": _STAMP_SEPARATOR},
             project_id=project_id,
             write=True,

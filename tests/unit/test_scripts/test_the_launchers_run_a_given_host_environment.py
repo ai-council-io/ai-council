@@ -37,7 +37,7 @@ def _run(tmp_path: Path, launcher: str, *, host_venv: bool) -> list[str]:
     (root / "infrastructure").mkdir()
     (root / "infrastructure" / ".env").write_text("AI_COUNCIL_JWT_SECRET=" + "s" * 40 + "\n")
     tools = tmp_path / "bin"
-    for name in ("uv", "npx", "claude"):
+    for name in ("uv", "npx", "node", "npm", "claude"):
         _executable(tools / name, _RECORD)
     venv = tmp_path / "host-runtime" / "current" / "venv"
     for name in ("python", "council-agent"):

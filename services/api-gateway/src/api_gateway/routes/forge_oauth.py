@@ -35,6 +35,7 @@ from ai_council_proto.ai_council.forge.v1 import (
     ResolveRepoRequest,
     StartOAuthFlowRequest,
 )
+from ai_council_shared.forge_errors import ForgeFailure
 from ai_council_shared.forge_providers import FORGE_PROVIDER_KEYS, ConnectStyle, forge_provider
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
@@ -43,6 +44,7 @@ from grpclib.const import Status as GRPCStatus
 
 from api_gateway.config import settings
 from api_gateway.dependencies import require_permission
+from api_gateway.grpc_clients import UpstreamUnavailableError
 from api_gateway.grpc_errors import PRECONDITION_IS_412, grpc_error_to_http_text
 from api_gateway.routes.forge_connection import connection_dto
 from api_gateway.routes.forge_redirect import forge_redirect_uri
@@ -97,6 +99,7 @@ def _callback_error_redirect(code: str) -> RedirectResponse:
     return RedirectResponse(
         url=_ui_redirect(f"{_DEFAULT_UI_PATH}?forge_error={code}"),
         status_code=302,
+        headers={"Referrer-Policy": "no-referrer"},
     )
 
 
@@ -142,6 +145,11 @@ def _translate_grpc_error(exc: GRPCError) -> HTTPException:
     412, which Settings → Git Forges reads as "configure it first". Every other status is
     the table's; this used to send the ones it did not name to 500.
     """
+    reason = ForgeFailure.from_message(exc.message)
+    if reason is ForgeFailure.REAUTH:
+        return HTTPException(status_code=409, detail=reason.guidance)
+    if reason is not None:
+        exc = GRPCError(exc.status, reason.guidance)
     reauth = _parse_reauth(exc.message)
     if reauth is not None:
         # 409 Conflict — the request can't proceed until the user reconnects.
@@ -258,6 +266,11 @@ def _missing_callback_param(provider: str, state: str, code: str, installation_i
     return ""
 
 
+def _callback_reason(exc: GRPCError) -> ForgeFailure:
+    fallback = ForgeFailure.UNAVAILABLE if exc.status == GRPCStatus.UNAVAILABLE else ForgeFailure.PROVIDER_ERROR
+    return ForgeFailure.from_message(exc.message) or fallback
+
+
 # The FORGE sets this query string, not us, and adds to it on its own schedule: GitHub App
 # setup appends `setup_action`, and GitLab may echo parameters this route never declared. The
 # unknown-parameter guard would answer a browser-followed redirect with a 400 — breaking the
@@ -300,27 +313,14 @@ async def oauth_callback(
             ),
         )
     except GRPCError as exc:
-        # Log the underlying cause (per convention) before degrading to a
-        # human screen. The user-facing code stays opaque: FAILED_PRECONDITION
-        # (unknown/consumed state) → ``state_invalid``; UNAVAILABLE →
-        # ``provider_unavailable``; anything else → ``provider_error``.
+        reason = _callback_reason(exc)
         logger.warning(
-            "forge OAuth callback failed (provider=%s): %s",
-            provider, exc.message, exc_info=True,
+            "Forge OAuth callback failed provider=%s reason=%s grpc_status=%s", provider, reason, exc.status.name,
         )
-        if exc.status == GRPCStatus.FAILED_PRECONDITION:
-            # ``state_invalid`` also covers the case where the user's per-user
-            # OAuth app (client_id/secret) was deleted between /start and this
-            # callback: forge-service can no longer resolve creds to complete
-            # the exchange and stamps FAILED_PRECONDITION. Surfacing a distinct
-            # "reconnect your app" message for that sub-case (vs. an
-            # unknown/consumed CSRF state) is a deferred UX refinement.
-            code_token = "state_invalid"
-        elif exc.status == GRPCStatus.UNAVAILABLE:
-            code_token = "provider_unavailable"
-        else:
-            code_token = "provider_error"
-        return _callback_error_redirect(code_token)
+        return _callback_error_redirect(reason.value)
+    except UpstreamUnavailableError:
+        logger.warning("Forge OAuth callback could not reach forge-service provider=%s", provider)
+        return _callback_error_redirect(ForgeFailure.UNAVAILABLE.value)
 
     # Success. Forge-side callback hits api-gateway directly (e.g.
     # localhost:8000), but the UI lives on a different origin (e.g.
@@ -328,7 +328,9 @@ async def oauth_callback(
     # api-gateway root and 401 the browser, so absolutize against
     # ``ui_base_url`` when configured (see ``_ui_redirect``).
     next_path = resp.next_url or _DEFAULT_UI_PATH
-    return RedirectResponse(url=_ui_redirect(next_path), status_code=302)
+    return RedirectResponse(
+        url=_ui_redirect(next_path), status_code=302, headers={"Referrer-Policy": "no-referrer"},
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -656,12 +658,17 @@ async def forge_connection_health(
             ListReposRequest(user_id=request.state.user_id, provider=provider),
         )
     except GRPCError as exc:
-        if _parse_reauth(exc.message) is not None:
+        reason = ForgeFailure.from_message(exc.message)
+        if reason is ForgeFailure.REAUTH or _parse_reauth(exc.message) is not None:
             return {"status": "reauth_required", "provider": provider}
-        logger.info(
-            "forge connection-health: %s unreachable: %s", provider, exc.message,
-        )
-        return {"status": "unreachable", "provider": provider}
+        logger.info("Forge connection health failed provider=%s grpc_status=%s", provider, exc.status.name)
+        result = {"status": "unreachable", "provider": provider}
+        if reason is not None:
+            result["message"] = reason.guidance
+        return result
+    except UpstreamUnavailableError:
+        logger.warning("Forge connection health could not reach forge-service provider=%s", provider)
+        return {"status": "unreachable", "provider": provider, "message": ForgeFailure.UNAVAILABLE.guidance}
     return {"status": "ok", "provider": provider}
 
 

@@ -918,7 +918,46 @@ class ListAppInstallationsResponse(betterproto.Message):
     """
 
 
+@dataclass(eq=False, repr=False)
+class CheckForgeDestinationsRequest(betterproto.Message):
+    pass
+
+
+@dataclass(eq=False, repr=False)
+class ForgeDestinationCheck(betterproto.Message):
+    provider: str = betterproto.string_field(1)
+    role: str = betterproto.string_field(2)
+    host: str = betterproto.string_field(3)
+    verdict: str = betterproto.string_field(4)
+    refused_ip: str = betterproto.string_field(5)
+
+
+@dataclass(eq=False, repr=False)
+class CheckForgeDestinationsResponse(betterproto.Message):
+    checked_at: str = betterproto.string_field(1)
+    complete: bool = betterproto.bool_field(2)
+    issues: List[str] = betterproto.string_field(3)
+    checks: List["ForgeDestinationCheck"] = betterproto.message_field(4)
+
+
 class ForgeServiceStub(betterproto.ServiceStub):
+    async def check_forge_destinations(
+        self,
+        check_forge_destinations_request: "CheckForgeDestinationsRequest",
+        *,
+        timeout: Optional[float] = None,
+        deadline: Optional["Deadline"] = None,
+        metadata: Optional["MetadataLike"] = None
+    ) -> "CheckForgeDestinationsResponse":
+        return await self._unary_unary(
+            "/ai_council.forge.v1.ForgeService/CheckForgeDestinations",
+            check_forge_destinations_request,
+            CheckForgeDestinationsResponse,
+            timeout=timeout,
+            deadline=deadline,
+            metadata=metadata,
+        )
+
     async def start_o_auth_flow(
         self,
         start_o_auth_flow_request: "StartOAuthFlowRequest",
@@ -1296,6 +1335,11 @@ class ForgeServiceStub(betterproto.ServiceStub):
 
 class ForgeServiceBase(ServiceBase):
 
+    async def check_forge_destinations(
+        self, check_forge_destinations_request: "CheckForgeDestinationsRequest", /
+    ) -> "CheckForgeDestinationsResponse":
+        raise grpclib.GRPCError(grpclib.const.Status.UNIMPLEMENTED)
+
     async def start_o_auth_flow(
         self, start_o_auth_flow_request: "StartOAuthFlowRequest", /
     ) -> "StartOAuthFlowResponse":
@@ -1405,6 +1449,14 @@ class ForgeServiceBase(ServiceBase):
         self, get_requested_scopes_request: "GetRequestedScopesRequest", /
     ) -> "GetRequestedScopesResponse":
         raise grpclib.GRPCError(grpclib.const.Status.UNIMPLEMENTED)
+
+    async def __rpc_check_forge_destinations(
+        self,
+        stream: "grpclib.server.Stream[CheckForgeDestinationsRequest, CheckForgeDestinationsResponse]",
+    ) -> None:
+        request = await stream.recv_message()
+        response = await self.check_forge_destinations(request)
+        await stream.send_message(response)
 
     async def __rpc_start_o_auth_flow(
         self,
@@ -1575,6 +1627,12 @@ class ForgeServiceBase(ServiceBase):
 
     def __mapping__(self) -> Dict[str, grpclib.const.Handler]:
         return {
+            "/ai_council.forge.v1.ForgeService/CheckForgeDestinations": grpclib.const.Handler(
+                self.__rpc_check_forge_destinations,
+                grpclib.const.Cardinality.UNARY_UNARY,
+                CheckForgeDestinationsRequest,
+                CheckForgeDestinationsResponse,
+            ),
             "/ai_council.forge.v1.ForgeService/StartOAuthFlow": grpclib.const.Handler(
                 self.__rpc_start_o_auth_flow,
                 grpclib.const.Cardinality.UNARY_UNARY,
@@ -1735,3 +1793,4 @@ rebuild_dataclass(GetBranchProtectionResponse)  # type: ignore
 rebuild_dataclass(GetProvidersStatusResponse)  # type: ignore
 rebuild_dataclass(AppInstallation)  # type: ignore
 rebuild_dataclass(ListAppInstallationsResponse)  # type: ignore
+rebuild_dataclass(CheckForgeDestinationsResponse)  # type: ignore

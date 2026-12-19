@@ -11,15 +11,9 @@ within one process share the same adapter, which means they share the
 token-refresh lock (user-scoped) or IAT cache (GitHub) via the factory.
 Which forge is which family is :mod:`forge_service.provider_table`'s.
 
-**User-scoped client lifetime**: the *adapter* is rebuilt every
-``_USER_ADAPTER_TTL_SECONDS`` so a credential rotation propagates,
-but its ``httpx.AsyncClient`` is REUSED across rebuilds as long as the
-origin (``base_url``) is unchanged — the client owns the connection
-pool, and building a new one per TTL both leaked its file descriptors
-and threw away a warm TLS session.  A client is only displaced when
-the origin changes (or on :meth:`invalidate_user`); it is then
-retired with a grace window and aclosed by a later :meth:`resolve`
-(or at :meth:`close`), never under a concurrent caller.
+**User-scoped client lifetime**: revalidate the application on every resolve.
+A pool stays with its revision and binding. A displaced pool gets a grace
+window for concurrent holders and is swept on resolve or closed at shutdown.
 
 **GitHub installation lookup**: ``ListForgeInstallations`` returns
 every installation the user has authorised.  A named ``installation_id``
@@ -58,6 +52,7 @@ from ai_council_shared.forge_providers import forge_provider
 
 from forge_service.adapter import ForgeAccess, ForgeAdapter
 from forge_service.factory import ForgeProviderFactory
+from forge_service.forge_http import binding
 from forge_service.github.adapter import GitHubAdapter
 from forge_service.github.client import build_github_client
 from forge_service.user_scoped import UserScopedForge
@@ -67,17 +62,9 @@ logger = logging.getLogger(__name__)
 
 @dataclass(slots=True)
 class _UserForgeEntry:
-    """One cached user-scoped adapter plus the transport it rides on.
-
-    ``base_url`` is the instance the user's credential was issued by, recorded so a TTL
-    rebuild can tell a pure credential rotation (same origin — reuse the transport) from a
-    re-registration against another instance (different origin — the client must be
-    rebuilt and the old one retired).
-    """
-
+    identity: tuple[str, str]
     adapter: ForgeAdapter
     client: httpx.AsyncClient
-    base_url: str
     expires_at: float
     #: The credential generation the adapter was built at (ADR-213): a connect bumps it, and
     #: a pasted token in place of an OAuth application needs another token provider.
@@ -97,21 +84,8 @@ class _StateInstallsClient(Protocol):
 class FactoryAdapterResolver:
     """Per-process cache of authenticated adapters keyed by scope."""
 
-    # Adapter cache TTL for user-scoped entries.  Kept equal to the
-    # ``ForgeCredentialResolver`` TTL (60s) so a per-user ``client_id`` /
-    # ``client_secret`` rotation propagates end-to-end within one bounded
-    # window: the credential resolver serves fresh creds after 60s, and
-    # this cache rebuilds the authed adapter (and its token provider) at
-    # the same cadence instead of pinning a stale one forever.
     _USER_ADAPTER_TTL_SECONDS = 60.0
-
-    # Grace window before a displaced user-scoped client is actually aclosed.
-    # A client is only displaced when its origin changed (base_url rotation)
-    # or on an explicit ``invalidate_user`` — but a concurrent same-user RPC
-    # may still hold the old adapter across awaits, and aclosing under it would
-    # abort that request (UNAVAILABLE). 300s is comfortably past any single
-    # forge RPC (30s httpx timeout, 120s default gRPC deadline), so a swept
-    # client can have no live caller left.
+    # A displaced client may still be held by a concurrent RPC.
     _RETIRED_CLIENT_GRACE_SECONDS = 300.0
 
     def __init__(
@@ -122,30 +96,12 @@ class FactoryAdapterResolver:
         github_api_base_url: str,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        # T1.11.b.b: no instance URL in the constructor — a user-scoped
-        # forge's instance travels through its token provider's ``base_url``,
-        # read from the user's own credential row, so a re-registration
-        # propagates through the factory rebuild instead of needing a
-        # resolver re-init.  ``github_api_base_url`` stays in Settings
-        # because it isn't in the system_config allowlist (the GitHub
-        # API endpoint is a deployment-level URL, not an operator
-        # credential).
         self._factory = factory
         self._state = state_client
         self._github_api_base_url = github_api_base_url
         self._clock = clock
         self._user_cache: dict[tuple[str, str], _UserForgeEntry] = {}
-        # User-scoped clients displaced by an origin change or an explicit
-        # invalidate, each paired with the monotonic deadline after which it is
-        # safe to aclose (see ``_RETIRED_CLIENT_GRACE_SECONDS``). We do not
-        # aclose eagerly on the read path: a concurrent same-user RPC may still
-        # hold the old adapter across awaits, and closing its httpx client under
-        # it would abort that request (UNAVAILABLE). The list is swept on every
-        # ``resolve`` — deferring every close to shutdown leaked one fd set per
-        # displaced client (2026-07-23 incident: 1013 CLOSE_WAIT sockets, EMFILE,
-        # every forge RPC down for 17h). httpx does NOT reap idle pooled
-        # connections in the background — a pool is only swept when a request
-        # goes through it, which a displaced client never gets again.
+        # HTTPX only reaps idle sockets on traffic, which a displaced pool never receives.
         self._retired: list[tuple[httpx.AsyncClient, float]] = []
         # installation_id → (adapter, its http client)
         self._github_cache: dict[str, tuple[GitHubAdapter, httpx.AsyncClient]] = {}
@@ -282,62 +238,33 @@ class FactoryAdapterResolver:
     async def _resolve_user_scoped(
         self, forge: UserScopedForge, user_id: str, expected_host: str = "",
     ) -> ForgeAdapter:
-        now = self._clock()
         key = (forge.provider, user_id)
+        creds = await self._factory.adapter_credentials(*key)
+        self._ensure_open()
+        instance = self._factory.user_forge_at(forge.provider, creds.base_url)
+        identity = (creds.revision, binding(instance, user_id, creds.client_id))
+        self._assert_same_instance(forge, instance.instance_url, expected_host)
+        # No await from reading the cache to publishing the new adapter.
         cached = self._user_cache.get(key)
-        generation = self._factory.connection_generation(forge.provider, user_id)
-        if cached is not None and cached.expires_at > now and cached.generation == generation:
-            # Check the CACHED origin too — a warm adapter must not slip past the instance
-            # check just because it was resolved recently.
-            self._assert_same_instance(forge, cached.base_url, expected_host)
+        generation = self._factory.connection_generation(*key)
+        now = self._clock()
+        if cached and cached.identity == identity and cached.generation == generation and cached.expires_at > now:
             return cached.adapter
-        # Expired, or the user connected since: a rotation or another way of connecting may
-        # have landed, so the token provider (and the adapter) is rebuilt. The instance
-        # travels through the provider, read from the user's own credential row.
-        token_provider = await self._factory.user_token_provider(forge.provider, user_id)
-        base_url = token_provider.base_url
-        self._assert_same_instance(forge, base_url, expected_host)
-        instance = self._factory.user_forge_at(forge.provider, base_url)
-        client = self._reusable_client(cached, base_url, instance.edition.auth(token_provider), user_id)
-        if client is None:
-            client = instance.edition.client(instance.api_base_url, token_provider)
-        adapter = instance.edition.adapter(client, token_provider)
+
+        tokens = self._factory.token_provider_for(user_id, creds, instance)
+        if cached and cached.identity == identity:
+            client = cached.client
+            client.auth = instance.edition.auth(tokens)
+        else:
+            client = instance.edition.client(instance.api_base_url, tokens)
+            if cached:
+                self._retire_client(cached.client)
+        adapter = instance.edition.adapter(client, tokens)
         self._user_cache[key] = _UserForgeEntry(
-            adapter=adapter, client=client, base_url=base_url,
+            identity=identity, adapter=adapter, client=client,
             expires_at=now + self._USER_ADAPTER_TTL_SECONDS, generation=generation,
         )
         return adapter
-
-    def _reusable_client(
-        self,
-        cached: _UserForgeEntry | None,
-        base_url: str,
-        auth: httpx.Auth,
-        user_id: str,
-    ) -> httpx.AsyncClient | None:
-        """The expired entry's transport, re-pointed at the fresh provider's ``auth`` — or ``None``.
-
-        Same origin: REUSE it. The client is the expensive, fd-owning part: rebuilding it
-        every 60s is what leaked the connection pool (2026-07-23 EMFILE incident), and it
-        throws away a warm TLS session (~18s on a cold connect to a slow self-hosted forge).
-        Safe under a concurrent holder: httpx resolves ``auth`` when a request starts, so an
-        in-flight request keeps the flow it picked up. The per-user refresh lock is the
-        factory's, so both providers serialise together.
-
-        Origin changed: the pooled connections point at the old host. Retire it — never
-        aclose here, a concurrent same-user RPC may still hold this adapter across awaits.
-        """
-        if cached is None:
-            return None
-        if cached.base_url == base_url:
-            cached.client.auth = auth
-            return cached.client
-        logger.info(
-            "instance URL changed for user %s (%s → %s) — rebuilding client",
-            user_id, cached.base_url, base_url,
-        )
-        self._retire_client(cached.client)
-        return None
 
     def _retire_client(self, client: httpx.AsyncClient) -> None:
         """Queue a displaced client for closing once its grace window elapses."""

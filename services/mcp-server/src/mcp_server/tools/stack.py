@@ -17,8 +17,9 @@ async def get_technology_stack(project: str | None = None) -> str:
     detected technologies with versions and confidence.
 
     Returns frameworks, databases, ORMs, build tools, platforms, and
-    other technologies detected during analysis.  Grouped by category
-    with version and confidence information.
+    other technologies detected during analysis, grouped by category with confidence.
+    Version details identify package declarations, dependency requirements, or differing
+    declarations, with their manifest paths.
 
     Args:
         project: Project UUID or name. Omit to use default.

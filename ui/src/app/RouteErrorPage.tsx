@@ -1,21 +1,13 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, isRouteErrorResponse, useRouteError } from 'react-router'
 import { AlertTriangle, Compass, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { hasNewUiBuild } from './current-ui-build'
 
 /**
  * What React Router renders when a route fails.
  *
- * The previous `errorElement` was a React error boundary wrapping an empty div.
- * That could never work: a boundary shows its fallback only when *it* caught a
- * render error, but here the ROUTER caught the error and rendered the element,
- * so the boundary's state was clean and it dutifully rendered its child — the
- * empty div. Every route error (a 404, a thrown loader, a stale lazy chunk)
- * became a silent white page. Route errors are read with `useRouteError`.
- *
- * The three cases are genuinely different and get genuinely different copy:
- * a 404 is a wrong address, a failed chunk import is a stale tab after a
- * deploy, and everything else is a defect the user should be able to report.
+ * A failed chunk request has the same browser message after a deploy and during a network fault.
  */
 
 /** Chrome / Firefox / Safari wordings for a dynamic `import()` that 404'd. */
@@ -55,16 +47,18 @@ function ErrorState({ icon, title, description, actions, standalone }: ErrorStat
     <div
       className={
         standalone
-          ? 'flex h-dvh flex-col items-center justify-center gap-4 overflow-y-auto p-8'
-          : 'flex h-full flex-col items-center justify-center gap-4 py-16'
+          ? 'flex h-dvh flex-col overflow-y-auto p-4 sm:p-8'
+          : 'flex h-full flex-col p-4 sm:py-16'
       }
     >
-      <div className="text-muted-foreground opacity-50">{icon}</div>
-      <div className="max-w-sm text-center">
-        <h2 className="text-lg font-semibold">{title}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">{description}</p>
+      <div className="my-auto flex shrink-0 flex-col items-center gap-4">
+        <div className="text-muted-foreground opacity-50">{icon}</div>
+        <div className="max-w-sm text-center wrap-anywhere" aria-live="polite">
+          <h1 className="text-lg font-semibold">{title}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">{description}</p>
+        </div>
+        {actions && <div className="mt-2 flex flex-wrap justify-center gap-2">{actions}</div>}
       </div>
-      {actions && <div className="mt-2 flex gap-2">{actions}</div>}
     </div>
   )
 }
@@ -83,6 +77,31 @@ function DashboardLink({ variant = 'outline' }: { variant?: 'default' | 'outline
     <Button asChild size="sm" variant={variant}>
       <Link to="/">Go to dashboard</Link>
     </Button>
+  )
+}
+
+function RecoveryActions() {
+  return <><ReloadButton /><DashboardLink /></>
+}
+
+function ChunkLoadError() {
+  const [newBuild, setNewBuild] = useState(false)
+  useEffect(() => {
+    let active = true
+    void hasNewUiBuild().then(changed => { if (active) setNewBuild(changed) })
+    return () => { active = false }
+  }, [])
+
+  return (
+    <ErrorState
+      standalone
+      icon={<RefreshCw className="h-12 w-12" />}
+      title={newBuild ? 'A new version is available' : 'Page couldn’t load'}
+      description={newBuild
+        ? 'Reload to open this page with the current version.'
+        : 'The browser couldn’t load the files for this page. Reload to try again.'}
+      actions={<RecoveryActions />}
+    />
   )
 }
 
@@ -118,17 +137,7 @@ export function RouteErrorPage() {
   }
 
   if (isChunkLoadError(error)) {
-    // Not a failure the user caused or can report: their tab is running a build
-    // whose code-split chunks no longer exist on the server.
-    return (
-      <ErrorState
-        standalone
-        icon={<RefreshCw className="h-12 w-12" />}
-        title="A new version is available"
-        description="This tab is running an older build and can't load the rest of the page. Reload to pick up the new one."
-        actions={<ReloadButton />}
-      />
-    )
+    return <ChunkLoadError />
   }
 
   return (
@@ -137,12 +146,7 @@ export function RouteErrorPage() {
       icon={<AlertTriangle className="h-12 w-12 text-destructive" />}
       title="Something went wrong"
       description={errorMessage(error)}
-      actions={
-        <>
-          <ReloadButton />
-          <DashboardLink />
-        </>
-      }
+      actions={<RecoveryActions />}
     />
   )
 }

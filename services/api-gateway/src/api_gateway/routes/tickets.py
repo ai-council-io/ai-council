@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any
+from typing import Annotated, Any
 
 from ai_council_proto.ai_council.graph.v1 import (
     ListTicketsRequest,
@@ -37,12 +37,13 @@ from ai_council_proto.ai_council.graph.v1 import (
 from ai_council_proto.ai_council.rag.v1 import TicketAdviceRequest
 from ai_council_proto.ai_council.state.v1 import ListProjectTicketSourcesRequest
 from ai_council_proto.ai_council.ticketing.v1 import GetTicketAttachmentRequest
-from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from grpclib import GRPCError
 
 from api_gateway.content_disposition import content_disposition
 from api_gateway.grpc_clients import GRPCClientPool
 from api_gateway.grpc_errors import grpc_error_to_http
+from api_gateway.reader_at import NOWHERE, ReaderAt, reader_at
 from api_gateway.schemas.tickets import TicketListResponse
 
 logger = logging.getLogger(__name__)
@@ -94,6 +95,7 @@ async def list_tickets(
 @router.get("/{project_id}/tickets/{external_id}")
 async def get_ticket(
     request: Request, project_id: str, external_id: str,
+    reader: Annotated[ReaderAt, Depends(reader_at)] = NOWHERE,
 ) -> dict[str, Any]:
     """Return one ``:Ticket`` node in full (description included), or 404.
 
@@ -108,6 +110,7 @@ async def get_ticket(
                 project_id=project_id,
                 external_id=external_id,
                 caller_user_id=getattr(request.state, "user_id", "") or "",
+                branch=reader.branch, repo_id=reader.repo_id, base=reader.base,
             ),
         )
     except RuntimeError as exc:

@@ -32,6 +32,7 @@ def draft_visibility_filter(alias: str) -> str:
 
     ``alias`` is the variable the query binds the node to (``k``, ``c``, …).
     The query must bind ``$uid``; an empty value returns non-drafts only.
+    An empty owner yields null, keeping ownerless drafts out of negated reads too.
 
     A CASE and not an OR on purpose: beside an index seek Neo4j may answer a
     disjunction with one seek per branch, and on an index sampled empty the
@@ -40,7 +41,8 @@ def draft_visibility_filter(alias: str) -> str:
     """
     return (
         f"(CASE WHEN {alias}.is_draft = 'true' "
-        f"THEN {alias}.draft_owner_id = $uid ELSE true END)"
+        f"THEN CASE {alias}.draft_owner_id WHEN '' THEN null ELSE {alias}.draft_owner_id = $uid END "
+        "ELSE true END)"
     )
 
 

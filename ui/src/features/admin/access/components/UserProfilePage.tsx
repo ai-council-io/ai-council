@@ -3,8 +3,6 @@ import { Link, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import {
   ArrowLeft,
-  Eye,
-  EyeOff,
   Lock,
   Pause,
   Play,
@@ -15,6 +13,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { PasswordInput } from '@/components/ui/password-input'
 import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
 import { LoadingSpinner } from '@/components/common/LoadingSpinner'
@@ -55,7 +54,6 @@ function ResetPasswordCard({
   const setPassword = useSetMemberPassword(companyId)
   const [pw, setPw] = useState('')
   const [confirm, setConfirm] = useState('')
-  const [show, setShow] = useState(false)
 
   const tooShort = pw.length > 0 && pw.length < MIN_PASSWORD_LENGTH
   const mismatch = confirm.length > 0 && pw !== confirm
@@ -95,23 +93,13 @@ function ResetPasswordCard({
         <form onSubmit={submit} className="max-w-md space-y-4">
           <div className="space-y-2">
             <Label htmlFor="new-pw">New password</Label>
-            <div className="relative">
-              <Input
-                id="new-pw"
-                type={show ? 'text' : 'password'}
-                value={pw}
-                onChange={(e) => setPw(e.target.value)}
-                autoComplete="new-password"
-              />
-              <button
-                type="button"
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                onClick={() => setShow((v) => !v)}
-                tabIndex={-1}
-              >
-                {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              </button>
-            </div>
+            <PasswordInput
+              id="new-pw"
+              fieldName="new password"
+              value={pw}
+              onChange={(e) => setPw(e.target.value)}
+              autoComplete="new-password"
+            />
             {tooShort && (
               <p className="text-xs text-destructive">
                 Must be at least {MIN_PASSWORD_LENGTH} characters

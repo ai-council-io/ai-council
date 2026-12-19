@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package ai_council.review.v1;
 
+import "ai_council/common/v1/types.proto";
+
 // Automatic code review: what a run covered and what it found.
 //
 // Two rules govern this file, and both were decided before it was written
@@ -548,6 +550,9 @@ message ReviewActivity {
   // Non-empty when the request could not be READ — a different fact from "nobody
   // asked", which the page must not show as the absence of one.
   string request_unreadable_reason = 5;
+  // The latest attempt if it ended without a result. Empty if the latest attempt
+  // completed or is active. Absent if the journal has no attempt for this line.
+  optional string incomplete_run_id = 6;
 }
 
 message ListReviewActivityRequest {
@@ -1183,6 +1188,7 @@ message TicketDistillSettingsResponse {
 
 message GetKnowledgeReviewSettingsRequest {
   string project_id = 1;
+  bool include_queue_diagnostics = 2;
 }
 
 message SetKnowledgeReviewSettingsRequest {
@@ -1202,6 +1208,7 @@ message SetKnowledgeReviewSettingsRequest {
   // `daily_budget` of 1 or more it is INVALID_ARGUMENT, and nothing is written: the two name
   // different budgets, and guessing which one a person meant is the one thing a setting may not do.
   optional bool no_limit = 6;
+  bool include_queue_diagnostics = 7;
 }
 
 // One model a project's knowledge may be reviewed by, and how it measured on the project's
@@ -1315,6 +1322,7 @@ message AgentWorkQueue {
   optional int32 waiting_pairs = 12;
   optional int32 taken_today_code = 13;
   optional int32 taken_today_pairs = 14;
+  optional ai_council.common.v1.KnowledgeReviewQueueDiagnostics diagnostics = 15;
 }
 
 message GetReviewSettingsRequest {

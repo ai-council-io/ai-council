@@ -10,9 +10,8 @@ WHAT TURNS THESE RED: a non-draft hidden (a CASE with no ELSE, `is_draft` read a
 draft shown to a reader who does not own it or who names no user; an ownerless draft given an answer — true
 shows it to a reader with no identity, false shows it to a negated read.
 
-Not seen here: the other three terms of `delivery_visibility_filter`, whether a query carries the predicate
-at all (the gates of `tests/unit/test_graph_service` hold that), and a draft whose owner is stored as the
-empty string: it equals the identity of a reader who names no user, and the table has no such entry.
+Not seen here: the other terms of `delivery_visibility_filter` or whether a query carries the predicate
+at all (the gates of `tests/unit/test_graph_service` hold that).
 """
 
 from __future__ import annotations
@@ -36,7 +35,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 PID = "p-drafts"
 #: What `is_draft` holds: nothing, the one spelling that means a draft, and two that do not.
 IS_DRAFT = (None, "true", "false", "")
-OWNERS = (None, "u-1", "u-2")
+OWNERS = (None, "", "u-1", "u-2")
 READERS = ("u-1", "u-2", "")
 ENTRIES = {
     f"{PID}::knowledge/note/{i}": case for i, case in enumerate(product(IS_DRAFT, OWNERS))
@@ -47,7 +46,7 @@ def _sees(is_draft: str | None, owner: str | None, reader: str) -> bool | None:
     """What the predicate owes for one entry and one reader; None where it has no answer."""
     if is_draft != "true":
         return True
-    return None if owner is None else owner == reader
+    return owner == reader if owner else None
 
 
 def _expected(reader: str) -> dict[str, bool | None]:

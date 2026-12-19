@@ -109,7 +109,7 @@ const REGISTERED: &[(&str, Option<&str>, &str)] = &[
     ("PreToolUse", Some("^(Bash|Write|Edit|multi_edit)$"), "recall-trigger"),
     (
         "PostToolUse",
-        Some("^mcp_ai-council_(list_knowledge|get_knowledge|brief_me_on|list_conventions|ask_question)$"),
+        Some("^mcp_ai-council_[A-Za-z0-9_]+$"),
         "kb-marker",
     ),
     ("SessionStart", None, "self-update"),

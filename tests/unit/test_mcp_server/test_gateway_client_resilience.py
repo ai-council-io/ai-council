@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-from mcp_server.gateway_client import _AuthenticatedClientBase
+from mcp_server.gateway_client import AsyncHTTPClient, _AuthenticatedClientBase
 
 
 class _Probe(_AuthenticatedClientBase):
@@ -119,7 +119,7 @@ async def test_read_timeout_is_not_retried(probe: _Probe) -> None:
 
 
 @pytest.mark.asyncio
-async def test_get_with_retry_then_read_timeout(probe: _Probe) -> None:
+async def test_post_with_retry_then_read_timeout(probe: _Probe) -> None:
     """Connect error → retry → ReadTimeout still gets the verify-first message."""
     request_mock = AsyncMock(side_effect=[httpx.ConnectError("boom"), httpx.ReadTimeout("slow")])
 
@@ -131,6 +131,71 @@ async def test_get_with_retry_then_read_timeout(probe: _Probe) -> None:
     msg = str(exc_info.value)
     assert "timed out after retry" in msg
     assert "Verify with list_knowledge" in msg
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("after_retry", [False, True])
+@pytest.mark.parametrize(
+    ("operation", "args", "path", "timeout_error", "phase"),
+    [
+        ("find_path", ("p", "a", "b"), "/api/v1/projects/p/path",
+         httpx.ReadTimeout, "waiting for the gateway response"),
+        ("find_usages", ("p", "a"), "/api/v1/projects/p/usages/a",
+         httpx.ReadTimeout, "waiting for the gateway response"),
+        ("find_usages", ("p", "a"), "/api/v1/projects/p/usages/a",
+         httpx.WriteTimeout, "sending the request to the gateway"),
+    ],
+)
+async def test_graph_get_timeout_names_the_phase(
+    operation: str,
+    args: tuple[str, ...],
+    path: str,
+    timeout_error: type[httpx.TimeoutException],
+    phase: str,
+    after_retry: bool,
+) -> None:
+    timeout = timeout_error("")
+    errors = [httpx.ConnectError("refused"), timeout] if after_retry else [timeout]
+    request = AsyncMock(side_effect=errors)
+    client = AsyncHTTPClient(base_url="http://gateway:8000")
+    try:
+        raw = await client._get_raw_client()
+        with (
+            patch.object(raw, "request", request),
+            patch("mcp_server.gateway_client.incoming_authorization", return_value="Bearer aic_test"),
+            patch("mcp_server.gateway_client.asyncio.sleep", new=AsyncMock()),
+            pytest.raises(RuntimeError) as exc_info,
+        ):
+            await getattr(client, operation)(*args)
+    finally:
+        await client.close()
+
+    message = str(exc_info.value)
+    assert f"GET {path}" in message
+    assert ("after retry" in message) is after_retry
+    assert phase in message
+    assert "applied" not in message
+    assert "list_knowledge" not in message
+    assert exc_info.value.__cause__ is timeout
+    assert request.await_count == len(errors)
+
+
+@pytest.mark.asyncio
+async def test_get_connect_timeout_after_retry_names_the_phase(probe: _Probe) -> None:
+    timeout = httpx.ConnectTimeout("")
+    request = AsyncMock(side_effect=timeout)
+    raw = await probe._get_raw_client()
+    with (
+        patch.object(raw, "request", request),
+        patch("mcp_server.gateway_client.asyncio.sleep", new=AsyncMock()),
+        pytest.raises(RuntimeError) as exc_info,
+    ):
+        await probe._request("GET", "/api/v1/projects")
+
+    message = str(exc_info.value)
+    assert "connecting to the gateway" in message
+    assert "applied" not in message
+    assert request.await_count == 2
 
 
 @pytest.mark.asyncio

@@ -149,6 +149,8 @@ vi.mock('@/features/transfer/components/CopyToProjectDialog', () => ({
     ) : null,
 }))
 vi.mock('@/features/branches/components/BranchPicker', () => ({ BranchPicker: () => null }))
+vi.mock('@/features/projects/api/use-project', () => ({ useProject: () => ({ data: { id: 'p1' } }) }))
+vi.mock('@/features/projects/lib/use-can-manage-project', () => ({ useCanOnProject: () => () => true }))
 vi.mock('./SeedPanel', () => ({ SeedPanel: () => null }))
 vi.mock('./RequirementCoveragePanel', () => ({ RequirementCoveragePanel: () => null }))
 vi.mock('@/features/telemetry/components/MostReadKnowledgePanel', () => ({

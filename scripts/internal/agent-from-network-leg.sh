@@ -143,7 +143,7 @@ _na_install() {
   set +e
   # shellcheck disable=SC2016  # expanded by the VM's shells, as in the one-liner
   docker exec -u ubuntu -e "AI_COUNCIL_API_TOKEN=$token" "$vmc" \
-    timeout "${SMOKE_AGENT_FROM_NETWORK_INSTALL_S:-1200}" bash -c 'cd ~ && sudo bash -c "AI_COUNCIL_API_TOKEN=$AI_COUNCIL_API_TOKEN COUNCIL_HOST=gate COUNCIL_SCHEME=http COUNCIL_MCP_URL=http://gate:8090/mcp SKIP_MTU_FIX=1 bash -c \"\$(curl -fsSL http://gate/install-council-agent.sh)\""' \
+    timeout "${SMOKE_AGENT_FROM_NETWORK_INSTALL_S:-1200}" bash -c 'cd ~ && sudo bash -c "installer=\$(curl -fsSL http://gate/install-council-agent.sh) && AI_COUNCIL_API_TOKEN=$AI_COUNCIL_API_TOKEN COUNCIL_HOST=gate COUNCIL_SCHEME=http COUNCIL_MCP_URL=http://gate:8090/mcp SKIP_MTU_FIX=1 bash -c \"\$installer\""' \
     > "$dir/install.log" 2>&1
   rc=$?
   set -e

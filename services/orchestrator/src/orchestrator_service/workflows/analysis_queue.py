@@ -45,10 +45,10 @@ the drain loop must be gated on an input field or ``workflow.patched``.
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import TYPE_CHECKING
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
+from temporalio.exceptions import is_cancelled_exception
 from temporalio.workflow import ParentClosePolicy
 
 with workflow.unsafe.imports_passed_through():
@@ -60,16 +60,14 @@ with workflow.unsafe.imports_passed_through():
     from orchestrator_service.analysis_request import (
         ACTIVE_JOB_IDS_QUERY,
         ENQUEUE_SIGNAL,
+        MAIN_POLL_RETRY_SHA_QUERY,
         QUEUE_WORKFLOW_TYPE,
         AnalysisQueueInput,
         AnalysisRequestSpec,
+        AnalyzeProjectInput,
         analysis_child_workflow_id,
     )
     from orchestrator_service.workflows.analyze_project import AnalyzeProjectWorkflow
-
-if TYPE_CHECKING:
-    pass
-
 
 # A full analysis of a large multi-repo tree can legitimately run long. Bounds
 # one hung analysis, not the queue (moved here from ``nightly_analysis``, which
@@ -95,6 +93,9 @@ _PROGRESS_RETRY = RetryPolicy(maximum_attempts=3)
 # ADR-047 patch id for enqueue-time coalescing. Exported so the replay-fixture generator
 # asserts the marker by the same name the workflow records, rather than by a twin literal.
 COALESCE_PATCH = "analysis-queue-coalesce"
+COALESCE_LAYER_REFRESH_PATCH = "analysis-queue-coalesce-layer-refresh"
+COALESCE_MAIN_POLL_PATCH = "analysis-queue-coalesce-main-poll"
+_CANCELLED_WHILE_QUEUED = "cancelled while queued"
 
 
 def _is_whole_project(spec: AnalysisRequestSpec) -> bool:
@@ -104,6 +105,23 @@ def _is_whole_project(spec: AnalysisRequestSpec) -> bool:
         and not spec.layers
         and not spec.changed_files
         and not spec.commit_sha
+    )
+
+
+def _is_unpinned_layer_refresh(spec: AnalysisRequestSpec) -> bool:
+    return spec.mode == "hot" and not spec.layers and not spec.changed_files and not spec.commit_sha
+
+
+def _is_main_poll(spec: AnalysisRequestSpec) -> bool:
+    """A poll reports the observed SHA but prepares the branch tip at drain time."""
+    sha = spec.commit_sha or ""
+    return (
+        spec.mode == "hot"
+        and not spec.layers
+        and not spec.changed_files
+        and not spec.requester_user_id
+        and bool(sha)
+        and spec.request_key == f"poll-{sha[:8]}"
     )
 
 
@@ -123,6 +141,8 @@ class AnalysisQueueWorkflow:
         self._active_keys: dict[str, str] = {}
         # Jobs cancelled while still queued.
         self._cancelled: set[str] = set()
+        self._latest_poll_job_id = ""
+        self._main_poll_retry_sha = ""
 
     # ------------------------------------------------------------------
     # Signals / queries
@@ -138,7 +158,7 @@ class AnalysisQueueWorkflow:
         * its ``request_key`` is already in flight — a repeat of the SAME trigger. Manual runs
           and the auto-trigger pass a unique ``job_id`` as the key, so they never collide here;
           only the sweeps pass a stable key (``nightly-<day>`` / ``poll-<sha8>``).
-        * a whole-project request is already WAITING and will answer this one too (ADR-099).
+        * an equivalent request is already WAITING and will answer this one too (ADR-099).
           This one does NOT care about the key: it reads what the request ASKS FOR.
 
         The second is why "N user actions produce N analyses" is no longer written here.
@@ -182,22 +202,22 @@ class AnalysisQueueWorkflow:
                     error=f"covered by queued job {covering.job_id}",
                 )
                 return
+        self._accept_request(spec)
+
+    def _accept_request(self, spec: AnalysisRequestSpec) -> None:
         self._active_keys[spec.request_key] = spec.job_id
         self._pending.append(spec)
+        if _is_main_poll(spec):
+            self._latest_poll_job_id = spec.job_id
+            self._main_poll_retry_sha = ""
 
     def _covering_request(self, spec: AnalysisRequestSpec) -> AnalysisRequestSpec | None:
         """A request already WAITING that will answer ``spec`` as well, or None.
 
-        Only the whole-project shape collapses: every layer, every file, no pinned head. Late
-        resolve (ADR-052) is what makes that true — the waiting request reads the project at
-        DRAIN time, so it covers a newer head as well as this one's.
-
-        Three shapes are deliberately never covered, because each asks a different question:
-
-        * an incremental request (``changed_files``) — the L4-L10 pass over those files;
-        * a request naming ``layers`` — a subset, possibly of a mode this one does not run;
-        * a request pinned to a ``commit_sha`` (the poll sweep's ``mode=hot``) — that head,
-          not whatever is newest when the queue gets to it.
+        Unpinned work reads the project at drain time. An explicit layer refresh covers
+        an identical refresh from the same requester, with the same credential fallback.
+        Main polls cover only other main polls. File-scoped and explicitly pinned
+        requests keep their own runs.
 
         A RUNNING analysis covers nothing and is not consulted: ``_pending`` holds only what is
         still waiting, and a run that already resolved the project read it before this request
@@ -209,12 +229,16 @@ class AnalysisQueueWorkflow:
         times. The covered job is marked ``cancelled`` naming the job that covers it, so the
         person who clicked reads where their answer went.
         """
-        if not _is_whole_project(spec):
-            return None
-        return next(
-            (queued for queued in self._pending if _is_whole_project(queued)),
-            None,
-        )
+        if _is_whole_project(spec):
+            return next((queued for queued in self._pending if _is_whole_project(queued)), None)
+        if _is_main_poll(spec) and workflow.patched(COALESCE_MAIN_POLL_PATCH):
+            return next((q for q in self._pending if _is_main_poll(q) and q.job_id not in self._cancelled), None)
+        if _is_unpinned_layer_refresh(spec) and workflow.patched(COALESCE_LAYER_REFRESH_PATCH):
+            return next((queued for queued in self._pending if (
+                _is_unpinned_layer_refresh(queued)
+                and queued.requester_user_id == spec.requester_user_id
+            )), None)
+        return None
 
     @workflow.signal
     async def cancel_request(self, job_id: str) -> None:
@@ -236,7 +260,7 @@ class AnalysisQueueWorkflow:
         for spec in waiting:
             self._release_key(spec)
             await self._mark_job(
-                spec.job_id, "cancelled", error="cancelled while queued",
+                spec.job_id, "cancelled", error=_CANCELLED_WHILE_QUEUED,
             )
 
     @workflow.query
@@ -266,6 +290,11 @@ class AnalysisQueueWorkflow:
         """
         return sorted(set(self._active_keys.values()))
 
+    @workflow.query(name=MAIN_POLL_RETRY_SHA_QUERY)
+    def main_poll_retry_sha(self) -> str:
+        """Return the observed SHA if the latest automatic poll needs a retry."""
+        return self._main_poll_retry_sha
+
     # ------------------------------------------------------------------
     # Drain loop
     # ------------------------------------------------------------------
@@ -284,25 +313,12 @@ class AnalysisQueueWorkflow:
         for spec in carried:
             self._active_keys.setdefault(spec.request_key, spec.job_id)
         self._cancelled |= set(inp.cancelled)
+        self._restore_main_poll_state(inp)
 
         drains = 0
         while drains < _MAX_DRAINS_BEFORE_CAN:
             await workflow.wait_condition(lambda: bool(self._pending))
-            spec = self._pending.pop(0)
-            try:
-                await self._drain_one(spec)
-            except Exception as exc:  # noqa: BLE001 — one bad analysis must not
-                # kill the queue; the child already stamped its own job status.
-                workflow.logger.error(
-                    "Analysis queue %s: analysis failed for job=%s: %s",
-                    inp.project_id, spec.job_id, exc,
-                )
-            finally:
-                # Release the key only once the request reached a terminal
-                # state, so a re-fire of the same trigger is dropped while its
-                # analysis is still running.
-                self._release_key(spec)
-                self._cancelled.discard(spec.job_id)
+            await self._drain_queued_request(self._pending.pop(0))
             drains += 1
 
         # Both signal handlers may be mid-activity (they mark a dropped
@@ -320,22 +336,55 @@ class AnalysisQueueWorkflow:
                 project_id=inp.project_id,
                 pending=self._pending,
                 cancelled=sorted(self._cancelled),
+                latest_poll_job_id=self._latest_poll_job_id,
+                main_poll_retry_sha=self._main_poll_retry_sha,
             ),
         )
+
+    def _restore_main_poll_state(self, inp: AnalysisQueueInput) -> None:
+        if self._latest_poll_job_id:
+            return  # A poll received with the start is newer than the carried state.
+        self._latest_poll_job_id = inp.latest_poll_job_id or next(
+            (spec.job_id for spec in reversed(inp.pending) if _is_main_poll(spec)), "",
+        )
+        self._main_poll_retry_sha = inp.main_poll_retry_sha
+
+    async def _drain_queued_request(self, spec: AnalysisRequestSpec) -> None:
+        retry_poll = False
+        try:
+            retry_poll = await self._drain_one(spec)
+        except Exception as exc:  # noqa: BLE001 — one bad analysis must not kill the queue
+            workflow.logger.error(
+                "Analysis queue %s: analysis failed for job=%s: %s",
+                spec.project_id, spec.job_id, exc,
+                exc_info=True,
+            )
+            retry_poll = not is_cancelled_exception(exc)
+        finally:
+            # A newer accepted poll owns the outcome even if it was cancelled while waiting.
+            if (
+                retry_poll
+                and spec.job_id == self._latest_poll_job_id
+                and spec.job_id not in self._cancelled
+            ):
+                self._main_poll_retry_sha = spec.commit_sha or ""
+            self._release_key(spec)
+            self._cancelled.discard(spec.job_id)
 
     def _release_key(self, spec: AnalysisRequestSpec) -> None:
         """Free ``spec``'s dedup key, but only if it still owns it."""
         if self._active_keys.get(spec.request_key) == spec.job_id:
             del self._active_keys[spec.request_key]
 
-    async def _drain_one(self, spec: AnalysisRequestSpec) -> None:
+    async def _drain_one(self, spec: AnalysisRequestSpec) -> bool:
+        """Run one analysis and report whether it failed in a way a poll can retry."""
         if spec.job_id in self._cancelled:
             workflow.logger.info(
                 "Analysis queue %s: job=%s cancelled before it started",
                 spec.project_id, spec.job_id,
             )
-            await self._mark_job(spec.job_id, "cancelled", error="cancelled while queued")
-            return
+            await self._mark_job(spec.job_id, "cancelled", error=_CANCELLED_WHILE_QUEUED)
+            return False
 
         # LATE RESOLVE — read the project as it is now, not as it was when the
         # request was enqueued.
@@ -347,12 +396,12 @@ class AnalysisQueueWorkflow:
         )
         if resolved.project_gone:
             await self._mark_job(spec.job_id, "failed", error=resolved.error)
-            return
+            return False
 
         # Re-check: the cancel signal may have landed while we resolved.
         if spec.job_id in self._cancelled:
-            await self._mark_job(spec.job_id, "cancelled", error="cancelled while queued")
-            return
+            await self._mark_job(spec.job_id, "cancelled", error=_CANCELLED_WHILE_QUEUED)
+            return False
 
         await self._mark_job(spec.job_id, "running", layer="starting")
 
@@ -361,21 +410,27 @@ class AnalysisQueueWorkflow:
         # the child does not exist yet, so this is the only check that can catch
         # it. Without it the user cancels and the analysis runs to completion.
         if spec.job_id in self._cancelled:
-            await self._mark_job(spec.job_id, "cancelled", error="cancelled while queued")
-            return
+            await self._mark_job(spec.job_id, "cancelled", error=_CANCELLED_WHILE_QUEUED)
+            return False
 
+        return await self._execute_analysis_child(spec, resolved.input)
+
+    async def _execute_analysis_child(
+        self, spec: AnalysisRequestSpec, inp: AnalyzeProjectInput,
+    ) -> bool:
         # Deterministic child id: ``cancel_analysis`` rebuilds it from the job
         # row alone, which is what lets cancellation survive an orchestrator
         # restart (the old in-memory job→workflow map did not).
         child_id = analysis_child_workflow_id(spec.project_id, spec.job_id)
-        await workflow.execute_child_workflow(
+        result = await workflow.execute_child_workflow(
             AnalyzeProjectWorkflow.run,
-            resolved.input,
+            inp,
             id=child_id,
             task_queue=workflow.info().task_queue,
             execution_timeout=_CHILD_ANALYSIS_TIMEOUT,
             parent_close_policy=ParentClosePolicy.ABANDON,
         )
+        return result.status in ("failed", "completed_with_errors")
 
     async def _mark_job(
         self, job_id: str, status: str, *, layer: str = "", error: str = "",

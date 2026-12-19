@@ -66,13 +66,10 @@ from grpclib.client import Channel
 from grpclib.const import Status as GRPCStatus
 
 from analysis_worker.config import settings
-from analysis_worker.edge_sweep import (
-    _counted,
-    _json_column,
-    _per_kind,
-    _sweep_layer_edges,
-    layer_store_stamp,
-)
+from analysis_worker.convention_rollup import replace_rollups, split_rollups
+from analysis_worker.edge_sweep import _sweep_layer_edges
+from analysis_worker.layer_delta import LayerStamps, changed_rows, layer_stamps
+from analysis_worker.node_sweep import _sweep_layer_nodes
 from analysis_worker.serialization import absent_keys, stringify_properties
 
 logger = logging.getLogger(__name__)
@@ -195,13 +192,13 @@ async def send_in_batches(
 # Layers that produce exclusive node labels — old nodes must be cleaned before re-storing.
 # Without cleanup, re-analysis leaves stale nodes from previous runs.
 LAYER_CLEANUP_LABELS: dict[str, list[str]] = {
-    "L0_stack": ["Technology"],
+    "L0_stack": ["Project", "Technology"],
     "L0_filesystem": ["File", "Directory"],
     "L1_structure": list(ALL_GROUPING_LABELS),
     "L3_metrics": ["Class", "Function", "Endpoint"],
     "L4_architecture": ["ArchGroup"],
     "L5_patterns": ["DetectedPattern"],
-    "data_layer": ["Table", "Column", "DataSource"],
+    "data_layer": ["Table", "Column", "DataSource", "PrismaModel"],
     "L7_ddd": ["BoundedContext", "Aggregate", "DomainEvent"],
     "L8_smells": ["ArchSmell", "CodeSmell"],
     "L9_quality": ["QualityAssessment", "FitnessFunction"],
@@ -341,14 +338,15 @@ def node_row(node: NodeData, project_id: str, *, layer_store: str = "") -> NodeR
     is built (``test_every_node_the_analysis_writes_is_marked.py`` holds that). Stamped after
     the plugin's properties, like ``project_id``, so no plugin decides what a clear may take.
 
-    ``layer_store`` is the stamp of the layer store writing the node (`_store_graph`), the one its
-    edges carry: the store removes the layer's nodes without it once the layer is written.
+    Only the layer owning the label sets its membership stamp.
     """
     props = stringify_properties(node.properties)
     props["project_id"] = project_id
     props[ORIGIN_PROPERTY] = ANALYSIS_ORIGIN
     if layer_store:
         props[LAYER_STORE_PROPERTY] = layer_store
+    else:
+        props.pop(LAYER_STORE_PROPERTY, None)
     if "is_test" not in props and is_test_node(node.fqn, node.properties):
         props["is_test"] = "true"
     return NodeRow(
@@ -538,6 +536,7 @@ L3_EDGE_TYPES: tuple[str, ...] = (
 #: `Directory` (a C package is its directory), L1 and L3 both write it from `CppNamespace` (L3's C++
 #: plugin puts a class under its namespace).
 LAYER_EDGE_SPECS: dict[str, list[tuple[str, list[str]]]] = {
+    "L0_stack": [("USES_TECHNOLOGY", ["Project"])],
     "L0_filesystem": [("CONTAINS", ["Directory"])],
     "L1_structure": [
         ("CONTAINS", [*ALL_GROUPING_LABELS, "Directory"]),
@@ -557,7 +556,8 @@ LAYER_EDGE_SPECS: dict[str, list[tuple[str, list[str]]]] = {
         ("VIOLATES_DEPENDENCY", ["ArchGroup", *ALL_GROUPING_LABELS, "Directory"]),
     ],
     "data_layer": [
-        ("CONTAINS", ["DataSource"]), ("HAS_COLUMN", ["Table"]), ("REFERENCES", ["Table"]), ("MAPS_TO", ["Class"]),
+        ("CONTAINS", ["DataSource"]), ("HAS_COLUMN", ["Table"]), ("REFERENCES", ["Table"]),
+        ("MAPS_TO", ["Class", "PrismaModel"]),
     ],
     "L5_patterns": [("IMPLEMENTS_PATTERN", ["Class"])],
     "L7_ddd": [
@@ -567,49 +567,6 @@ LAYER_EDGE_SPECS: dict[str, list[tuple[str, list[str]]]] = {
     "L8_smells": [("DETECTED_IN", ["ArchSmell", "CodeSmell"])],
     "git_coupling": [("COUPLED_WITH", ["File"])],
 }
-
-#: Nodes one reconciling statement deletes, at most. A DETACH DELETE takes the node's relationships
-#: with it, so a statement's transaction grows with what it deletes; this bounds it however many nodes
-#: a run dropped (a stock 3 GB deployment refuses a transaction past 537 MiB — `send_in_batches`).
-_DELETE_CHUNK = 2000
-
-#: The nodes of a layer's labels that this store did not write: those without its stamp. ONE statement
-#: for all the layer's labels (`$labels`) — each statement reads the project's nodes through
-#: `Entity(project_id)`, and L1 alone owns some twenty labels. A node counts under the first of the
-#: layer's labels it carries, and the reply is one row whatever the graph holds: the read this
-#: replaced answered with a row per stored node (ADR-217). `:Entity` lets the planner seek the
-#: project and narrows nothing, so the lookup states which governed labels it will not reach (AF-240).
-_SWEEP_LAYER_NODES_CYPHER = f"""
-    MATCH (n:Entity {{project_id: $pid}})
-    WHERE {governed_exclusion('n')}
-      AND any(label IN labels(n) WHERE label IN $labels)
-      AND coalesce(n.{LAYER_STORE_PROPERTY}, '') <> $layer_store
-    WITH n, head([label IN $labels WHERE label IN labels(n)]) AS label
-    LIMIT {_DELETE_CHUNK}
-    DETACH DELETE n
-    WITH label, count(*) AS removed
-    RETURN collect([label, removed]) AS removed
-"""
-
-#: Of each (label, fqn) of the layer's labels held by more than one node, the node with the most
-#: relationships stays (then the lowest id, so a rerun keeps the same one); the rest go with their
-#: relationships. One row back: per label, the entities that had twins, the nodes removed, examples.
-_COLLAPSE_TWINS_CYPHER = f"""
-    MATCH (n:Entity {{project_id: $pid}})
-    WHERE {governed_exclusion('n')}
-      AND any(label IN labels(n) WHERE label IN $labels)
-    WITH head([label IN $labels WHERE label IN labels(n)]) AS label, n.fqn AS fqn, collect(n) AS nodes
-    WHERE size(nodes) > 1
-    WITH label, fqn, nodes LIMIT {_DELETE_CHUNK}
-    UNWIND nodes AS twin
-    WITH label, fqn, twin ORDER BY COUNT {{ (twin)--() }} DESC, elementId(twin)
-    WITH label, fqn, collect(twin) AS ranked
-    UNWIND ranked[1..] AS twin
-    DETACH DELETE twin
-    WITH label, count(DISTINCT fqn) AS entities, count(*) AS removed, collect(DISTINCT fqn)[..3] AS examples
-    RETURN collect([label, entities, removed, examples]) AS twins
-"""
-
 
 async def _clear_layer_metadata(stub: GraphServiceStub, project_id: str, layer_key: str) -> None:
     """Delete the layer's metadata node before the layer is written again.
@@ -623,101 +580,6 @@ async def _clear_layer_metadata(stub: GraphServiceStub, project_id: str, layer_k
         project_id=project_id,
         write=True,
     ))
-
-
-async def _sweep_layer_nodes(
-    stub: GraphServiceStub, project_id: str, layer_key: str, layer_store: str,
-) -> None:
-    """Delete the layer's nodes this store did not write, then collapse twins of the ones it did.
-
-    What it does not do: read the layer back. The diff it replaced read the fqn of every node of each
-    label the layer owns into the worker and compared them there — keycloak's `Function` alone was
-    80 040 rows in one 11.4 MB reply, decoded by betterproto inside the worker's event loop (7.5 s;
-    a 27.7 s `/metrics` gap with three layer processes on two cores), after a read that scanned the
-    `Function` index of every project in Neo4j (~42 s). graph-service compares the stamp, and every
-    reply is a count (ADR-217). Nor does it run for an incremental store — a hook's file set does not
-    own the layer — or after a store whose writes failed: the previous run's nodes stay rather than a
-    half-written layer losing the rest.
-
-    What it cannot tell apart: a node another writer put under one of the layer's labels while the
-    store ran — the edit hook's reanalysis of a file — carries no stamp and goes; the next edit of that
-    file writes it again. The diff before it had the same window, between its read and its deletes.
-
-    Runs after every row of the store is written (`_store_graph`) and before the layer's edges are
-    swept, so they are swept among the nodes that stay: a node the run writes again is never absent,
-    one it no longer writes goes at the end. A node of the layer's label whose fqn the run wrote under
-    another label goes too — the old diff compared fqns across labels and kept it. It says what it
-    removed in one INFO line, per label, zero included; a count the reply did not carry is unknown.
-    """
-    labels = LAYER_CLEANUP_LABELS.get(layer_key)
-    if not labels:
-        return
-    removed = await _removed_nodes(stub, project_id, labels, layer_store)
-    await _collapse_twins(stub, project_id, labels)
-    logger.info(
-        "Layer %s removed %s it did not write again (project %s): %s",
-        layer_key, _counted(removed, "node"), project_id, _per_kind(removed),
-    )
-
-
-async def _removed_nodes(
-    stub: GraphServiceStub, project_id: str, labels: Sequence[str], layer_store: str,
-) -> Mapping[str, int | None]:
-    """Sweep until a statement removes less than it may; what was removed, per label."""
-    removed = dict.fromkeys(labels, 0)
-    while True:
-        reply = await stub.query(QueryRequest(
-            cypher=_SWEEP_LAYER_NODES_CYPHER,
-            parameters={"pid": project_id, "labels": json.dumps(list(labels)), "layer_store": layer_store},
-            project_id=project_id,
-            write=True,
-        ))
-        counts = _json_column(reply, "removed")
-        if not isinstance(counts, list):
-            return dict.fromkeys(labels)
-        statement = {str(label): int(count) for label, count in counts}
-        for label, count in statement.items():
-            removed[label] = removed.get(label, 0) + count
-        if sum(statement.values()) < _DELETE_CHUNK:
-            return removed
-
-
-async def _collapse_twins(stub: GraphServiceStub, project_id: str, labels: Sequence[str]) -> None:
-    """Leave one node per (label, fqn) of the layer's labels, and say how many twins went, if any did.
-
-    A twin is a second node of one (label, fqn). The graph has no uniqueness constraint, and a MERGE
-    is race-free only under one: two writes of one entity in concurrent transactions — two node
-    batches of a store (`NODE_BATCH_CONCURRENCY`) carrying one entity twice, which every layer did
-    before ADR-197 — each create a node. Every later MERGE then matches all of them and keeps them
-    alive. Measured 2026-10-06: huge-crm 251 column fqns in 773 nodes, northwind-dwh one directory in two.
-
-    Twins are written by the same statements, so they carry the same properties and the same
-    relationships (measured on all 252 twinned fqns of the stand: equal in- and out-degree); the one
-    with the most relationships stays all the same.
-
-    What it does not do: prevent a twin. A store writes one row per entity now, but two independent
-    writers of one entity (the edit hook's reanalysis during a full run) can still race; the next full
-    store of the layer collapses what they made. Twins of a fqn the run no longer writes went with the
-    sweep before this, and a node whose LABEL changed between runs is not a twin: the sweep took it.
-    """
-    while True:
-        reply = await stub.query(QueryRequest(
-            cypher=_COLLAPSE_TWINS_CYPHER,
-            parameters={"pid": project_id, "labels": json.dumps(list(labels))},
-            project_id=project_id,
-            write=True,
-        ))
-        twins = _json_column(reply, "twins")
-        if not isinstance(twins, list):
-            logger.warning("Layer store removed an unknown number of twin nodes for project %s", project_id)
-            return
-        for label, entities, removed, examples in twins:
-            logger.warning(
-                "Layer store removed %d twin %s nodes for project %s: %d %s had more than one node, e.g. %s",
-                removed, label, project_id, entities, "entity" if entities == 1 else "entities", examples,
-            )
-        if sum(entities for _label, entities, _removed, _examples in twins) < _DELETE_CHUNK:
-            return
 
 
 async def _cleanup_affected_nodes(
@@ -788,6 +650,32 @@ _AFFECTED_SMELLS_CLEANUP_CYPHER = (
 )
 
 
+async def _write_layer_rows(
+    stub: GraphServiceStub, project_id: str, stamps: LayerStamps, nodes: list[NodeData], edges: list[EdgeData],
+) -> tuple[int, int]:
+    written = StorageStats()
+
+    async def _send_nodes(chunk: Sequence[NodeData]) -> None:
+        rows = [node_row(n, project_id, layer_store=stamps.stamp(n)) for n in chunk]
+        delta = await changed_rows(stub, project_id, rows, stamps)
+        if delta:
+            await upsert_rows(stub, nodes=delta)
+            written.nodes_stored += len(delta)
+
+    async def _send_edges(chunk: Sequence[EdgeData]) -> None:
+        rows = [edge_row(e, layer_store=stamps.stamp(e)) for e in chunk]
+        delta = await changed_rows(stub, project_id, rows, stamps)
+        if delta:
+            await upsert_rows(stub, edges=delta)
+            written.edges_stored += len(delta)
+
+    layer = stamps.layer or "layer"
+    await send_in_batches(nodes, _send_nodes, what=f"nodes({layer})", concurrency=NODE_BATCH_CONCURRENCY)
+    # Concurrent edge MERGEs deadlock when different batches touch the same nodes.
+    await send_in_batches(edges, _send_edges, what=f"edges({layer})")
+    return written.nodes_stored, written.edges_stored
+
+
 async def _store_graph(
     project_id: str,
     nodes: list[NodeData],
@@ -795,54 +683,29 @@ async def _store_graph(
     layer_key: str = "",
     incremental_cleanup_fqns: set[str] | None = None,
 ) -> tuple[int, int]:
-    """Store nodes and edges in Neo4j via graph-service.
-
-    Uses concurrent batch operations (up to MAX_CONCURRENT) to maximize
-    throughput while avoiding Neo4j write contention.
-
-    Wrapped in ``_with_store_retry``: every attempt opens a fresh channel, so a
-    transient transport failure (half-open HTTP/2, peer restart) is replayed on
-    a clean connection rather than hanging or bubbling a whole-pipeline retry.
-    All upserts are MERGE-based, so the replay is duplicate-safe. Batch sizing
-    is ``send_in_batches``'s business: a transaction Neo4j refuses for want of
-    memory is re-sent smaller rather than re-sent identical.
-    """
-    if not nodes and not edges:
+    """Retry idempotent writes on a fresh channel. A partial store never owns a whole layer."""
+    if not (nodes or edges or (layer_key and incremental_cleanup_fqns is None)):
         return 0, 0
+    labels = LAYER_CLEANUP_LABELS.get(layer_key, [])
+    stamps = await asyncio.to_thread(
+        layer_stamps, layer_key, labels, nodes, edges, partial=incremental_cleanup_fqns is not None,
+    )
 
     async def _attempt() -> tuple[int, int]:
         stub, channel = create_stub(GraphServiceStub, settings.graph_service_host)
-        # One stamp per attempt: a replayed attempt writes every row again under its own, so the
-        # sweeps after it keep exactly what the attempt that finished wrote.
-        layer_store = layer_store_stamp(layer_key)
         try:
             if incremental_cleanup_fqns is not None:
-                await _cleanup_affected_nodes(
-                    stub, project_id, layer_key, incremental_cleanup_fqns,
-                )
+                await _cleanup_affected_nodes(stub, project_id, layer_key, incremental_cleanup_fqns)
             else:
                 await _clear_layer_metadata(stub, project_id, layer_key)
 
-            async def _send_nodes(chunk: Sequence[NodeData]) -> None:
-                await upsert_rows(stub, nodes=[node_row(n, project_id, layer_store=layer_store) for n in chunk])
-
-            async def _send_edges(chunk: Sequence[EdgeData]) -> None:
-                await upsert_rows(stub, edges=[edge_row(e, layer_store=layer_store) for e in chunk])
-
-            await send_in_batches(
-                nodes, _send_nodes,
-                what=f"nodes({layer_key or 'layer'})", concurrency=NODE_BATCH_CONCURRENCY,
-            )
-            # Edges go one batch at a time — concurrent edge MERGEs deadlock in
-            # Neo4j when different batches touch the same nodes.
-            await send_in_batches(edges, _send_edges, what=f"edges({layer_key or 'layer'})")
-            # Only now: every row the run emits again carries this store's stamp, so the sweeps remove
-            # nothing a reader still needs (`_sweep_layer_nodes`, then `_sweep_layer_edges`).
+            written = await _write_layer_rows(stub, project_id, stamps, nodes, edges)
+            # Sweep only after every batch succeeded, including repairs of missing rows.
             if incremental_cleanup_fqns is None:
-                await _sweep_layer_nodes(stub, project_id, layer_key, layer_store)
-                await _sweep_layer_edges(stub, project_id, layer_key, layer_store, LAYER_EDGE_SPECS)
-
-            return len(nodes), len(edges)
+                live = stamps.live_stamps()
+                await _sweep_layer_nodes(stub, project_id, layer_key, live, labels)
+                await _sweep_layer_edges(stub, project_id, layer_key, live, LAYER_EDGE_SPECS)
+            return written
         finally:
             await close_channel_safely(channel)
 
@@ -1358,7 +1221,6 @@ async def store_layer_results(
     Called after each layer completes, so data is persisted immediately
     and does not accumulate in memory or Temporal payloads.
 
-    Neo4j and Qdrant storage run in parallel via asyncio.gather().
     Uses MERGE/upsert operations — safe to retry without duplicates.
 
     Args:
@@ -1371,30 +1233,22 @@ async def store_layer_results(
             LayerMetadata node so a retry can tell ITS OWN progress from a
             previous run's (see ``get_completed_layers``).
     """
-    import asyncio
-
     stats = StorageStats()
-
-    async def do_graph() -> tuple[int, int]:
-        return await _store_graph(
-            project_id, result.nodes, result.edges,
+    # The caller already reports analyzer errors. An error-only result cannot supersede the last store.
+    if result.errors and not (result.nodes or result.edges):
+        return stats
+    try:
+        nodes, rollups = split_rollups(result)
+        nodes_stored, edges_stored = await _store_graph(
+            project_id, nodes, result.edges,
             layer_key=layer_name,
             incremental_cleanup_fqns=incremental_cleanup_fqns,
         )
-
-    # NOTE: vectors are NOT stored per layer anymore. The same entity is
-    # emitted by several layers (e.g. L3 metrics → name/signature, L6
-    # conventions → naming flags) under the SAME deterministic point id, so
-    # per-layer upserts overwrote each other with partial text — degrading the
-    # embedding (name/signature lost) AND defeating the content-hash skip.
-    # Vectorization now runs ONCE, post-pipeline, from the MERGED graph node
-    # (see ``vectorize_project_from_graph``).
-    graph_task = asyncio.create_task(do_graph())
-
-    try:
-        nodes_stored, edges_stored = await graph_task
-        stats.nodes_stored = nodes_stored
-        stats.edges_stored = edges_stored
+        if rollups is not None:
+            await _with_store_retry(
+                lambda: replace_rollups(project_id, rollups), what="project convention rollups",
+            )
+        stats.nodes_stored, stats.edges_stored = nodes_stored, edges_stored
     except Exception as exc:
         logger.exception(
             "Failed to store graph data for layer %s (project=%s)",
@@ -1405,13 +1259,6 @@ async def store_layer_results(
         # write finish as a clean green run (AF-384).
         stats.store_error = f"graph data for {layer_name}: {exc}"
 
-    # Persist the layer metadata node so get_completed_layers() can detect which layers have
-    # been stored (even when the metadata dict is empty) — but NOT after a refused data write.
-    # The stamp means "this layer is done"; writing it over a refusal tells the next retry to
-    # skip the layer, so the data is never stored at all. An honestly EMPTY layer must still be
-    # stamped or every retry re-runs it forever — which is why this is gated on the refusal and
-    # never on `nodes_stored == 0`: those two look identical here and mean opposite things.
-    if stats.store_error:
         logger.warning(
             "Layer %s NOT persisted (%s) — leaving it unstamped so a retry re-runs it "
             "(project=%s)",
@@ -1419,35 +1266,29 @@ async def store_layer_results(
         )
         return stats
 
-    try:
-        metadata_props: dict[str, Any] = {
-            "layer": layer_name,
-            "metadata_json": json.dumps(result.metadata or {}, default=str),
-        }
-        if content_hash:
-            metadata_props["content_hash"] = content_hash
-        if job_id:
-            metadata_props["job_id"] = job_id
-        metadata_node = NodeData(
-            fqn=f"{project_id}::layer_metadata/{layer_name}",
-            label="LayerMetadata",
-            properties=metadata_props,
-        )
-        await _store_graph(
-            project_id, [metadata_node], [], layer_key="",
-        )
-    except Exception:
-        logger.exception(
-            "Failed to store metadata for layer %s (project=%s)",
-            layer_name, project_id,
-        )
-
+    await _stamp_layer_completion(project_id, layer_name, result, content_hash, job_id)
     logger.info(
         "Layer %s stored: nodes=%d, edges=%d, vectors=%d (project=%s)",
         layer_name, stats.nodes_stored, stats.edges_stored,
         stats.vectors_stored, project_id,
     )
     return stats
+
+
+async def _stamp_layer_completion(
+    project_id: str, layer_name: str, result: AnalysisResult, content_hash: str | None, job_id: str,
+) -> None:
+    """Stamp successful writes, including empty layers, so a retry can skip them."""
+    try:
+        props: dict[str, Any] = {"layer": layer_name, "metadata_json": json.dumps(result.metadata or {}, default=str)}
+        if content_hash:
+            props["content_hash"] = content_hash
+        if job_id:
+            props["job_id"] = job_id
+        node = NodeData(fqn=f"{project_id}::layer_metadata/{layer_name}", label="LayerMetadata", properties=props)
+        await _store_graph(project_id, [node], [], layer_key="")
+    except Exception:
+        logger.exception("Failed to store metadata for layer %s (project=%s)", layer_name, project_id)
 
 
 # ---------------------------------------------------------------------------
@@ -1477,7 +1318,7 @@ LAYER_LOAD_CONFIG: dict[str, LayerLoadConfig] = {
         edge_types=list(L3_EDGE_TYPES),
     ),
     "data_layer": LayerLoadConfig(
-        node_labels=["Table", "Column", "DataSource"],
+        node_labels=LAYER_CLEANUP_LABELS["data_layer"],
         edge_types=["HAS_COLUMN", "REFERENCES", "MAPS_TO"],
     ),
     "L4_architecture": LayerLoadConfig(

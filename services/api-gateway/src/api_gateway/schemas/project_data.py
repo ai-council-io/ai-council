@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from api_gateway.schemas.review_queue_diagnostics import ReviewQueueControlsView, ReviewQueueDiagnosticsView
+
 
 class OrphanScopeView(BaseModel):
     """Graph data under a project id that no longer exists, as the sweep judged it."""
@@ -309,6 +311,8 @@ class KnowledgeReviewProjectHealthView(BaseModel):
     """One project's knowledge review, as graph-service decided it (KC-2.9) — field for field."""
 
     project_id: str
+    diagnostics: ReviewQueueDiagnosticsView | None = None
+    queue_controls: ReviewQueueControlsView | None = None
     state: str = Field(
         description=(
             "idle | working | waiting_for_worker | paused — waiting_for_worker means not working: "

@@ -5,6 +5,8 @@ from __future__ import annotations
 import fnmatch
 import json
 import logging
+import re
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from ai_council_shared.file_discovery import walk_all_files
@@ -43,7 +45,7 @@ def detect_technology_stack(
     contribute to the stack — not just the project root.
 
     Returns:
-        AnalysisResult with Technology NodeData items and USES_TECHNOLOGY edges.
+        The Project node, Technology nodes, and their USES_TECHNOLOGY edges.
     """
     project_path = Path(project_path)
     index = _ManifestIndex(project_path)
@@ -59,7 +61,7 @@ def detect_technology_stack(
     return AnalysisResult(
         layer="L0_stack",
         language=Language.PYTHON,  # placeholder — stack detection is language-agnostic
-        nodes=nodes,
+        nodes=[NodeData(fqn=_project_fqn(project_id), label="Project", properties={"name": project_id}), *nodes],
         edges=edges,
         metadata={"detected_technologies": sorted(detected_names)},
     )
@@ -88,6 +90,10 @@ def _run_all_detectors(
     return nodes, edges, detected_names
 
 
+def _project_fqn(project_id: str) -> str:
+    return f"{project_id}::project/{project_id}"
+
+
 def _build_technology_node_edge(
     detector: TechDetector,
     project_id: str,
@@ -111,7 +117,7 @@ def _build_technology_node_edge(
         },
     )
     edge = EdgeData(
-        source_fqn=f"{project_id}::project/{project_id}",
+        source_fqn=_project_fqn(project_id),
         target_fqn=fqn,
         edge_type="USES_TECHNOLOGY",
     )
@@ -139,21 +145,64 @@ def _check_config_rules(
     index: _ManifestIndex,
     config_cache: _ConfigCache,
 ) -> tuple[float, str, dict[str, str]] | None:
-    """Phase 1: try config file rules (higher confidence).
+    """Prefer a package declaration, then check dependency requirements."""
+    declarations = (rule for rule in detector.config_rules if rule.package_declaration)
+    declared = _select_manifest_version(
+        _manifest_matches(declarations, index, config_cache), "package_version",
+    )
+    if declared is not None:
+        return declared
+    dependencies = (rule for rule in detector.config_rules if not rule.package_declaration)
+    return _select_manifest_version(
+        _manifest_matches(dependencies, index, config_cache), "dependency_requirement",
+    )
 
-    Every manifest in the tree matching ``rule.file`` (exact name or
-    glob) is a candidate, shallowest-first — the first hit wins.
-    """
-    for rule in detector.config_rules:
+
+def _manifest_matches(
+    rules: Iterable[ConfigFileRule],
+    index: _ManifestIndex,
+    config_cache: _ConfigCache,
+) -> Iterator[tuple[str, str, dict[str, str]]]:
+    for rule in rules:
         for rel in index.candidates(rule.file):
             result = _check_config_rule(rule, index.abspath(rel), config_cache)
             if result is not None:
-                return (
-                    CONFIDENCE_CONFIG,
-                    result[0],
-                    {"source": rule.file, "key": rule.key, "path": rel.as_posix()},
-                )
-    return None
+                version, declaration = result
+                yield version, declaration, {
+                    "source": rule.file, "key": rule.key, "path": rel.as_posix(),
+                }
+                if rule.section is None and rule.file not in {"requirements.txt", "Gemfile"}:
+                    break  # Text searches can only contribute a detection path.
+
+
+def _select_manifest_version(
+    matches: Iterator[tuple[str, str, dict[str, str]]], kind: str,
+) -> tuple[float, str, dict[str, str]] | None:
+    """Keep enough evidence to demonstrate differing declarations."""
+    fallback = None
+    preferred = None
+    for version, declaration, evidence in matches:
+        if fallback is None:
+            fallback = CONFIDENCE_CONFIG, "", evidence
+        if not declaration:
+            continue
+        if preferred is None:
+            preferred = version, declaration, evidence
+            continue
+        if declaration != preferred[1]:
+            return CONFIDENCE_CONFIG, "", {
+                **preferred[2],
+                "version_kind": "different_package_versions" if kind == "package_version"
+                else "different_requirements",
+                "declaration": preferred[1], "other_declaration": declaration,
+                "other_path": evidence["path"],
+            }
+    if preferred is None:
+        return fallback
+    version, declaration, evidence = preferred
+    return CONFIDENCE_CONFIG, version, {
+        **evidence, "version_kind": kind, "declaration": declaration,
+    }
 
 
 def _check_file_patterns(
@@ -180,7 +229,7 @@ def _check_config_rule(
     """Check a single config rule against one concrete manifest file.
 
     Returns:
-        (version_string, source_description) if matched, else None.
+        (display_version, declaration) if matched, else None.
     """
     flat_result = _check_flat_config_rule(rule, file_path, config_cache)
     if flat_result is not None:
@@ -220,9 +269,18 @@ def _check_structured_config_rule(
     if not data:
         return None
     section_data = resolve_json_path(data, rule.section)
-    if section_data is None:
-        return None
+    if rule.package_declaration:
+        return _match_package_declaration(section_data, rule.key)
     return _match_section_data(section_data, rule)
+
+
+def _match_package_declaration(section: object, key: str) -> tuple[str, str] | None:
+    if not isinstance(section, dict) or section.get("name") != key:
+        return None
+    version = section.get("version")
+    if isinstance(version, str) and version:
+        return version, version
+    return None
 
 
 def _check_flat_deps(
@@ -230,7 +288,7 @@ def _check_flat_deps(
 ) -> tuple[str, str] | None:
     """Check if a key exists in a flat dependency mapping."""
     if rule.key in deps:
-        return (deps[rule.key], rule.file)
+        return deps[rule.key], deps[rule.key]
     return None
 
 
@@ -248,16 +306,15 @@ def _match_section_data(
 def _match_dict_section(
     section: dict[str, object], rule: ConfigFileRule,
 ) -> tuple[str, str] | None:
-    """Match a key in a dict section (case-insensitive, then contains match)."""
+    """Match the dependency name in a dict section."""
     rule_key_norm = rule.key.lower().replace("-", "_")
     # Case-insensitive exact key matching.
     for key, value in section.items():
         if key.lower().replace("-", "_") == rule_key_norm:
-            return (_extract_version(value), rule.file)
-    # Prefix/contains match (e.g. "laravel/framework" in composer).
-    for key, value in section.items():
-        if rule.key.lower() in key.lower():
-            return (_extract_version(value), rule.file)
+            requirement = _dependency_requirement(value)
+            return requirement.lstrip("^~>=<! "), requirement
+    if any(rule.key.lower() in key.lower() for key in section):
+        return "", ""  # A partial package name match is detection evidence only.
     return None
 
 
@@ -266,12 +323,19 @@ def _match_list_section(
 ) -> tuple[str, str] | None:
     """Match a key in a list section (PEP 508 dependency strings)."""
     rule_key_norm = rule.key.lower().replace("-", "_")
+    partial_match = False
     for item in section:
         if isinstance(item, str):
-            normalized = item.lower().replace("-", "_").split(";")[0].strip()
-            if normalized.startswith(rule_key_norm):
-                return (_extract_version_from_pep508(item), rule.file)
-    return None
+            match = re.match(r"^\s*([\w.-]+)(?:\[[^\]]*\])?\s*(.*)", item)
+            if match is None:
+                continue
+            name = match[1].lower().replace("-", "_")
+            if name == rule_key_norm:
+                declaration = match[2].split(";", 1)[0].strip()
+                version = _extract_version_from_pep508(declaration)
+                return version, declaration if version else ""
+            partial_match |= name.startswith(rule_key_norm)
+    return ("", "") if partial_match else None
 
 
 def _text_search(
@@ -282,29 +346,24 @@ def _text_search(
     """Search for a key as a substring in a file's text content."""
     text = config_cache.get_text(file_path)
     if text and key.lower() in text.lower():
-        return ("", str(file_path.name))
+        return "", ""
     return None
 
 
-def _extract_version(value: object) -> str:
-    """Extract version string from a dependency value.
-
-    Handles: "^18.2.0", ">=4.0,<5.0", {"version": "~2.0"}, etc.
-    """
+def _dependency_requirement(value: object) -> str:
+    """Read the requirement while retaining its operators."""
     if isinstance(value, str):
-        return value.lstrip("^~>=<! ")
+        return value.strip()
     if isinstance(value, dict):
         ver = value.get("version", "")
         if isinstance(ver, str):
-            return ver.lstrip("^~>=<! ")
+            return ver.strip()
     return ""
 
 
 def _extract_version_from_pep508(spec: str) -> str:
     """Extract version from a PEP 508 dependency string like 'django>=4.0,<5.0'."""
-    import re
-
-    match = re.search(r"[><=!~]+\s*([\d.]+)", spec)
+    match = re.match(r"[><=!~]+\s*([\d.]+)", spec)
     return match.group(1) if match else ""
 
 

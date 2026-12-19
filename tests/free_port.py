@@ -28,6 +28,8 @@ import os
 import random
 import re
 import socket
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 _EPHEMERAL_RANGE = Path("/proc/sys/net/ipv4/ip_local_port_range")
@@ -36,6 +38,14 @@ _LOWEST = 20000
 _SLICES = 16
 
 _cursor: dict[str, int] = {}
+
+
+@contextmanager
+def bound_unlistening_socket() -> Iterator[socket.socket]:
+    """Reserve a loopback port that refuses connections until the caller starts listening."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        yield sock
 
 
 def _ephemeral_low() -> int:

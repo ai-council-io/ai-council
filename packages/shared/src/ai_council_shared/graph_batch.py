@@ -148,12 +148,8 @@ class NodeRow:
     create_only: bool = False
 
 
-#: The edge property that names the layer store which last wrote an edge, and its layer
-#: (`analysis_worker.storage.layer_store_stamp`). A store writes its layer's edges first and then sweeps
-#: the layer's edge kinds of everything its layer wrote WITHOUT its own stamp
-#: (`analysis_worker.storage._sweep_layer_edges`), so an edge the run emits again is never absent
-#: from the graph while the store runs. A writer's stamp, not content: edge history leaves it out
-#: of an edge's hash (`graph_service.domain.edge_versioning`), or every run would change every edge.
+#: A node or edge's membership stamp (`analysis_worker.layer_delta`). Reconciliation keeps
+#: live stamps after the write. Edge history excludes this storage detail from the content hash.
 LAYER_STORE_PROPERTY = "layer_store"
 
 

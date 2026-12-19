@@ -152,6 +152,35 @@ fn each(test: impl Fn(&Agent)) {
     }
 }
 
+/// An agent whose channel beside a call is narrow gets the refusal's own words AGAIN in
+/// `additionalContext`: measured on Codex 0.177.1, a deny inside an `exec` cell loses its reason while
+/// `additionalContext` from the same answer reaches the model (`knowledge/note/2e07764e…`).
+#[test]
+fn a_narrow_channel_carries_the_refusal_beside_the_call_too() {
+    each(|agent| {
+        let stand = stand(agent);
+        let record = before(agent.record, agent.asked);
+        let answer = gate(
+            &stand,
+            agent,
+            &record,
+            "s-9",
+            "grep -rn Entry scripts/internal",
+        );
+        let out: Value = serde_json::from_str(answer.trim()).unwrap_or(Value::Null);
+        let specific = &out["hookSpecificOutput"];
+        let beside = specific["additionalContext"].as_str().unwrap_or_default();
+        assert!(
+            beside.contains("BLOCKED by the AI Council KB-first gate"),
+            "the refusal rides beside the call: {answer}"
+        );
+        assert_eq!(
+            specific["additionalContext"], specific["permissionDecisionReason"],
+            "the same words, in the channel that is not lost"
+        );
+    });
+}
+
 #[test]
 fn a_read_of_code_before_any_question_is_refused() {
     each(|agent| {
@@ -385,9 +414,17 @@ fn a_qwen_refusal_is_owed_under_the_id_its_record_names() {
         "s-7",
         "cat services/graph-service/x.py",
     ));
-    let owed = window::agent_dir(&stand.root, "s-7", "")
-        .unwrap()
-        .join("owed-kb-gate");
+    let owed = window::window_dir(
+        &stand.root,
+        "s-7",
+        "",
+        window::Transcript {
+            path: stand.record.to_str().unwrap(),
+            mark: None,
+        },
+    )
+    .unwrap()
+    .join(format!("kb-denials-{PROJECT}/owed"));
     let names: Vec<String> = fs::read_dir(&owed)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())

@@ -268,8 +268,10 @@ def _rules_or_refuse(result: object, path: str) -> list[dict[str, Any]]:
 async def get_project_scope_conventions(
     request: Request,
     project_id: str,
+    session_id: str = "",
+    include_rules: bool = True,
 ) -> list[dict[str, Any]]:
-    """Get project-scope conventions: the rules every file of the project is held to.
+    """Remember the prompt's project for session-projects and return the requested rules.
 
     Read by mcp-server, which renders them for the hooks' rule channels
     (`/mcp/hooks/project-rules`, HK-1.2), and by hooks installed before that, which
@@ -294,6 +296,12 @@ async def get_project_scope_conventions(
     change gives project-scope rules any per-entity condition, this exemption
     dies with it.
     """
+    if session_id and not getattr(request.state, "treeless", False) and not getattr(request.state, "read_only", False):
+        await branch_memo.remember_prompt_project(
+            session_id, project_id, user_id=str(request.state.user_id or ""),
+        )
+    if not include_rules:
+        return []
     result = await _graph_read(
         lambda: request.app.state.grpc_pool.graph.get_project_conventions(
             ProjectRequest(project_id=project_id, caller_user_id=request.state.user_id),

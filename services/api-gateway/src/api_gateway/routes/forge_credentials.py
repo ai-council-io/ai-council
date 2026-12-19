@@ -38,6 +38,7 @@ from ai_council_proto.ai_council.state.v1 import (
     GetForgeCredentialResponse,
     UpsertForgeCredentialRequest,
 )
+from ai_council_shared.forge_errors import ForgeFailure
 from ai_council_shared.forge_providers import FORGE_PROVIDER_KEYS, forge_provider
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from grpclib import GRPCError
@@ -140,6 +141,9 @@ def _map_grpc_to_http(exc: GRPCError) -> HTTPException:
     private table that sent the statuses it did not name — NOT_FOUND, ALREADY_EXISTS,
     PERMISSION_DENIED — to 500.
     """
+    reason = ForgeFailure.from_message(exc.message)
+    if reason is not None:
+        exc = GRPCError(exc.status, reason.guidance)
     return grpc_error_to_http_text(exc, overrides=PRECONDITION_IS_412)
 
 

@@ -134,6 +134,43 @@ fn private(_: &std::path::Path) -> bool {
 }
 
 #[test]
+fn codex_refreshes_mcp_tools_by_default_and_the_setting_is_removed_on_uninstall() {
+    for original in [
+        CONFIG.to_owned(),
+        format!("{CONFIG}\n[features]\napps = false # user choice\n"),
+        format!("features.apps = false\n{CONFIG}"),
+        format!("features = {{ apps = false }}\n{CONFIG}"),
+    ] {
+        let world = World::new(Some(KEY));
+        world.plant(".codex/config.toml", &original);
+        world.ok("codex", "install");
+        let installed = world.read(".codex/config.toml");
+        assert!(
+            installed.contains("mcp_tool_list_changed = true"),
+            "{installed}"
+        );
+        world.ok("codex", "install");
+        assert_eq!(world.read(".codex/config.toml"), installed);
+        world.ok("codex", "uninstall");
+        assert_eq!(world.read(".codex/config.toml"), original);
+    }
+}
+
+#[test]
+fn codex_keeps_an_explicit_mcp_refresh_choice() {
+    for choice in ["false", "true"] {
+        let world = World::new(Some(KEY));
+        let original =
+            format!("{CONFIG}\n[features]\nmcp_tool_list_changed = {choice} # user choice\n");
+        world.plant(".codex/config.toml", &original);
+        world.ok("codex", "install");
+        assert!(world.read(".codex/config.toml").starts_with(&original));
+        world.ok("codex", "uninstall");
+        assert_eq!(world.read(".codex/config.toml"), original);
+    }
+}
+
+#[test]
 fn codex_gets_council_s_table_after_the_person_s_and_the_key_is_theirs_alone() {
     let world = World::new(Some(KEY));
     world.plant_codex();

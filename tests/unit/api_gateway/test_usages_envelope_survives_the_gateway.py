@@ -34,8 +34,8 @@ class _Repo:
             return [{"language": self._language}] if self._language else []
         if cypher == WRITTEN_CYPHER:
             return [{"language": language, "stamp": None, "functions": 3} for language in params["languages"]]
-        if "edge_type" in cypher:
-            return self._usages
+        if cypher == USAGES_CYPHER:
+            return [{"usages": self._usages, "total": len(self._usages), "hidden_test_usages": 0}]
         if "LIMIT 1" in cypher:
             return [{"fqn": params.get("fqn", _TARGET)}]
         return []

@@ -84,7 +84,7 @@ from temporalio.api.enums.v1 import EventType, ParentClosePolicy
 from temporalio.client import WorkflowFailureError, WorkflowHistory
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Worker
+from temporalio.worker import Replayer, Worker
 
 pytestmark = pytest.mark.requirement("R-KR-11", "R-KR-36", "R-KR-41")
 
@@ -108,9 +108,9 @@ def _pair_item(name: str, other: str) -> KnowledgeReviewItem:
     return KnowledgeReviewItem(
         request_fqn=f"{PID}::claim-review/{name}-{other}", task="pair",
         entry_fqn=f"{PID}::knowledge/note/{name}", entry_title=f"title {name}", entry_type="note",
-        entry_hash="h1", current_hash="h1", content_chars=30, reasons=["similar_entry"],
+        entry_hash="h1", current_hash=f"read-{name}", content_chars=30, reasons=["similar_entry"],
         other_entry_fqn=f"{PID}::knowledge/note/{other}", other_entry_title=f"title {other}",
-        other_entry_hash="h1", other_content_chars=30,
+        other_entry_hash=f"read-{other}", other_content_chars=30,
     )
 
 
@@ -176,6 +176,7 @@ class _World:
     daily_budget: int | None = None
     #: What the queue says is left of the budget after a lease.
     budget_left: int | None = None
+    no_eligible_probes: bool = False
     #: What the due listing says it held back, as ``<project>: <why>``.
     held_back: list[str] = field(default_factory=list)
     record_error: Exception | None = None
@@ -216,7 +217,7 @@ def _fakes(world: _World) -> list[Any]:  # noqa: C901 — one fake per activity,
     ) -> KnowledgeReviewLease:
         world.leases.append([project_id, run_id, limit, lease_seconds, daily_budget])
         world.leased_probes.append(probes)
-        items = world.items if project_id == PID else []
+        items = world.items if project_id == PID and not (probes and world.no_eligible_probes) else []
         return KnowledgeReviewLease(
             run_id=run_id, line_fqn=f"{PID}::branch/{REPO}/feat", repo_id=REPO, branch="feat",
             checkout_sha=world.checkout_sha, lease_until="later", closed=1, items=list(items),
@@ -441,6 +442,21 @@ def _by_request(world: _World) -> dict[str, KnowledgeReviewOutcomeRecord]:
 
 
 # --- every request ends with an outcome ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("side", ["current_hash", "other_entry_hash"])
+async def test_a_pair_whose_text_moved_after_the_lease_is_not_sent_to_the_reviewer(side: str) -> None:
+    pair = _pair_item("x", "y")
+    setattr(pair, side, "before-the-edit")
+    world = _World(items=[pair])
+
+    _, history = await _run(world)
+
+    assert not world.jobs
+    result = _by_request(world)[pair.request_fqn]
+    assert result.kind == OUTCOME_UNREACHED
+    assert "changed after the lease" in result.cause
+    await Replayer(workflows=[KnowledgeReviewRunWorkflow]).replay_workflow(history)
 
 
 async def test_nothing_due_costs_nothing() -> None:
@@ -1208,6 +1224,18 @@ async def test_a_calibration_run_answers_probes_and_its_reviewer_reads_blind() -
     assert world.leased_probes == [True], "the run leases probes"
     assert world.minted_blind and all(world.minted_blind), "every pass reads blind"
     assert world.records_probes == [True], "the run records to the probes"
+
+
+@pytest.mark.requirement("R-KR-20")
+async def test_a_calibration_with_no_place_uses_its_run_for_ordinary_work() -> None:
+    world = _World(items=[X], daily_budget=5, budget_left=4, no_eligible_probes=True)
+
+    result, history = await _run(world, probes=True)
+
+    assert result.taken == 1
+    assert result.closed_gone == 2
+    assert (world.leased_probes, world.minted_blind, world.records_probes) == ([True, False], [False], [False])
+    await Replayer(workflows=[KnowledgeReviewRunWorkflow]).replay_workflow(history)
 
 
 @pytest.mark.requirement("R-KR-20")

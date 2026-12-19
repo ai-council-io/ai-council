@@ -71,6 +71,8 @@ from temporalio.common import RetryPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import ActivityError, WorkflowAlreadyStartedError
 from temporalio.workflow import ParentClosePolicy
 
+from orchestrator_service.workflows.knowledge_review_lease import lease_for_run
+
 with workflow.unsafe.imports_passed_through():
     from ai_council_shared.agent_budgets import (
         KNOWLEDGE_REVIEW_ENTRIES_PER_RUN,
@@ -111,7 +113,6 @@ with workflow.unsafe.imports_passed_through():
         EVIDENCE_FIRST_CHECK,
         EVIDENCE_GIT_UNREADABLE,
         EVIDENCE_STAGING_FAILED,
-        KNOWLEDGE_REVIEW_LEASE_BUDGET_S,
         MINT_TIMEOUT_S,
         OUTCOME_UNREACHED,
         RECORD_TIMEOUT_S,
@@ -137,8 +138,6 @@ with workflow.unsafe.imports_passed_through():
         drop_knowledge_review_material,
         evidence_note,
         knowledge_reviewer_of,
-        lease_knowledge_review_probes,
-        lease_knowledge_reviews,
         list_due_knowledge_reviews,
         mint_blind_knowledge_review_token,
         mint_knowledge_review_token,
@@ -155,6 +154,7 @@ with workflow.unsafe.imports_passed_through():
     )
     from orchestrator_service.coordinates import repo_relative
     from orchestrator_service.failure_messages import activity_reason, human_reason
+    from orchestrator_service.knowledge_review_bodies import place_bodies
     from orchestrator_service.workflows.out_of_band import (
         JOB_TOKEN_MARGIN,
         OUT_OF_BAND_PICKUP_BUDGET,
@@ -189,7 +189,6 @@ _STATE_RETRY = RetryPolicy(
     backoff_coefficient=2.0,
     maximum_attempts=4,
 )
-_LEASE_TIMEOUT = timedelta(seconds=KNOWLEDGE_REVIEW_LEASE_BUDGET_S)
 _DUE_TIMEOUT = timedelta(seconds=DUE_TIMEOUT_S)
 _STAGE_TIMEOUT = timedelta(seconds=STAGE_BODIES_TIMEOUT_S)
 _EVIDENCE_TIMEOUT = timedelta(seconds=STAGE_EVIDENCE_TIMEOUT_S)
@@ -308,6 +307,7 @@ CALIBRATION_PATCH = "knowledge-review-calibration"
 CONFIRMATION_PATCH = "knowledge-review-confirmation"
 PROJECT_CONTROLS_PATCH = "knowledge-review-project-controls"
 TASK_EVIDENCE_PATCH = "knowledge-review-task-evidence"
+PAIR_MATERIAL_PATCH = "knowledge-review-pair-material"
 
 
 def knowledge_review_run_id(project_id: str, slot: int = 0) -> str:
@@ -478,22 +478,9 @@ class KnowledgeReviewRunWorkflow:
         controls = await _project_controls(inp.project_id)
         if not controls.enabled:
             return KnowledgeReviewRunResult(run_id=run_id, switched_off=True)
-        # A calibration's run takes probes through activities of their own; a live run's calls are
-        # what they always were (see `lease_knowledge_review_probes`).
-        lease_args: list[object] = [
-            inp.project_id, run_id, inp.limit, knowledge_review_lease_seconds(), controls.daily_budget,
-        ]
-        lease: KnowledgeReviewLease
-        if inp.probes:
-            lease = await workflow.execute_activity(
-                lease_knowledge_review_probes, args=lease_args, start_to_close_timeout=_LEASE_TIMEOUT,
-                retry_policy=_STATE_RETRY,
-            )
-        else:
-            lease = await workflow.execute_activity(
-                lease_knowledge_reviews, args=lease_args, start_to_close_timeout=_LEASE_TIMEOUT,
-                retry_policy=_STATE_RETRY,
-            )
+        lease_args = [inp.project_id, run_id, inp.limit, knowledge_review_lease_seconds(), controls.daily_budget]
+        probes, lease = await lease_for_run(lease_args, probes=inp.probes, retry_policy=_STATE_RETRY)
+        inp = replace(inp, probes=probes)
         result = KnowledgeReviewRunResult(
             run_id=run_id, line_fqn=lease.line_fqn, taken=len(lease.items),
             closed_gone=lease.closed, budget_left=lease.budget_left,
@@ -598,7 +585,7 @@ async def _review(
         ))
         return
     bodies = {body.entry_fqn: body for body in staged.bodies}
-    sent = [item for item in asked if _place_bodies(review, item, bodies)]
+    sent = place_bodies(review, asked, bodies, pin_pair=workflow.patched(PAIR_MATERIAL_PATCH))
     if not sent:
         return
 
@@ -621,33 +608,6 @@ async def _review(
     if any(settle(readings).needs_another for _, readings in pending.values()):
         await _confirm(review, inp, lease, run_id, identity, pending, controls)
     _record_settled(review, lease, bodies, pending, second_opinion=controls.second_opinion)
-
-
-def _place_bodies(review: _Review, item: KnowledgeReviewItem, bodies: dict[str, StagedBody]) -> bool:
-    """Point ``item`` at its staged texts — False after its request was decided instead."""
-    names = [item.entry_fqn]
-    if item.task == KNOWLEDGE_REVIEW_TASK_PAIR:
-        names.append(item.other_entry_fqn)
-    for fqn in names:
-        body = bodies.get(fqn)
-        if body is None:
-            review.fail([item], f"the body of {fqn} was not staged, and nothing said why")
-            return False
-        if body.unreadable:
-            review.fail([item], body.unreadable)
-            return False
-        if body.known_answer_lost:
-            # A calibration fixture no longer true at this checkout (KC-2.36): closed with the reason,
-            # never asked — an answer about it would be scored against a known answer that is not one.
-            review.put(item, KNOWLEDGE_REVIEW_COULD_NOT_REVIEW, cause=body.known_answer_lost)
-            return False
-        if body.chars > ENTRY_MAX_CHARS:
-            review.put(item, KNOWLEDGE_REVIEW_COULD_NOT_REVIEW, cause=oversized_reason(body.chars))
-            return False
-    entry, other = bodies[item.entry_fqn], bodies.get(item.other_entry_fqn, StagedBody())
-    item.body_ref, item.entry_program_status = entry.body_ref, entry.program_status
-    item.other_body_ref, item.other_entry_program_status = other.body_ref, other.program_status
-    return True
 
 
 def _to_the_checkout(items: Sequence[KnowledgeReviewItem], repo_name: str) -> None:

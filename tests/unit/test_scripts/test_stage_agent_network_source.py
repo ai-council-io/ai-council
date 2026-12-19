@@ -201,7 +201,7 @@ def test_the_real_lock_closes_over_every_host_program_with_hashes() -> None:
     """Run on this repository's own uv.lock — the input the image build reads. The source carries
     the three programs the archive carries (OC-7.11): a Council host builds the chat bridge and the
     agent-job worker from it too, so the bridge's `service` extra and the worker's own closure
-    must be in it, each package pinned once."""
+    must be in it, each package pinned once per lock environment marker."""
     uv = shutil.which("uv")
     if uv is None:
         pytest.skip("uv is not on PATH")
@@ -216,7 +216,8 @@ def test_the_real_lock_closes_over_every_host_program_with_hashes() -> None:
     names = [line.split("==")[0].lower() for line in pins]
     assert "websockets" in names, "the bridge's service extra (its WebSocket server) is missing"
     assert "temporalio" in names, "the agent-job worker's own closure is missing"
-    assert len(names) == len(set(names)), f"a package is pinned twice: {sorted(names)}"
+    variants = [(pin.split("==", 1)[0].lower(), pin.partition(";")[2].strip()) for pin in pins]
+    assert len(variants) == len(set(variants)), f"a package and marker are pinned twice: {sorted(variants)}"
 
 
 class TestTheClosureIsEveryHostProgram:

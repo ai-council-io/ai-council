@@ -117,14 +117,14 @@ const CHECKED_UNTRACKED: usize = 500;
 /// How much of a file is read to tell text from binary — git's own rule and git's own number.
 const BINARY_LOOK: usize = 8_000;
 
-/// The changes that count as work: what `git diff --name-only HEAD` names in `dir`, and the files
+/// The changes that count as work: what `git diff --name-only -z HEAD` names in `dir`, and the files
 /// the session created — untracked, unnamed by any diff — that `exclude` does not cover. The one
 /// definition of a change, so `completion-check`, `doc-reminder` and `finish_analysis` agree. Empty
 /// outside a repository and when git gives no answer.
 pub fn changed_files(dir: &Path, exclude: &str) -> Vec<String> {
-    let diff = run(dir, &["diff", "--name-only", "HEAD"]).unwrap_or_default();
+    let diff = run(dir, &["diff", "--name-only", "-z", "HEAD"]).unwrap_or_default();
     let mut paths: Vec<String> = diff
-        .lines()
+        .split('\0')
         .filter(|path| !path.is_empty() && !crate::exclude::is_excluded(path, exclude))
         .map(str::to_owned)
         .collect();

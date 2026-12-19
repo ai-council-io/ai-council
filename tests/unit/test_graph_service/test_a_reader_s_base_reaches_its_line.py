@@ -24,8 +24,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import ai_council_proto.ai_council.graph.v1 as graph_v1
 import graph_service
 import pytest
-from ai_council_proto.ai_council.graph.v1 import ConventionsForPathRequest
+from ai_council_proto.ai_council.graph.v1 import ConventionsForPathRequest, GetEntityContextRequest
 from graph_service import delivery_rpcs
+from graph_service.domain import visibility
 from graph_service.servicer import GraphServiceImpl
 
 PACKAGE = Path(graph_service.__file__).parent
@@ -101,6 +102,28 @@ async def test_the_hook_s_road_reads_with_the_base_the_request_carries() -> None
 
         await servicer.get_context_for_path(ConventionsForPathRequest(project_id="p", file_path="a.py"))
         assert asked["line"].base == "", "control: a reader that measured none reads as before"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scoped", [True, False])
+async def test_entity_context_passes_the_reader_line_to_the_linked_knowledge_read(scoped: bool) -> None:
+    repo = MagicMock(query=AsyncMock(return_value=[]))
+    servicer = GraphServiceImpl(repository=repo)
+    line = visibility.ReaderLine(branch="feat/x", repo_id="repo", base=BASE)
+    with (
+        patch.object(delivery_rpcs.settings, "branch_scoped_reads", scoped),
+        patch.object(delivery_rpcs.repository_roots, "repo_roots", AsyncMock(return_value=())),
+        patch.object(delivery_rpcs.entity, "get_knowledge_for_entity", AsyncMock(return_value=[])) as read,
+    ):
+        await servicer.get_entity_context(GetEntityContextRequest(
+            project_id="p", fqn="p::file/a.py", caller_user_id="u",
+            branch=line.branch, repo_id=line.repo_id, base=line.base,
+        ))
+
+    read.assert_awaited_once_with(
+        repo, "p", "p::file/a.py", caller_user_id="u",
+        line=line, apply_branch_scope=scoped,
+    )
 
 
 #: The functions through which a write by an existing entry states the writer's line (`writer_line`).

@@ -21,6 +21,7 @@ due requests — is asked of the same queue every few minutes and answers inside
 from __future__ import annotations
 
 import time
+from collections import Counter
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
@@ -31,8 +32,10 @@ import pytest_asyncio
 from ai_council_proto.ai_council.graph.v1 import LeaseClaimReviewsResponse
 from ai_council_shared.telemetry.identifiers import safe_identifier
 from graph_service.claim_review_rpcs import _leased_review
-from graph_service.domain.branches import BranchSpec, MergeSpec, sync_branches
+from graph_service.domain.branches import BranchSpec, MergeSpec, sync_branches, upsert_branch
 from graph_service.domain.claim_line_text import ReviewLine, task_entries
+from graph_service.domain.claim_review_fair_storage import LOCK_PROJECT
+from graph_service.domain.claim_review_leasing import _FAIR_HEADS
 from graph_service.domain.claim_review_queue import (
     OUTCOME_ANSWERED,
     REQUESTED_REVIEWS_MAX,
@@ -56,12 +59,14 @@ from graph_service.domain.claim_reviews import (
 from graph_service.repository import Neo4jRepository
 from neo4j import AsyncGraphDatabase
 
+from tests.neo4j_work import WorkCountingRepository, statement_name
 from tests.scale_profile import (
     ENTITIES_DOCUMENTED_BY_ONE_ENTRY,
     ENTRIES_DOCUMENTING_ONE_ENTITY,
     HEADROOM,
     HUGE_CRM,
     KNOWLEDGE_ENTRIES_LARGEST_BASE,
+    REVIEW_PROBES_LARGEST,
     REVIEW_REQUESTS_LARGEST,
 )
 
@@ -105,11 +110,11 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio, pytest.mark.requirem
 
 
 @pytest_asyncio.fixture
-async def graph(neo4j_container: Neo4jContainer) -> AsyncGenerator[Neo4jRepository, None]:
+async def graph(neo4j_container: Neo4jContainer) -> AsyncGenerator[WorkCountingRepository, None]:
     driver = AsyncGraphDatabase.driver(
         neo4j_container.get_connection_url(), auth=("neo4j", "password"),
     )
-    repo = Neo4jRepository(driver=driver)
+    repo = WorkCountingRepository(driver=driver)
     with patch("graph_service.repository.settings") as mock_settings:
         mock_settings.neo4j_database = "neo4j"
         await repo.query("MATCH (n) DETACH DELETE n")
@@ -129,6 +134,85 @@ async def _labels_indexed(repo: Neo4jRepository, *labels: str) -> None:
     statement plans an index seek on the stand."""
     for label in labels:
         await repo._ensure_label_index(label)  # noqa: SLF001 — what the write path creates
+
+
+async def _world_with_three_ready_classes(repo: Neo4jRepository) -> None:
+    for branch in ("main", "pairs", "first-full"):
+        await upsert_branch(repo, project_id=PID, repo_id=REPO, name=branch, tip_sha=f"commit-{branch}")
+    await _labels_indexed(repo, "KnowledgeEntry", "KnowledgeReviewState", "ClaimReviewRequest")
+    other = f"{PID}::knowledge/note/right-side"
+    await repo.upsert_node("KnowledgeEntry", other, {
+        "project_id": PID, "content": "another claim", "content_hash": "h2", "type": "note",
+    })
+    for start in range(0, WAITING, 5_000):
+        async with repo.write_transaction("KnowledgeEntry", "ClaimReviewRequest") as tx:
+            await tx.query(
+                """
+                UNWIND range($start, $end - 1) AS i
+                WITH i, CASE i % 10 WHEN 0 THEN 'first-full' WHEN 1 THEN 'main' WHEN 2 THEN 'main'
+                         ELSE 'pairs' END AS branch
+                CREATE (k:KnowledgeEntry:Entity:BaseEntity {
+                    fqn: $pid + '::knowledge/note/' + branch + '-' + toString(i), project_id: $pid,
+                    content: 'claim', type: 'note', content_hash: 'h1'})
+                CREATE (:ClaimReviewRequest:Entity:BaseEntity {
+                    fqn: $pid + '::claim-review-request/' + toString(i), project_id: $pid,
+                    entry_fqn: k.fqn, entry_hash: 'h1', incarnation: '1',
+                    line_fqn: $pid + '::branch/' + $repo + '/' + branch,
+                    task: CASE branch WHEN 'pairs' THEN 'pair' ELSE 'code' END,
+                    other_entry_fqn: CASE branch WHEN 'pairs' THEN $other ELSE '' END,
+                    reasons: CASE branch WHEN 'pairs' THEN ['similar_entry'] WHEN 'main' THEN ['code_changed']
+                             ELSE ['old_base'] END,
+                    status: 'pending', not_before: $at,
+                    raised_at: CASE branch WHEN 'main' THEN $earliest ELSE $at END})
+                """,
+                pid=PID, repo=REPO, other=other, start=start, end=min(start + 5_000, WAITING),
+                at=T0.isoformat(), earliest=(T0 - timedelta(minutes=1)).isoformat(),
+            )
+
+
+async def _world_with_calibration(repo: Neo4jRepository) -> None:
+    await _labels_indexed(repo, "ClaimReviewProbe")
+    total = HEADROOM * REVIEW_PROBES_LARGEST
+    for start in range(0, total, 5_000):
+        async with repo.write_transaction("ClaimReviewProbe") as tx:
+            await tx.query(
+                """
+                UNWIND range($start, $end - 1) AS i
+                CREATE (:ClaimReviewProbe:Entity:BaseEntity {
+                    fqn: $pid + '::claim-review-probe/' + toString(i), project_id: $pid,
+                    entry_fqn: $pid + '::knowledge/note/right-side', entry_hash: 'h2', incarnation: '1',
+                    line_fqn: $line, task: 'code', kind: 'code_holds', status: 'pending',
+                    reasons: ['calibration'], not_before: $at, raised_at: $at})
+                """,
+                pid=PID, line=MAIN, start=start, end=min(start + 5_000, total), at=T0.isoformat(),
+            )
+
+
+async def test_project_locked_allocation_at_ten_times_the_ready_queue(graph: WorkCountingRepository) -> None:
+    await _world_with_three_ready_classes(graph)
+    await _world_with_calibration(graph)
+    issued: Counter[str] = Counter()
+    async with graph.counting(PID) as profile:
+        for i in range(4):
+            started = time.monotonic()
+            lease = await lease_claim_reviews(
+                graph, project_id=PID, run_id=f"run-{i}", limit=4, daily_budget=12,
+                lease_for=timedelta(minutes=30), now=T0 + timedelta(hours=1),
+            )
+            issued[lease.branch] += len(lease.items)
+            assert time.monotonic() - started < LEASE_BOUND_S, "one profiled allocation exceeded the lease bound"
+        calibration = await lease_claim_reviews(
+            graph, project_id=PID, run_id="calibration", limit=4, daily_budget=12, probes=True,
+            lease_for=timedelta(minutes=30), now=T0 + timedelta(hours=1),
+        )
+
+    assert issued == {"main": 7, "pairs": 2, "first-full": 1}
+    assert len(calibration.items) == 2 and calibration.budget_left == 0
+    assert profile.by_statement[statement_name(_FAIR_HEADS)] == 12
+    assert profile.by_statement[statement_name(LOCK_PROJECT)] >= 5
+    assert profile.hits_by_statement["claim-review-queue:requested-heads"] < 100
+    assert not profile.store_wide
+    print(f"PROFILE {WAITING} ready requests: {profile.hits_by_statement}")  # noqa: T201
 
 
 async def _world(repo: Neo4jRepository) -> None:

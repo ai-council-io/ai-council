@@ -64,6 +64,7 @@ class ReviewActivitySchema(BaseModel):
     request: ReviewRequestSchema | None = None
     #: Non-empty when the request could not be READ — a different fact from nobody asking.
     request_unreadable_reason: str = ""
+    incomplete_run_id: str | None = None
 
 
 def _request_state(value: object) -> str:
@@ -97,6 +98,7 @@ def review_activity(activity: ReviewActivity | None) -> ReviewActivitySchema | N
             run_id=request.run_id,
         ),
         request_unreadable_reason=activity.request_unreadable_reason,
+        incomplete_run_id=activity.incomplete_run_id,
     )
 
 

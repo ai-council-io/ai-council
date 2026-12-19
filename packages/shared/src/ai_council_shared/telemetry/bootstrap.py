@@ -21,26 +21,7 @@ WHAT THIS DOES NOT DO:
 * It configures no logging. The structlog setup that used to live here had no caller either, and was
   removed rather than switched on for seventeen services as a side effect of tracing.
 
-## Why it looks like this — measured 2026-09-15
-
-``setup_telemetry()`` had had no caller since the initial commit, and Jaeger's OTLP receiver on
-production had accepted 3 spans in 7 hours. That function also ignored ``otel_enabled`` and
-installed a new provider on every call, so wiring it in as it stood would have exported every span
-once per call.
-
-Once spans flowed on the local stack, two more defects showed, both in the stock
-``FastAPIInstrumentor`` 0.60b1 (the version locked here), which this module therefore does not use.
-Version 0.65b0 no longer raises on the partial match below, and still records URL values:
-
-* It records the URL with its query string and redacts only cloud-signature parameters. Jaeger held
-  4 WebSocket spans carrying the session JWT from ``?token=`` and an OAuth callback span carrying its
-  ``code`` and ``state``, and Jaeger's UI has no authentication of its own.
-* It finds the route by reading ``.path`` off each entry of ``app.routes``, where FastAPI 0.141 puts
-  an ``_IncludedRouter`` that has none (62 of api-gateway's 67 entries). A route that matched was
-  named by the concrete path (``/api/v1/ws/tasks/2ce67dd6-…``), and one that matched only partly raised
-  ``AttributeError`` inside the middleware: a request with a method its route does not serve was
-  answered 500 instead of 405 (``PUT /api/v1/auth/forge/gitlab/connection-health``,
-  ``DELETE /api/v1/projects``).
+ADR-016 records the tracing rollout and the reason for using route templates in HTTP spans.
 """
 
 from __future__ import annotations
@@ -113,7 +94,9 @@ def setup_tracing(settings: BaseServiceSettings) -> TracerProvider | None:
     _INSTALLED["provider"] = provider
     logger.info(
         "Tracing %s to %s (sample ratio %s)",
-        settings.service_name, settings.otel_endpoint, settings.otel_sample_ratio,
+        settings.service_name,
+        settings.otel_endpoint,
+        settings.otel_sample_ratio,
     )
     return provider
 

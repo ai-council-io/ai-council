@@ -13,12 +13,14 @@ request body to the gRPC message, not FastAPI's dependency wiring.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from ai_council_shared.pattern_matching import normalize_pattern_for_match
 from api_gateway.routes.knowledge import create_knowledge
-from api_gateway.schemas.knowledge import KnowledgeAnchorIn, KnowledgeCreate
+from api_gateway.schemas.knowledge import KnowledgeAnchorIn, KnowledgeCreate, KnowledgeCreateAnchorIn
 from api_gateway.writer_line import WriterLine
 from pydantic import ValidationError
 
@@ -44,7 +46,7 @@ def _request() -> MagicMock:
     return request
 
 
-def _body(anchors: list[KnowledgeAnchorIn] | None = None) -> KnowledgeCreate:
+def _body(anchors: list[KnowledgeCreateAnchorIn] | None = None) -> KnowledgeCreate:
     # Every field spelled out: pyright does not read a positional default in
     # ``Field(...)`` as a default, which is why every construction of these
     # schemas in the suite is explicit.
@@ -66,12 +68,36 @@ async def _sent(request: MagicMock) -> Any:
 
 @pytest.mark.asyncio
 class TestAnchorsOnTheWritePath:
+    @pytest.mark.parametrize("path", ["README.md", "CHANGES.rst", "./docs/Release [v2].md"])
+    async def test_a_file_path_reaches_graph_as_an_exact_binding(self, path: str) -> None:
+        request = _request()
+        body = KnowledgeCreate.model_validate({
+            "title": "An opaque title",
+            "content": "An opaque body",
+            "anchors": [{"repo_id": REPO_A, "branch": "main", "path": path}],
+            "affected_patterns": ["OtherEntity"],
+        })
+
+        await create_knowledge(request, PID, body)
+
+        sent = await _sent(request)
+        assert [(a.repo_id, a.branch) for a in sent.anchors] == [(REPO_A, "main")]
+        existing, pattern = json.loads(sent.affected_patterns)
+        assert existing == "OtherEntity"
+        regex = normalize_pattern_for_match(pattern)
+        assert regex is not None
+        file_path = path.removeprefix("./")
+        assert re.fullmatch(regex, f"{PID}::file/{file_path}")
+        assert not re.fullmatch(regex, f"{PID}::file/other/{file_path}")
+        assert not re.fullmatch(regex, f"{PID}::file/other::file/{file_path}")
+        assert not re.fullmatch(regex, f"{PID}::file/{file_path}.bak")
+
     async def test_an_explicit_branch_travels(self) -> None:
         request = _request()
 
         await create_knowledge(
             request, PID,
-            _body([KnowledgeAnchorIn(repo_id=REPO_A, branch="feat/x", commit_sha="")]),
+            _body([KnowledgeCreateAnchorIn(repo_id=REPO_A, branch="feat/x", commit_sha="")]),
         )
 
         sent = await _sent(request)
@@ -85,7 +111,17 @@ class TestAnchorsOnTheWritePath:
 
         await create_knowledge(request, PID, _body())
 
-        assert list((await _sent(request)).anchors) == []
+        sent = await _sent(request)
+        assert list(sent.anchors) == []
+        assert sent.affected_patterns == ""
+
+    async def test_an_explicit_empty_pattern_list_stays_empty_without_file_paths(self) -> None:
+        request = _request()
+        body = KnowledgeCreate.model_validate({"title": "T", "content": "README.md", "affected_patterns": []})
+
+        await create_knowledge(request, PID, body)
+
+        assert (await _sent(request)).affected_patterns == "[]"
 
     async def test_a_multi_repo_entry_keeps_every_pair(self) -> None:
         """One agent turn edits several repositories, and the entry belongs to all
@@ -96,8 +132,8 @@ class TestAnchorsOnTheWritePath:
         await create_knowledge(
             request, PID,
             _body([
-                KnowledgeAnchorIn(repo_id=REPO_A, branch="feat/x", commit_sha=""),
-                KnowledgeAnchorIn(
+                KnowledgeCreateAnchorIn(repo_id=REPO_A, branch="feat/x", commit_sha=""),
+                KnowledgeCreateAnchorIn(
                     repo_id=REPO_B, branch="feat/x", commit_sha="abc",
                 ),
             ]),
@@ -110,6 +146,11 @@ class TestAnchorsOnTheWritePath:
 
 
 class TestTheSchemaRefusesAnAmbiguousAnchor:
+    @pytest.mark.parametrize("path", ["/README.md", "../README.md", "", "."])
+    def test_a_path_must_name_a_project_relative_file(self, path: str) -> None:
+        with pytest.raises(ValidationError, match="project-relative file"):
+            KnowledgeCreateAnchorIn(repo_id=REPO_A, branch="main", commit_sha="", path=path)
+
     def test_a_branch_without_a_repository(self) -> None:
         """A branch name alone is not an identity: two repositories of one project
         routinely both call it `main`."""

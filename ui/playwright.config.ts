@@ -42,6 +42,18 @@ const dedicated: Project[] = [
     timeout: 120000,
   },
   {
+    name: 'knowledge-geometry',
+    use: {
+      baseURL: process.env.KNOWLEDGE_GEOMETRY_URL || 'http://localhost',
+      channel: 'chrome',
+      viewport: { width: 1280, height: 800 },
+      deviceScaleFactor: 1,
+      launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] },
+    },
+    testMatch: /knowledge-geometry\.spec\.ts/,
+    timeout: 90000,
+  },
+  {
     name: 'mobile',
     use: {
       viewport: { width: 375, height: 812 },
@@ -55,6 +67,7 @@ const dedicated: Project[] = [
 
 export default defineConfig({
   testDir: './e2e',
+  globalSetup: process.env.KNOWLEDGE_GEOMETRY_CI === '1' ? './e2e/lib/knowledge-geometry-fixture.ts' : undefined,
   timeout: 30000,
   use: {
     baseURL: 'http://localhost',

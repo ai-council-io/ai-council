@@ -9,8 +9,9 @@ export function useEntityContext(
   return useQuery({
     queryKey: ['entity-context', projectId, fqn],
     queryFn: async () => {
+      // A literal trailing "/." in the root directory FQN is stripped by URL normalization.
       const resp = await apiClient.get<EntityContextResponse>(
-        `/projects/${projectId}/entity-context/${fqn}`,
+        `/projects/${projectId}/entity-context/${encodeURIComponent(fqn ?? '')}`,
       )
       return resp.data
     },

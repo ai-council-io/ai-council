@@ -31,7 +31,6 @@ only knows that it does.
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
@@ -39,6 +38,9 @@ from typing import Any
 from ai_council_shared.graph_labels import project_scope_match
 
 from graph_service.domain import dependencies, quality
+from graph_service.domain.analysis_currency import NATIVE_HEADS_CYPHER as NATIVE_HEADS_CYPHER
+from graph_service.domain.analysis_currency import native_heads as _native_heads
+from graph_service.domain.analysis_currency import unit_current as _unit_current
 from graph_service.repository import Neo4jRepository
 
 # Dimension weights. Security + Reliability together = half the score: "does it
@@ -76,14 +78,6 @@ CRITICAL_ISSUES_CYPHER = (
     "RETURN count(n) AS critical"
 )
 
-
-#: The commit(s) the native L9 scores were computed from — written by analysis-worker
-#: (`analysed_heads`) on every `QualityAssessment` as JSON `{scan_unit: commit}`.
-NATIVE_HEADS_CYPHER = (
-    project_scope_match("q", "QualityAssessment")
-    + "AND q.analyzed_heads IS NOT NULL "
-    "RETURN DISTINCT q.analyzed_heads AS analyzed_heads"
-)
 
 #: External critical findings per scan unit and the revision of the analysis that produced them.
 #: Native smells carry `source = 'ai-council'` and a model's review findings carry no `source`;
@@ -127,30 +121,6 @@ def _not_current(rows: list[dict[str, Any]], native_heads: dict[str, str]) -> in
         int(row.get("n") or 0) for row in rows
         if _unit_current(row.get("revision"), native_heads.get(str(row.get("unit") or ""))) is not True
     )
-
-
-def _native_heads(rows: list[dict[str, Any]]) -> dict[str, str]:
-    """The native commits, or `{}` when no quality node names one — or when they disagree.
-
-    Every quality node of one L9 run carries the same heads. Two distinct values mean a node from
-    an older run survived beside the new ones, and then the native commit is ambiguous: unknown,
-    not whichever row the store happened to return first.
-    """
-    values = {str(row.get("analyzed_heads")) for row in rows if row.get("analyzed_heads")}
-    if len(values) != 1:
-        return {}
-    try:
-        heads = json.loads(values.pop())
-    except ValueError:
-        return {}
-    return {str(unit): str(sha) for unit, sha in heads.items()} if isinstance(heads, dict) else {}
-
-
-def _unit_current(revision: object, native_head: str | None) -> bool | None:
-    """One unit: does its analysis describe the native commit? `None` when either side is silent."""
-    if not revision or not native_head:
-        return None
-    return revision == native_head
 
 
 def _clamp01(value: float) -> float:

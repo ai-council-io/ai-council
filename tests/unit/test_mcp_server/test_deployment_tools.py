@@ -146,16 +146,11 @@ class TestRecordDeploymentRecipe:
 
 
 class TestRecordCheckCommands:
-    """How this project is CHECKED, recorded the same way as how it is started.
-
-    The completion checklist may name a command only from here. The keys are read off
-    `mcp_server.project_checks` rather than spelled out, so a rename cannot leave this test
-    agreeing with itself while the renderer reads a key nobody writes.
-    """
+    """The writer supplies the settings consumed by the completion checklist."""
 
     @pytest.mark.asyncio
     async def test_stores_the_commands_where_the_checklist_reads_them(self) -> None:
-        from mcp_server.project_checks import COMMANDS_KEY, EVIDENCE_KEY
+        from mcp_server.project_checks import checkpoint_checks
         from mcp_server.tools.deployment import record_check_commands
 
         client = MagicMock()
@@ -166,13 +161,29 @@ class TestRecordCheckCommands:
             await record_check_commands(
                 commands=["the tests pass — `./mvnw test`", "   ", "the build is clean"],
                 evidence="ran both on this tree; 412 tests, 0 failures",
+                directory="./services/",
             )
 
         _, settings = client.update_project_settings.call_args[0]
-        assert settings[COMMANDS_KEY] == [
+        [group] = checkpoint_checks(settings, ["services/main.java"])
+        assert group.commands == [
             "the tests pass — `./mvnw test`", "the build is clean",
         ], "a blank line was stored as a check nobody can perform"
-        assert "412 tests" in settings[EVIDENCE_KEY]
+        assert "412 tests" in group.evidence
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("directory", ["", "/etc", "ui/../hooks", "C:\\work"])
+    async def test_invalid_directories_are_refused(self, directory: str) -> None:
+        from mcp_server.tools.deployment import record_check_commands
+
+        client = MagicMock()
+        client.update_project_settings = AsyncMock()
+        p1, p2 = _patched("deployment", client)
+        with p1, p2:
+            out = await record_check_commands(["make test"], "ran it", directory=directory)
+
+        client.update_project_settings.assert_not_awaited()
+        assert "repository-relative directory" in out
 
     @pytest.mark.asyncio
     async def test_recording_nothing_is_refused_rather_than_erasing_what_is_there(self) -> None:
@@ -185,7 +196,7 @@ class TestRecordCheckCommands:
 
         p1, p2 = _patched("deployment", client)
         with p1, p2:
-            out = await record_check_commands(commands=["", "  "], evidence="ran them")
+            out = await record_check_commands(commands=["", "  "], evidence="ran them", directory="ui")
 
         client.update_project_settings.assert_not_awaited()
         assert "nothing was recorded" in out.lower()

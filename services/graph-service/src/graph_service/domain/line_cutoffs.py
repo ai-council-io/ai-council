@@ -30,7 +30,7 @@ import logging
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
-from ai_council_shared.branch_vocabulary import BRANCH_STATUS_ACTIVE
+from ai_council_shared.branch_vocabulary import BRANCH_STATUS_ACTIVE, SHALLOW_HISTORY_REASON
 
 from graph_service.domain.anchor_points import LineObservation
 from graph_service.domain.branches import _writing_branch_graph, branch_fqn
@@ -60,9 +60,11 @@ MATCH (x)-[:BRANCHED_FROM*1..]->(l:Branch)
 WHERE l <> x AND l.tip_seq IS NOT NULL AND coalesce(l.tip_sha, '') <> ''
 WITH DISTINCT x, l
 OPTIONAL MATCH (x)-[f:FORKED_AT]->(l)
-WITH x, l, f WHERE f IS NULL OR f.branch_tip <> x.tip_sha OR f.line_seq <> l.tip_seq
+WITH x, l, f
+WHERE f IS NULL OR f.branch_tip <> x.tip_sha OR f.line_seq <> l.tip_seq
+   OR f.seq IS NULL OR f.retry IS NOT NULL OR f.branch_seq IS NULL OR f.branch_seq <> x.tip_seq
 RETURN x.name AS branch, x.tip_sha AS branch_tip, l.name AS line, l.tip_seq AS line_seq
-ORDER BY f IS NULL DESC, branch, line
+ORDER BY coalesce(f.updated_at, datetime({{epochSeconds: 0}})), coalesce(x.reader_seen_at, '') DESC, branch, line
 LIMIT $limit
 """
 
@@ -109,11 +111,25 @@ OPTIONAL MATCH (t:LineTip {fqn: l.fqn + '@' + toString(row.seq)})
 WITH x, l, row, t
 WHERE row.seq = 0 OR (t IS NOT NULL AND t.sha = row.sha AND t.epoch = l.tip_epoch)
 MERGE (x)-[f:FORKED_AT]->(l)
-SET f.sha = row.fork_sha,
-    f.seq = CASE WHEN row.seq = 0 THEN null ELSE t.seq END,
-    f.is_tip = CASE WHEN row.seq = 0 THEN null ELSE t.sha = row.fork_sha END,
-    f.epoch = CASE WHEN row.seq = 0 THEN null ELSE t.epoch END,
-    f.unknown = CASE WHEN row.seq = 0 THEN row.unknown ELSE null END,
+WITH x, l, f, row, t,
+     row.seq = 0 AND row.unknown STARTS WITH $shallow_reason
+       AND f.seq IS NOT NULL AND f.epoch = l.tip_epoch
+       AND (f.branch_epoch IS NULL OR f.branch_epoch = x.tip_epoch)
+       AND (f.branch_tip = x.tip_sha OR (f.branch_seq IS NOT NULL AND NOT EXISTS {
+         MATCH (x)-[:OBSERVED_TIP]->(moved:LineTip)
+         WHERE moved.seq > f.branch_seq AND moved.move <> 'forward'
+       }))
+       AND NOT EXISTS {
+         MATCH (l)-[:OBSERVED_TIP]->(moved:LineTip)
+         WHERE moved.seq > f.line_seq AND moved.move <> 'forward'
+       } AS keep
+SET f.sha = CASE WHEN keep THEN f.sha ELSE row.fork_sha END,
+    f.seq = CASE WHEN keep THEN f.seq WHEN row.seq = 0 THEN null ELSE t.seq END,
+    f.is_tip = CASE WHEN keep THEN f.is_tip WHEN row.seq = 0 THEN null ELSE t.sha = row.fork_sha END,
+    f.epoch = CASE WHEN keep THEN f.epoch WHEN row.seq = 0 THEN null ELSE t.epoch END,
+    f.unknown = CASE WHEN row.seq = 0 AND NOT coalesce(keep, false) THEN row.unknown ELSE null END,
+    f.retry = CASE WHEN keep THEN row.unknown ELSE null END,
+    f.branch_epoch = x.tip_epoch, f.branch_seq = x.tip_seq,
     f.branch_tip = row.branch_tip, f.line_seq = row.line_seq, f.updated_at = datetime()
 RETURN count(f) AS recorded
 """
@@ -284,6 +300,7 @@ async def _write_answers(
 ) -> RecordedCutoffs:
     fork_rows = await tx.query(
         RECORD_FORKS_CYPHER, project_id=project_id, repo_id=repo_id, active=BRANCH_STATUS_ACTIVE,
+        shallow_reason=SHALLOW_HISTORY_REASON,
         rows=[
             {**asdict(a), "branch_fqn": branch_fqn(project_id, repo_id, a.branch),
              "line_fqn": branch_fqn(project_id, repo_id, a.line)}

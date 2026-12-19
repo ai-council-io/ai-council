@@ -38,8 +38,8 @@ class Probe:
     tool: str
 
 
-def probes(registration: Registration) -> tuple[Probe, ...]:
-    tools = registration.tools()
+def probes(registration: Registration, known: Iterable[str] = ()) -> tuple[Probe, ...]:
+    tools = registration.tools(known)
     return tuple(Probe(registration.event, tool) for tool in (tools if tools is not None else ("",)))
 
 
@@ -56,16 +56,19 @@ def payload_for(probe: Probe, session: str, cwd: Path) -> dict[str, Any]:
     return payload
 
 
-def input_writers(hooks_root: Path, registrations: Iterable[Registration], work: Path) -> dict[Probe, set[str]]:
+def input_writers(
+    hooks_root: Path, registrations: Iterable[Registration], work: Path, known: Iterable[str] = (),
+) -> dict[Probe, set[str]]:
     """Probe -> the hooks that wrote that probe's payload into the hook log when handed it."""
     writers: dict[Probe, set[str]] = defaultdict(set)
+    known = tuple(known)
     with CouncilDouble() as double:
         sandbox = Sandbox(work, double, privately_placed(hooks_root), settle_s=15.0)
         for registration in registrations:
             hook = (program_hook(registration.name, hooks_root, registration.args[0], registration.agent)
                     if registration.on_program
                     else bash_hook(registration.name, hooks_root, registration.script))
-            for probe in probes(registration):
+            for probe in probes(registration, known):
                 session = f"parity-probe-{uuid.uuid4().hex[:12]}"
                 sandbox.run(hook, Case(payload_for(probe, session, sandbox.home)), registration.timeout_s + 5.0)
                 if _logged(sandbox.log_file, session):
@@ -80,12 +83,13 @@ def _logged(log: Path, session: str) -> bool:
     return any(row.payload.get("session_id") == session for row in rows)
 
 
-def uncovered(registrations: Iterable[Registration],
-              writers: dict[Probe, set[str]]) -> dict[Probe, tuple[str, ...]]:
+def uncovered(registrations: Iterable[Registration], writers: dict[Probe, set[str]],
+              known: Iterable[str] = ()) -> dict[Probe, tuple[str, ...]]:
     """Probe -> the hooks that take it, for every probe no hook writes into the log."""
+    known = tuple(known)
     takers: dict[Probe, set[str]] = defaultdict(set)
     for registration in registrations:
-        for probe in probes(registration):
+        for probe in probes(registration, known):
             takers[probe].add(registration.name)
     return {probe: tuple(sorted(scripts)) for probe, scripts in sorted(takers.items()) if not writers.get(probe)}
 

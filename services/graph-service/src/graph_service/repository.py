@@ -28,6 +28,7 @@ from neo4j import (
 )
 
 from graph_service import mark_base, queries
+from graph_service.claim_review_storage import KNOWLEDGE_REVIEW_INDEXES
 from graph_service.config import settings
 from graph_service.domain import project_purge
 from graph_service.domain.project_read_cache import ProjectReadCache
@@ -49,7 +50,7 @@ _LABEL_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 #: The index name out of a bootstrap DDL statement: the start issues a statement only when the
 #: store holds no index of that name, and reports the named ones that are not ONLINE.
-_INDEX_NAME_PATTERN = re.compile(r"^CREATE\s+(?:TEXT\s+)?INDEX\s+(\w+)\s")
+_INDEX_NAME_PATTERN = re.compile(r"^CREATE\s+(?:(?:TEXT\s+)?INDEX|CONSTRAINT)\s+(\w+)\s")
 
 #: The loser of a concurrent `CREATE INDEX` gets this. It means the index exists and this
 #: caller did not make it — an outcome, not a fault, and nothing to act on.
@@ -358,79 +359,6 @@ class GraphQuery(Protocol):
     ) -> Awaitable[list[dict[str, Any]]]: ...
 
 
-#: The indexes of the knowledge review's own nodes — requests, probes, calibrations, comparisons and the journal —
-#: each for the question named above it. `Neo4jRepository._ensure_indexes` creates them with the rest.
-_KNOWLEDGE_REVIEW_INDEXES: tuple[str, ...] = (
-    # A knowledge-review request is MERGEd by its key, and raising one obsoletes the pending
-    # request of an older state of the same entry and line (ADR-195, KC-2.3): looked up by
-    # entry, once per raised row of every hourly sweep.
-    "CREATE INDEX idx_claim_review_request_entry IF NOT EXISTS "
-    "FOR (n:ClaimReviewRequest) ON (n.project_id, n.entry_fqn)",
-    # The review queue (ADR-195, KC-2.4) asks for a project's due requests — pending, or
-    # leased with the lease run out — at every lease.
-    "CREATE INDEX idx_claim_review_request_status IF NOT EXISTS "
-    "FOR (n:ClaimReviewRequest) ON (n.project_id, n.status)",
-    # …and the dispatch asks which projects hold any, across projects, every few minutes. A
-    # composite index leading with the project serves no question without one; answered and
-    # closed requests stay as the record, so without this the question reads all of them.
-    "CREATE INDEX idx_claim_review_request_queue IF NOT EXISTS "
-    "FOR (n:ClaimReviewRequest) ON (n.status)",
-    # The review's health read (panel 07, and /metrics once a minute) counts windows of time: what was raised,
-    # set aside and answered in the last week, what was taken today, a project's newest answered holdouts, the
-    # journal's week. Requests and deltas are never deleted, so a window found by status or project and cut by a
-    # filter reads the installation's whole history; each window is sought by its own time (KR-40).
-    "CREATE INDEX idx_claim_review_request_raised IF NOT EXISTS FOR (n:ClaimReviewRequest) ON (n.raised_at)",
-    # The sweep counts a project's entries longer than one review reads (KR-49) on every pass: by the length the
-    # writers store, the long ones alone are read; a filter over the project's entries would read every entry.
-    "CREATE INDEX idx_knowledge_entry_content_chars IF NOT EXISTS "
-    "FOR (n:KnowledgeEntry) ON (n.project_id, n.content_chars)",
-    "CREATE INDEX idx_claim_review_request_obsoleted IF NOT EXISTS "
-    "FOR (n:ClaimReviewRequest) ON (n.obsoleted_at)",
-    "CREATE INDEX idx_claim_review_request_answered IF NOT EXISTS "
-    "FOR (n:ClaimReviewRequest) ON (n.answered_at)",
-    "CREATE INDEX idx_claim_review_request_taken IF NOT EXISTS "
-    "FOR (n:ClaimReviewRequest) ON (n.project_id, n.taken_at)",
-    "CREATE INDEX idx_claim_review_probe_taken IF NOT EXISTS "
-    "FOR (n:ClaimReviewProbe) ON (n.project_id, n.taken_at)",
-    "CREATE INDEX idx_claim_review_request_holdouts IF NOT EXISTS "
-    "FOR (n:ClaimReviewRequest) ON (n.project_id, n.carry, n.answered_at)",
-    "CREATE INDEX idx_claim_delta_applied IF NOT EXISTS FOR (n:ClaimDelta) ON (n.applied_at)",
-    # What became of a project's answers: the applier's queue and the health read find the open ones — not judged
-    # yet ("", which the writer of every answer leaves), held, mismatched — by their state, and the health read the
-    # ones applied inside its week by the time of the application. Found by status, both read every answer (KR-45).
-    "CREATE INDEX idx_claim_review_request_application IF NOT EXISTS "
-    "FOR (n:ClaimReviewRequest) ON (n.project_id, n.application)",
-    "CREATE INDEX idx_claim_review_request_applied IF NOT EXISTS "
-    "FOR (n:ClaimReviewRequest) ON (n.project_id, n.application, n.application_at)",
-    # The panel reads every project's second opinions of the last week (KC-2.6, R-KR-19) in one
-    # statement across projects, by when each was recorded — on every System Health refresh.
-    "CREATE INDEX idx_claim_review_comparison_at IF NOT EXISTS "
-    "FOR (n:ClaimReviewComparison) ON (n.at)",
-    # The probes of a calibration (R-KR-20) are leased and recorded by the queue's own statements
-    # over their label — the same two questions as the requests above — and a calibration is
-    # scored by reading its probes back, which is a lookup by calibration.
-    "CREATE INDEX idx_claim_review_probe_status IF NOT EXISTS "
-    "FOR (n:ClaimReviewProbe) ON (n.project_id, n.status)",
-    "CREATE INDEX idx_claim_review_probe_queue IF NOT EXISTS "
-    "FOR (n:ClaimReviewProbe) ON (n.status)",
-    "CREATE INDEX idx_claim_review_probe_calibration IF NOT EXISTS "
-    "FOR (n:ClaimReviewProbe) ON (n.calibration_fqn)",
-    "CREATE INDEX idx_knowledge_review_calibration_project IF NOT EXISTS "
-    "FOR (n:KnowledgeReviewCalibration) ON (n.project_id)",
-    # The journal of what verdicts did to positions (ADR-195 §6, KC-2.7) is read newest first
-    # per project, per line beside a branch's review (R-KR-44) and per entry for a position's
-    # history — a page at a time from the UI.
-    "CREATE INDEX idx_claim_delta_project_at IF NOT EXISTS "
-    "FOR (n:ClaimDelta) ON (n.project_id, n.applied_at)",
-    "CREATE INDEX idx_claim_delta_line IF NOT EXISTS "
-    "FOR (n:ClaimDelta) ON (n.line_fqn)",
-    "CREATE INDEX idx_claim_delta_entry IF NOT EXISTS "
-    "FOR (n:ClaimDelta) ON (n.entry_fqn)",
-    "CREATE INDEX idx_claim_delta_claim IF NOT EXISTS "
-    "FOR (n:ClaimDelta) ON (n.claim_fqn)",
-)
-
-
 #: Every index the start ensures (`Neo4jRepository._ensure_indexes`), each under the question it serves.
 #: A label's own fqn index is NOT listed: the write path ensures it (`Neo4jRepository._ensure_label_index`),
 #: so a label invented later is indexed without anyone editing a list.
@@ -486,7 +414,7 @@ _BOOTSTRAP_INDEXES: tuple[str, ...] = (
         for label in ("Function", "Class", "Branch")
     ),
     # The knowledge review's requests, probes and journal, each index under the question it serves.
-    *_KNOWLEDGE_REVIEW_INDEXES,
+    *KNOWLEDGE_REVIEW_INDEXES,
     # "Not an issue" marks (ADR-162) are written by review-service through `Query`,
     # which — unlike `batch_upsert` — ensures no index, and they are joined by line
     # on every review-state read and on every model finding a feed query reads.

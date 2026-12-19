@@ -8,8 +8,9 @@
  * failure to receive as a fact about the session (AF-371).
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactElement } from 'react'
+import { MemoryRouter, useLocation } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { TimelineView } from './McpLivePage'
@@ -21,9 +22,20 @@ vi.mock('../api/telemetryApi', () => ({
 
 const { getSessionTimeline } = await import('../api/telemetryApi')
 
+function CurrentPath() {
+  return <output aria-label="Current path">{useLocation().pathname}</output>
+}
+
 function wrap(ui: ReactElement) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>)
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/telemetry']}>
+        {ui}
+        <CurrentPath />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
 }
 
 const ENTRY = {
@@ -441,9 +453,33 @@ describe('TimelineView — the delivery row', () => {
 
     wrap(<TimelineView sessionId="s-1" onBack={() => {}} />)
 
-    expect(await screen.findByText(/Knowledge base first/)).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('link', { name: /Knowledge base first/ }))
+    expect(screen.getByLabelText('Current path')).toHaveTextContent(
+      `/projects/${PROJECT}/conventions/knowledge-base-first`,
+    )
     await waitFor(() =>
       expect(screen.queryByText(/h5c619baaf8e019c3/)).not.toBeInTheDocument(),
+    )
+  })
+
+  it('opens the delivered knowledge entry in the project that owns it', async () => {
+    const owner = 'a2000000-0000-4000-8000-000000000001'
+    const address = `${owner}::knowledge/note/hdead01`
+    respond({
+      entries: [{ ...DELIVERED, attributes: { ...DELIVERED.attributes, delivered: address } }],
+      ...names({ names: [{
+        address,
+        fqn: `${owner}::knowledge/note/abcdef0123456789`,
+        title: 'Theme resources',
+        type: 'note',
+        kind: 'knowledge',
+      }] }),
+    })
+    wrap(<TimelineView sessionId="s-1" onBack={() => {}} />)
+
+    fireEvent.click(await screen.findByRole('link', { name: 'Theme resources' }))
+    expect(screen.getByLabelText('Current path')).toHaveTextContent(
+      `/projects/${owner}/knowledge/note/abcdef0123456789`,
     )
   })
 

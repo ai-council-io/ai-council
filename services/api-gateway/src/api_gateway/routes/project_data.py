@@ -10,10 +10,12 @@ System Health.
 from __future__ import annotations
 
 import dataclasses
+import json
 import logging
 from datetime import UTC, datetime
 from typing import Any
 
+from ai_council_proto.ai_council.common.v1 import TenantScope
 from ai_council_proto.ai_council.graph.v1 import (
     GetKnowledgeReviewHealthRequest,
     KnowledgeReviewProjectHealth,
@@ -29,14 +31,17 @@ from ai_council_proto.ai_council.state.v1 import (
 )
 from ai_council_proto.ai_council.vector.v1 import CollectionGeneration, ListGenerationsRequest
 from ai_council_shared.tenant_scope import scope_every_company
+from ai_council_shared.work_budget import KNOWLEDGE_REVIEW_DAILY_BUDGET_DEFAULT, budget_in_force
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from grpclib import GRPCError
 
 from api_gateway.content_disposition import content_disposition
 from api_gateway.dependencies import may_list_across_companies, require_platform_admin
+from api_gateway.grpc_clients import GRPCClientPool
 from api_gateway.grpc_errors import grpc_error_to_http_text
 from api_gateway.grpc_retry import retry_idempotent_grpc
 from api_gateway.routes.export import knowledge_bundle_filename
+from api_gateway.routes.projects import _every_project
 from api_gateway.schemas.project_data import (
     KnowledgeReviewHealthReport,
     OrphanDataReport,
@@ -95,26 +100,66 @@ async def orphan_data(request: Request) -> dict[str, Any]:
 async def knowledge_review_health(request: Request) -> dict[str, Any]:
     """How every project's knowledge review is doing (KC-2.9, R-KR-34…36) — graph-service decides
     each state and its reason; this passes them on field for field."""
+    if not may_list_across_companies(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Platform admin access required",
+        )
     grpc_pool = request.app.state.grpc_pool
     try:
+        query = GetKnowledgeReviewHealthRequest(include_diagnostics=True)
         resp = await retry_idempotent_grpc(
-            lambda: grpc_pool.graph.get_knowledge_review_health(GetKnowledgeReviewHealthRequest()),
+            lambda: grpc_pool.graph.get_knowledge_review_health(query),
         )
     except GRPCError as exc:
         logger.warning("Reading the knowledge review health failed", exc_info=True)
         raise grpc_error_to_http_text(exc) from exc
+    projects = [
+        {f.name: getattr(p, f.name) for f in dataclasses.fields(KnowledgeReviewProjectHealth)}
+        for p in resp.projects
+    ]
+    await _attach_queue_controls(grpc_pool, projects, scope_every_company())
     return {
         # Field for field; the nested measurement is a dataclass, which FastAPI reads as its fields.
-        "projects": [
-            {f.name: getattr(p, f.name) for f in dataclasses.fields(KnowledgeReviewProjectHealth)}
-            for p in resp.projects
-        ],
+        "projects": projects,
         "window_seconds": resp.window_seconds,
         "as_of": resp.as_of,
         "precision_confidence": resp.precision_confidence,
         "code_holds_to_draw": resp.code_holds_to_draw,
         "entry_max_chars": resp.entry_max_chars,
     }
+
+
+def _queue_controls(settings_json: str) -> dict[str, Any]:
+    try:
+        settings = json.loads(settings_json or "{}").get("knowledge_review") or {}
+        enabled = settings.get("enabled", True)
+        if not isinstance(enabled, bool):
+            return {"unknown_reason": "the stored review switch is invalid"}
+        budget = budget_in_force(settings, "daily_budget", KNOWLEDGE_REVIEW_DAILY_BUDGET_DEFAULT)
+    except (ValueError, AttributeError):
+        logger.warning("Stored knowledge review controls could not be read", exc_info=True)
+        return {"unknown_reason": "the stored knowledge review settings could not be read"}
+    return {"enabled": enabled, "daily_budget": budget.budget}
+
+
+async def _attach_queue_controls(
+    grpc_pool: GRPCClientPool, projects: list[dict[str, Any]], scope: TenantScope,
+) -> None:
+    diagnosed = [p for p in projects if p["diagnostics"] is not None]
+    if not diagnosed:
+        return
+    try:
+        settings = {
+            p.id: p.settings_json for p in await _every_project(grpc_pool, scope, include_deleting=True)
+        }
+        missing = "the project is absent from state-service"
+    except Exception:  # noqa: BLE001 — graph diagnostics still answer
+        logger.warning("Could not read review controls from state-service", exc_info=True)
+        settings = {}
+        missing = "state-service could not provide the project settings"
+    for row in diagnosed:
+        stored = settings.get(row["project_id"])
+        row["queue_controls"] = _queue_controls(stored) if stored is not None else {"unknown_reason": missing}
 
 
 @router.get("/vector-index", response_model=VectorIndexReport)

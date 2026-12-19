@@ -30,10 +30,11 @@ class _FakeRepo:
             return [{"label": "Table"}, {"label": "Class"}]
         if cypher.startswith("MATCH (d:Directory)"):
             return [{"name": "keycloak"}]
-        return [{
+        row = {
             "fqn": "p::table/Realm", "name": "Realm", "node_type": "Table", "loc": 12,
             "file_path": "a/b.java", "start_line": 3, "rank": 0, "name_hits": 1, "is_test": True,
-        }]
+        }
+        return [{"results": [row], "total": 150}]
 
 
 @pytest.mark.parametrize(("query", "label"), [("realm", ""), ("", "Table")])
@@ -49,5 +50,7 @@ async def test_the_schema_declares_every_key_of_a_search_row(query: str, label: 
 
 async def test_the_values_cross_the_gateway_not_only_the_keys() -> None:
     produced = await search_entities(_FakeRepo(), "p", "realm")  # type: ignore[arg-type]
-    item = SearchResultItem.model_validate(produced["results"][0]).model_dump()
-    assert (item["is_test"], item["match_tier"], item["name_hits"]) == (True, 0, 1)
+    page = SearchResponse.model_validate(produced)
+    item = page.results[0]
+    assert (item.is_test, item.match_tier, item.name_hits) == (True, 0, 1)
+    assert page.total == 150

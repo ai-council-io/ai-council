@@ -58,7 +58,7 @@ _ACCOUNTED: dict[tuple[str, str, int], tuple[str, str]] = {
         "declares", "an FQN whose brief failed is named among the unreachable"),
     ("tickets.py", "_tickets_by_code", 0): (
         "declares", "tickets that could not be looked up are not 'no tickets for this code'"),
-    ("branch_anchors.py", "_observed_branch", 0): (
+    ("branch_anchors.py", "_answered_branch", 0): (
         "refuses", "the write is refused rather than anchored on a guessed branch"),
     ("branch_anchors.py", "_anchors_for_named_branch", 0): (
         "reports", "the resolution's warning tells the caller the entry went to the defaults"),

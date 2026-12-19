@@ -471,8 +471,9 @@ class TestFitnessFunctions:
         cfg = _build_config({})
         nodes, _ = evaluate_fitness_functions(ctx, cfg)
         cycle_ff = next(
-            n for n in nodes if "cyclic" in n.properties["name"].lower()
+            n for n in nodes if n.fqn.endswith("::fitness/no_cyclic_dependencies")
         )
+        assert cycle_ff.properties["name"] == "Cyclic dependency findings (L8)"
         assert cycle_ff.properties["status"] == "fail"
 
     def test_layer_violation_fails(self) -> None:

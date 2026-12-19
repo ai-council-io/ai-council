@@ -47,18 +47,15 @@ export function ConfirmDialog({
     onConfirm()
   }
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !isPending) {
-      e.preventDefault()
-      handleConfirm()
-    }
-  }
+  const opener = React.useRef<Element | null>(null)
+  const initial = React.useRef<HTMLButtonElement>(null)
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className="max-w-md gap-0 p-0 overflow-hidden"
-        onKeyDown={handleKeyDown}
+        onOpenAutoFocus={event => focusConfirmation(event, opener, initial.current)}
+        onCloseAutoFocus={event => restoreFocus(event, opener.current)}
       >
         <div
           className={cn(
@@ -131,6 +128,7 @@ export function ConfirmDialog({
             Esc to cancel
           </span>
           <Button
+            ref={isDestructive ? initial : undefined}
             variant="ghost"
             size="sm"
             onClick={() => onOpenChange(false)}
@@ -143,7 +141,7 @@ export function ConfirmDialog({
             size="sm"
             onClick={handleConfirm}
             disabled={isPending}
-            autoFocus
+            ref={isDestructive ? undefined : initial}
           >
             {isPending ? 'Working…' : confirmLabel}
           </Button>
@@ -151,4 +149,17 @@ export function ConfirmDialog({
       </DialogContent>
     </Dialog>
   )
+}
+
+function focusConfirmation(event: Event, opener: React.RefObject<Element | null>, button: HTMLButtonElement | null) {
+  opener.current = document.activeElement
+  event.preventDefault()
+  button?.focus()
+}
+
+function restoreFocus(event: Event, opener: Element | null) {
+  if (opener instanceof HTMLElement && opener.isConnected) {
+    event.preventDefault()
+    opener.focus({ preventScroll: true })
+  }
 }

@@ -472,6 +472,7 @@ class Product:
     #: (R-KR-49, `CAUSE_DISMISSED`; the live run A №1 of KR-64), A's and B's code answers standing in the
     #: journal instead; "other" — closed for another cause, which the leg does not excuse.
     pair_closed: str = ""
+    pair_reads_before_closure: int = 0
     #: E's first answer applied on its own — no second opinion configured, the shipped default — and
     #: the rows the journal holds after it, oldest first. `measured`: main moved under the answer
     #: before it was recorded, and the sweep completed its check from git (KR-14; live 2026-10-24, the
@@ -708,6 +709,9 @@ class Product:
         it ended and its cause."""
         if not self.pair_raised():
             return []
+        if self.pair_reads_before_closure:
+            self.pair_reads_before_closure -= 1
+            return [f"{self.fqn('A')} ~ {self.pair_request()} ~ pending ~ {PAIR_RAISED_AT} ~ "]
         if not self.pair_closed:
             ended = "answered" if self.answered() and self.answer_pair else "pending"
             return [f"{self.fqn('A')} ~ {self.pair_request()} ~ {ended} ~ {PAIR_ANSWERED_AT} ~ "]
@@ -2680,10 +2684,11 @@ class TestThePairClosedAtItsLease:
     with `CAUSE_DISMISSED` (R-KR-49) and no model is asked about it — the right product. The pair's two
     markers read how the pair task ended before they judge."""
 
+    @pytest.mark.parametrize("unfinished_reads", [0, 1])
     def test_a_pair_closed_because_a_was_set_aside_is_not_judged_by_either_marker(
-        self, tmp_path: Path, serve: Any, lines_repo: Path,  # noqa: ANN401
+        self, tmp_path: Path, serve: Any, lines_repo: Path, unfinished_reads: int,  # noqa: ANN401
     ) -> None:
-        product = Product(pair_closed="dismissed")
+        product = Product(pair_closed="dismissed", pair_reads_before_closure=unfinished_reads)
         out = _run(tmp_path, serve(product), product, lines_repo)
         for marker in ("short-call-answered", "superseded-carries-the-reviewer-s-words"):
             warned = next((line for line in out.splitlines()

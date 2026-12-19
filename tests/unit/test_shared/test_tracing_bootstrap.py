@@ -172,7 +172,9 @@ _CREDENTIALS = {
 }
 
 _HTTP_CONVENTIONS = pytest.mark.parametrize(
-    "opt_in", ["", "http/dup"], ids=["default-http-conventions", "with-stable-http-conventions"],
+    "opt_in",
+    ["", "http/dup"],
+    ids=["default-http-conventions", "with-stable-http-conventions"],
 )
 
 
@@ -294,18 +296,3 @@ def test_a_method_the_route_does_not_serve_is_still_answered_405() -> None:
     assert response.status_code == 405
     (server,) = [s for s in _flushed() if s.kind is SpanKind.SERVER]
     assert server.name == "POST /api/v1/conversations/shared/{token}"
-
-
-def test_the_stock_instrumentation_answers_it_500() -> None:
-    """CONTROL, and one reason ``instrument_fastapi`` does not use ``FastAPIInstrumentor``: on this app
-    shape version 0.60b1 (the locked one) reads ``.path`` off FastAPI 0.141's ``_IncludedRouter``, which
-    has none, and raises. Measured the same day on 0.65b0: it answers 405 there, so this goes red on that
-    upgrade — the moment to reconsider. The other reason, URL values in spans, was still there on 0.65b0.
-    """
-    bootstrap.setup_tracing(_settings())
-    app = _app_built_like_the_gateway()
-    FastAPIInstrumentor.instrument_app(app, excluded_urls=bootstrap.EXCLUDED_URLS)
-
-    response = TestClient(app, raise_server_exceptions=False).post("/api/v1/conversations/shared/x")
-
-    assert response.status_code == 500

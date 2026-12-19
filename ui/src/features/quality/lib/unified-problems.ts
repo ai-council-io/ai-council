@@ -1,4 +1,5 @@
 import type { AffectedEntity, ArchSmellItem, FindingItem } from '@/types/api'
+import type { AnalysisDating } from '@/lib/analysis-provenance'
 import { findingTitle, humanizeCategory } from '@/features/review/lib/finding-text'
 import { severityRank, smellLabel } from './source-display'
 
@@ -21,6 +22,7 @@ export type SourceKind = 'native' | 'external' | 'review'
 
 export interface UnifiedProblem {
   source: string // 'ai-council' | 'model' | external source_id
+  scan?: AnalysisDating
   sourceLabel: string // 'AI Council' | 'AI review' | source name
   sourceKind: SourceKind
   severity: string
@@ -134,6 +136,12 @@ function findingToUnified(
     source: f.source,
     sourceLabel: sourceNameById[f.source] ?? f.source,
     sourceKind: 'external',
+    scan: {
+      revision: f.revision ?? null,
+      analyzed_at: f.analyzed_at ?? null,
+      pulled_at: null,
+      current: f.current ?? null,
+    },
     severity: f.severity,
     category,
     kind: f.rule_id ?? '',

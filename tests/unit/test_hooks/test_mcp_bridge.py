@@ -310,6 +310,86 @@ def _call(message_id: int | str) -> str:
     )
 
 
+def _client_initialize(client: str) -> str:
+    return json.dumps({
+        "jsonrpc": "2.0", "id": 0, "method": "initialize",
+        "params": {"protocolVersion": "2025-11-25", "clientInfo": {"name": client}},
+    })
+
+
+def _thread_call(message_id: int, thread_id: str) -> str:
+    message = json.loads(_call(message_id))
+    message["params"]["_meta"] = {"threadId": thread_id}
+    return json.dumps(message)
+
+
+_OWNER_THREAD = "10000000-0000-4000-8000-000000000001"
+_OTHER_THREAD = "10000000-0000-4000-8000-000000000002"
+
+
+def _sent_call_sessions(recorder: _Recorder, message_id: int) -> list[tuple[str | None, str | None]]:
+    return [
+        (session_id, source)
+        for request, session_id, source in zip(
+            recorder.requests,
+            recorder.header_values("X-AI-Council-Session-ID"),
+            recorder.header_values("X-AI-Council-Session-Source"),
+            strict=True,
+        )
+        if json.loads(request["body"]).get("id") == message_id
+    ]
+
+
+@pytest.mark.parametrize("client", ["codex-mcp-client", "other-mcp-client"])
+def test_tool_calls_use_the_thread_that_codex_put_in_the_request(
+    recorder: Any,  # noqa: ANN401
+    tmp_path: Path,
+    client: str,
+) -> None:
+    from ai_council_shared.mcp_config import SESSION_SOURCE_SPAWNER
+
+    marker_dir = tmp_path / "markers"
+    marker_dir.mkdir()
+    _write_marker(marker_dir, _OTHER_THREAD)
+    _run_bridge(
+        recorder.url,
+        [_client_initialize(client), _thread_call(1, _OWNER_THREAD), _thread_call(2, _OTHER_THREAD),
+         _thread_call(3, "bad\nheader"), _call(4)],
+        marker_dir=marker_dir,
+        between=lambda: None,
+    )
+    marker = (_OTHER_THREAD, "hook")
+    expected = [(_OWNER_THREAD, SESSION_SOURCE_SPAWNER), (_OTHER_THREAD, SESSION_SOURCE_SPAWNER)]
+    if client != "codex-mcp-client":
+        expected = [marker, marker]
+    assert [_sent_call_sessions(recorder, i) for i in range(1, 5)] == [[pair] for pair in [*expected, marker, marker]]
+
+
+def test_a_replayed_codex_call_keeps_its_thread_after_a_transport_restart(
+    recorder: Any,  # noqa: ANN401
+    tmp_path: Path,
+) -> None:
+    from ai_council_shared.mcp_config import SESSION_SOURCE_SPAWNER
+
+    marker_dir = tmp_path / "markers"
+    marker_dir.mkdir()
+    _write_marker(marker_dir, _OWNER_THREAD)
+    recorder.issue_session_id = "old-transport"
+    recorder.require_session = True
+
+    def reconnect() -> None:
+        _write_marker(marker_dir, _OTHER_THREAD)
+        recorder.unknown_session_ids.add("old-transport")
+        recorder.issue_session_id = "new-transport"
+
+    answers = _run_bridge(
+        recorder.url, [_client_initialize("codex-mcp-client"), _thread_call(1, _OWNER_THREAD)],
+        marker_dir=marker_dir, between=reconnect,
+    )
+    assert any("result" in result for line in answers if (result := json.loads(line)).get("id") == 1)
+    assert _sent_call_sessions(recorder, 1) == [(_OWNER_THREAD, SESSION_SOURCE_SPAWNER)] * 2
+
+
 def test_the_header_carries_the_marker(recorder: Any, tmp_path: Path) -> None:  # noqa: ANN401
     """The whole point: the id the hook published reaches the server."""
     marker_dir = tmp_path / "markers"

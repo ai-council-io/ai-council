@@ -45,11 +45,19 @@ Key = str | tuple[str, ...]
 _HOP_BY_HOP = ("host", "content-length", "connection")
 
 
-def _method(raw: bytes) -> str:
+def _request_facts(raw: bytes) -> dict[str, str]:
     try:
-        return str((json.loads(raw) or {}).get("method", "?"))
+        message = json.loads(raw) or {}
+        facts = {"method": str(message.get("method", "?"))}
+        if facts["method"] == "tools/call":
+            params = message.get("params")
+            meta = params.get("_meta") if isinstance(params, dict) else None
+            thread = meta.get("threadId") if isinstance(meta, dict) else None
+            if isinstance(thread, str) and thread:
+                facts["thread"] = thread
+        return facts
     except (ValueError, AttributeError):
-        return "?"
+        return {"method": "?"}
 
 
 def _forward(upstream: str, raw: bytes, headers: dict[str, str]) -> tuple[bytes, str, int, str | None]:
@@ -69,7 +77,7 @@ def _forward(upstream: str, raw: bytes, headers: dict[str, str]) -> tuple[bytes,
 
 def _record_and_forward(handler: BaseHTTPRequestHandler, upstream: str, log: Path, lock: threading.Lock) -> None:
     raw = handler.rfile.read(int(handler.headers.get("content-length") or 0))
-    row = {"method": _method(raw), "session": handler.headers.get(SESSION_HEADER) or "",
+    row = {**_request_facts(raw), "session": handler.headers.get(SESSION_HEADER) or "",
            "source": handler.headers.get(SOURCE_HEADER) or "", "tree": handler.headers.get(TREE_HEADER) or ""}
     headers = {k: v for k, v in handler.headers.items() if k.lower() not in _HOP_BY_HOP}
     body, kind, status, session = _forward(upstream, raw, headers)

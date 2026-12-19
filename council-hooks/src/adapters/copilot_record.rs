@@ -30,6 +30,7 @@ pub static COPILOT_CLI: Form = Form {
     kb_calls,
     kb_inputs,
     result,
+    any_result: None,
     located: Some(located),
     started: Some(started),
     own_words: Some(own_words),

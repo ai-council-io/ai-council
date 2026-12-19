@@ -62,6 +62,10 @@ pub struct Form {
     pub kb_inputs: Asked,
     /// The result this record holds for the call with the agent's id `call`, if it holds one.
     pub result: fn(record: &Value, call: &str) -> Option<Outcome>,
+    /// The text of a result ANY record holds, without asking whose call it answers — for a client
+    /// that records a refusal under a later call than the one it refused. `None` where no such
+    /// shape was measured.
+    pub any_result: Option<fn(record: &Value) -> Option<Outcome>>,
     /// Where the record lies when the payload does not name it; `None` where every payload does or
     /// nobody measured where it lies.
     pub located: Option<Located>,

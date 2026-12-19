@@ -8,8 +8,9 @@ Section numbers are stable: other documents, alerts and messages refer to them, 
 
 ## Quick start: from one command to an analysed project
 
-Needs a Linux machine with Docker (Compose v2.24+), `python3`, `uv` (§2.1) and the Claude Code CLI, signed in as the
-user who installs (`claude auth login`, §2.2) — see §1 for memory and disk. Nothing else from §2 and §3, and no clone.
+Needs a Linux machine with Docker (Compose v2.24+), `python3`, `uv` (§2.1), Node.js with npm (§1) and the Claude Code
+CLI, signed in as the user who installs (`claude auth login`, §2.2) — see §1 for memory and disk. Nothing else from
+§2 and §3, and no clone.
 
 1. **Install.** Run `curl -fsSL https://raw.githubusercontent.com/ai-council-io/ai-council/main/scripts/install.sh | sh` (§5.4).
    It installs the recommended release, unpacks the release's install files into `~/ai-council`, writes
@@ -36,9 +37,11 @@ user who installs (`claude auth login`, §2.2) — see §1 for memory and disk. 
    your own user, not through `sudo`. It builds the processes' Python environment from what this AI Council serves
    under `/agent/` (in `~/ai-council/host-runtime`), installs them as systemd user units (`ai-council-bridge`,
    `ai-council-agent-job-worker`, `ai-council-agent`), registers the workspace agent as this machine, and starts
-   them; **System Health** in the user menu shows whether they answer. In a clone (§3), `scripts/quickstart.sh` runs
-   them from the clone's code. Without `claude`, `uv` or a systemd user session the first install stops before
-   deploying anything and names what is missing. To install without the three features, add `--no-host-workers`;
+   them; **System Health** in the user menu shows whether they answer. The workspace agent installs its browser
+   tool (Playwright MCP) and chromium with your npm into its state directory on first start. In a clone (§3),
+   `scripts/quickstart.sh` runs them from the clone's code. Without `claude`, `uv`, Node.js with npm or a systemd
+   user session the first install stops before deploying anything and names what is missing. To install without the
+   three features, add `--no-host-workers`;
    later runs remember it, and `--host-workers` turns them on. The workspace agent runs task code as your user, and
    your user can use Docker: whoever may start a workspace task on this AI Council gets the same.
 
@@ -47,6 +50,15 @@ user who installs (`claude auth login`, §2.2) — see §1 for memory and disk. 
    agents it finds — Claude Code, Codex, Gemini CLI, opencode, Cursor and others (§10.1) — so AI
    Council's rules arrive with the first file the agent reads, and the knowledge of a file arrives when
    it opens it. From a clone, `bash scripts/install-hooks.sh` is the same step (§10.1).
+
+9. **Open workspace task previews from another machine (optional).** When the address given in step 1 is
+   not `localhost` (for example `http://council.example.com`), step 1 sets the preview domain to
+   `preview.<that host>` — answer `AIC_PREVIEW_DOMAIN` to use another name — and prints the DNS record to
+   add: `*.preview.<domain>` (A/AAAA) pointing at this host, with port 8081 reachable. A task's dev-server
+   preview then opens at `http://<task>.preview.<domain>:8081/`. When the UI address is `https://`, the
+   preview opens in its own tab; to show it inside the HTTPS page, configure preview TLS (acme with a
+   DNS-provider token, `infrastructure/.env.example`). With the default `localhost` address previews
+   open only in a browser on the same machine (`http://<task>.preview.localhost:8081/`).
 
 To update, run the same command again — the installation keeps `install.sh` in `~/ai-council`, so
 `~/ai-council/scripts/install.sh` does it too. It installs the release the installation is set to: `stable` for a
@@ -188,11 +200,10 @@ AI_COUNCIL_LOG_LEVEL=info
 # MCP tool telemetry collection (set to false for local development without telemetry-service)
 # AI_COUNCIL_TELEMETRY_ENABLED=true
 
-# A forge on a private network (GitHub Enterprise Server).
-# AI Council connects to an address a user enters only if it is not internal.
-# To allow your own internal addresses, list them here: hosts and/or CIDRs, comma-separated.
-# The cloud metadata address is never allowed.
-# AI_COUNCIL_OUTBOUND_ALLOWED_INTERNAL=10.0.0.0/8,github.corp.local
+# Internal forge and ticket tracker addresses are blocked by default (empty value).
+# List only the exact hostnames you intend to trust, separated by commas.
+# Applies to forge-service and ticketing-service. Cloud metadata stays blocked.
+# AI_COUNCIL_OUTBOUND_ALLOWED_INTERNAL=forge.corp.example
 
 # --- Database passwords (see §4.2 below) ---
 # For production, generate: python3 -c "import secrets; print(secrets.token_urlsafe(24))"
@@ -372,6 +383,9 @@ After Connect, **New Project → From Forge** is available: the modal shows a fo
 
 ---
 
+For private-network destinations, see
+[diagnosing and restoring forge access](troubleshooting.md#private-forge-access).
+
 ## 5. Starting the infrastructure
 
 ### 5.1 All services with one command
@@ -414,8 +428,8 @@ curl -s http://localhost:8000/health/ready | jq
 ### 5.4 On prebuilt images: `install.sh`
 
 Installs AI Council from the images of one release without a clone or any image build, and updates it when run
-again. Needs Docker with Compose v2.24+, `python3`, `uv` and the Claude Code CLI (§2.1, §2.2); nothing else from §2
-and §3. No argument is needed: without one it installs the recommended release.
+again. Needs Docker with Compose v2.24+, `python3`, `uv`, Node.js with npm (§1) and the Claude Code CLI (§2.1,
+§2.2); nothing else from §2 and §3. No argument is needed: without one it installs the recommended release.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ai-council-io/ai-council/main/scripts/install.sh | sh
@@ -433,8 +447,10 @@ Or download `install.sh`, read it, and run `sh install.sh`.
 - In a clone of AI Council, `scripts/quickstart.sh --registry ghcr.io/ai-council-io/ai-council --tag stable`
   installs the same way from the clone's files. Every option below works with both commands.
 - The first run asks for the administrator's e-mail, the projects directory (§4.1) and the address
-  browsers open AI Council on, and writes them to `infrastructure/.env` with every secret. For an
-  unattended run, set `AIC_ADMIN_EMAIL`, `AIC_PROJECTS_DIR` and `AIC_UI_BASE_URL`.
+  browsers open AI Council on, and writes them to `infrastructure/.env` with every secret. When that
+  address is not `localhost`, it also asks for the preview domain (default `preview.<host>`) and prints
+  the wildcard DNS record to add (Quick start, step 9). For an unattended run, set `AIC_ADMIN_EMAIL`,
+  `AIC_PROJECTS_DIR`, `AIC_UI_BASE_URL` and, when the address is not `localhost`, `AIC_PREVIEW_DOMAIN`.
 - The administrator's password is generated and printed at the end, with the address.
 - The stack runs with the overlay `infrastructure/docker-compose.images.yml`: every AI Council image is
   pulled from `AI_COUNCIL_IMAGE_REGISTRY`, none is built. The script lists the overlay in
@@ -462,7 +478,7 @@ git clone https://github.com/ai-council-io/ai-council.git ai-council && cd ai-co
 scripts/quickstart.sh --from-source
 ```
 
-- The first run asks the same three things as §5.4 and writes them to `infrastructure/.env` with every secret.
+- The first run asks the same questions as §5.4 and writes them to `infrastructure/.env` with every secret.
 - The images overlay is not used: `scripts/deploy-stack.sh --build` pulls the other vendors' images and builds the
   rest from the clone before the stack starts. The first build takes a while and needs the free disk of §1.
 - `--from-source` takes no `--registry`, `--tag` or `--no-pull`. HTTPS and the host processes work as in §5.4; the
@@ -1103,10 +1119,7 @@ had not been delivered before the compaction is delivered after it.
 ### 13.9 Pitfalls
 
 - **Repo out of sync**. If the local code has moved ahead of what was analyzed on the server, the hooks send paths/entity names that are not in the graph, and the file context hook / `brief_me_on` return an empty context. Before any substantial work, run a re-analysis on the server through the UI or `POST /api/v1/analysis`.
-- **The `council-hooks … reanalyze` hook is a no-op against a remote**. It fires after `Write`/`Edit` and sends a fire-and-forget `POST /api/v1/projects/{id}/reanalyze-file`. On the server, analysis-worker reads the file from its own `/projects` mount, which holds the server copy and not your local edits. So the incremental reanalysis in effect becomes a repeated analysis of an unchanged file, and it also removes the file's incoming edges. This is why since 2026-10-30 the stack ignores such requests by default (`AI_COUNCIL_AUTO_REANALYSIS_ENABLED=false`, response `ignored`, `docs/troubleshooting.md` § 21.1). This is a deliberate architectural limitation (analysis-worker does not accept content in the request body). Practical consequences:
-  - Do not rely on the graph catching up with your edits automatically within a session.
-  - For serious refactorings, sync the code to the server (`git push` + pull on the server, or rsync) and run a full re-analysis.
-  - To turn off the useless traffic completely, remove the `council-hooks … reanalyze` registration from `PostToolUse(Write|Edit)` in `~/.claude/settings.json`.
+- **The `council-hooks … reanalyze` hook reports edits to the server**. It sends a file path after `Write` or `Edit`. When `AI_COUNCIL_AUTO_REANALYSIS_ENABLED=true`, the server queues a structural refresh using its own project tree. Changes on another machine need to reach that tree before the analysis can see them. The default is `false`; see Troubleshooting § 21.1.
 - **The context hook family**. The file context hook and the telemetry hook in the hooks program (`council-hooks context`, `council-hooks agent-telemetry`), the project rules on each prompt (`council-hooks project-conventions`), the change-recording reminder (`council-hooks doc-reminder`) and the MCP tools work against a remote without caveats: all of them are either query-only against the graph/Qdrant or local (git-based).
 - **TLS is mandatory**. You must not set `AI_COUNCIL_URL` to `http://` for anything other than `localhost`: the token would travel in plain text.
 - **The bridge stays on the server**. In this scenario the local Claude Code works only in the terminal. The AI Chat UI still talks to the server bridge with the server-side Claude Code. These are two independent CLI installations, and the local hooks take no part in the server bridge flow.

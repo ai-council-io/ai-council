@@ -28,8 +28,8 @@
 #   codex[call-names-codex]             the stand recorded the session as Codex (codex, the agent its hooks
 #                                       name, or codex-mcp-client, its MCP clientInfo) — not as Claude Code
 #   codex[call-is-attributed]           that call reached Council through Council's MCP bridge carrying
-#                                       Codex's own session id, from the marker the session-marker hook
-#                                       wrote under Codex's process, and the tree Codex runs in (HK-7.43)
+#                                       Codex's own session id from thread metadata or the SessionStart
+#                                       marker, and the tree Codex runs in (HK-7.43)
 #
 # What it does not do: trust the hook the way a person does. Codex runs a new hook only after
 # `/hooks`; the leg passes --dangerously-bypass-hook-trust (a sandbox only). It approves no tool:
@@ -46,8 +46,8 @@
 # refusal only: kb-gate taken out of Codex's hooks), =no-recall (the recollection only: recall-trigger
 # taken out of Codex's hooks), =hold-unmeasured (the checkpoint only: the hook
 # registered as Qwen Code's asks for the whole checklist, and Codex cuts it), =approve (the paid review
-# only: Council's server set to approve every tool for this run), =no-marker (the call's session only:
-# session-marker taken out of Codex's hooks). A smoke with no analysed project (PROJECT_ID,
+# only: Council's server set to approve every tool for this run), =no-marker (session-marker taken
+# out of Codex's hooks, red on clients without thread metadata). A smoke with no analysed project (PROJECT_ID,
 # SMOKE_REPO_HOST_PATH) gets a WARN for the context and the gate, as leg 16za does. Off: SMOKE_CODEX_LEG=0. Origin: SMOKE_UI_URL.
 # Needs assert_leg_verdict (scripts/internal/agent-leg-lib.sh).
 

@@ -47,9 +47,8 @@ pub fn unreachable(why: &SendError, long: bool, url: &str, os: &str) -> Option<S
     };
     down.then(|| {
         format!(
-            "AI Council is not reachable at {url} right now ({said}). Your agent works without it; \
-             Council's tools come back by themselves as soon as it answers again — or call {TOOL} \
-             to check now."
+            "AI Council is not reachable at {url} right now ({said}). Your agent works without it. \
+             The bridge signals when Council answers again. Call {TOOL} to check now."
         )
     })
 }
@@ -61,7 +60,7 @@ pub fn reply(message: Option<&Value>, id: &Value, cause: &str) -> Value {
         .and_then(Value::as_str)
         .unwrap_or("");
     let result = match method {
-        "initialize" => initialize(message, cause),
+        "initialize" => initialize(message),
         "tools/list" => json!({"tools": [tool(cause)]}),
         "tools/call" => json!({"content": [{"type": "text", "text": cause}], "isError": true}),
         "prompts/list" => json!({"prompts": []}),
@@ -80,7 +79,7 @@ pub fn reply(message: Option<&Value>, id: &Value, cause: &str) -> Value {
 
 /// The answer to a call of the stand-in's tool once the server answered again.
 pub fn reachable_again(id: &Value) -> Value {
-    let text = "AI Council is reachable again. Its tools are listed anew — use them now.";
+    let text = "AI Council is reachable again. If your client still shows only this tool, reconnect the AI Council MCP server.";
     json!({"jsonrpc": "2.0", "id": id, "result": {"content": [{"type": "text", "text": text}]}})
 }
 
@@ -99,7 +98,7 @@ fn local_network_cause(url: &str) -> String {
 }
 
 /// Keeps the revision the client asked for: the server would have answered with it too.
-fn initialize(message: Option<&Value>, cause: &str) -> Value {
+fn initialize(message: Option<&Value>) -> Value {
     let version = message
         .and_then(|message| message.pointer("/params/protocolVersion"))
         .cloned()
@@ -108,7 +107,8 @@ fn initialize(message: Option<&Value>, cause: &str) -> Value {
         "protocolVersion": version,
         "capabilities": {"tools": {"listChanged": true}},
         "serverInfo": {"name": "ai-council", "version": env!("CARGO_PKG_VERSION")},
-        "instructions": cause,
+        // Codex keeps these instructions after refreshing the tool list.
+        "instructions": "If only council_unreachable is listed, call it to check the connection to AI Council.",
         "_meta": {STAND_IN_META: true},
     })
 }
@@ -144,11 +144,13 @@ mod tests {
     }
 
     #[test]
-    fn the_handshake_completes_and_carries_the_cause() {
+    fn the_handshake_completes_with_instructions_that_still_apply_after_recovery() {
         let result = &answer("initialize")["result"];
         assert_eq!(result["protocolVersion"], "2025-03-26");
         assert_eq!(result["serverInfo"]["name"], "ai-council");
-        assert!(result["instructions"].as_str().unwrap().contains(SWITCH));
+        let instructions = result["instructions"].as_str().unwrap();
+        assert!(instructions.contains(TOOL));
+        assert!(!instructions.contains(URL));
         assert_eq!(result["capabilities"]["tools"]["listChanged"], true);
         assert_eq!(result["_meta"][super::STAND_IN_META], true);
     }

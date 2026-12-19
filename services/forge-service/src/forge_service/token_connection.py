@@ -8,7 +8,7 @@ each step before the next:
    probe of it is the same internal port scanner the reachability test once was. This module is
    a chokepoint in ``tests/unit/test_shared/test_outbound_chokepoints.py``.
 2. **The token is asked the working path's first question** — the forge's own
-   :data:`~forge_service.user_scoped.TokenVerifier`. A refusal comes back in the forge's words.
+   :data:`~forge_service.user_scoped.TokenVerifier`. A refusal gives safe instructions for correcting the connection.
 3. **An answer that names no account is refused.** Some forges answer a request with a bad
    token as an anonymous visitor (public repositories still list); storing such a token would
    be a connection that can read only what anyone can.
@@ -22,7 +22,6 @@ Disconnect drops the token and keeps the credential row, as it does for an OAuth
 """
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -37,22 +36,22 @@ from ai_council_proto.ai_council.state.v1 import (
     UpsertForgeTokenConnectionResponse,
     UserOAuthToken,
 )
+from ai_council_shared.forge_errors import ForgeFailure
 from ai_council_shared.forge_providers import AuthMethod, forge_provider
 from ai_council_shared.outbound_url import (
     OutboundUrlRefusedError,
-    OutboundUrlUnresolvedError,
     Resolver,
-    assert_fetchable,
+    resolve_outbound_url,
 )
 
+from forge_service.connection_diagnostics import ForgeConnectionError, connection_rpc_error
 from forge_service.credential_resolver import ForgeCredentialResolver
 from forge_service.crypto import TokenCipher
 from forge_service.forge_build import ForgeBuild
+from forge_service.forge_http import Endpoint, ForgeHTTP, binding, check_bases, connection_client
 from forge_service.provider_table import ForgeTable
 from forge_service.token_auth import PresentedToken
 from forge_service.user_scoped import ForgeInstance, TokenIdentity, TokenRefusedError, TokenVerifier
-
-logger = logging.getLogger(__name__)
 
 
 class TokenConnectionStateClient(Protocol):
@@ -74,7 +73,7 @@ class TokenConnectorDeps:
     cipher: TokenCipher
     state_client: TokenConnectionStateClient
     #: A NO-AUTH client: the token is the request's own header, never the client's.
-    http_client: httpx.AsyncClient
+    http_client: ForgeHTTP | httpx.AsyncClient
     credential_resolver: ForgeCredentialResolver
     #: Which forges this build routes, and the settings that pick the edition at an instance.
     build: ForgeBuild
@@ -129,12 +128,11 @@ class TokenConnector:
 
     async def _verify(self, provider: str, instance: str, req: ConnectWithTokenRequest) -> _Checked:
         try:
-            assert_fetchable(instance, resolver=self._deps.resolver)
-        except OutboundUrlUnresolvedError as exc:
-            raise _status(grpclib.const.Status.UNAVAILABLE, str(exc)) from exc
-        except OutboundUrlRefusedError as exc:
-            raise _status(grpclib.const.Status.INVALID_ARGUMENT, str(exc)) from exc
-        checked = await _ask(self._deps, provider, instance, req)
+            checked = await _ask(self._deps, provider, instance, req)
+        except (OutboundUrlRefusedError, ForgeConnectionError, httpx.HTTPError) as exc:
+            raise connection_rpc_error(
+                exc, operation=f"{provider} token verification", refusal_status=grpclib.Status.INVALID_ARGUMENT,
+            ) from None
         if not checked.identity.account_username:
             raise _status(
                 grpclib.const.Status.INVALID_ARGUMENT,
@@ -151,7 +149,7 @@ class TokenConnector:
                 access_token_enc=self._deps.cipher.encrypt(checked.presented.token),
                 expires_at=Timestamp(seconds=int(expires.timestamp())) if expires else Timestamp(),
                 scopes=list(identity.scopes), account_username=identity.account_username,
-                token_login=checked.presented.login,
+                token_login=checked.presented.login, forge_binding=checked.binding,
             ),
         )
         return response.token
@@ -186,12 +184,12 @@ def _edition_at(deps: TokenConnectorDeps, provider: str, instance: str) -> tuple
         )
     try:
         at = forge.at(deps.build.settings, instance)
-    except RuntimeError as exc:
-        raise _status(grpclib.const.Status.INVALID_ARGUMENT, str(exc)) from exc
+    except ValueError:
+        raise ForgeConnectionError(ForgeFailure.INVALID_ADDRESS) from None
     if at.edition.verify_token is None:
         raise _status(
             grpclib.const.Status.INVALID_ARGUMENT,
-            f"{at.edition.name} at {instance} is not connected with a pasted token",
+            f"{at.edition.name} is not connected with a pasted token",
         )
     return at, at.edition.verify_token
 
@@ -202,6 +200,7 @@ class _Checked:
 
     identity: TokenIdentity
     presented: PresentedToken
+    binding: str
 
 
 def _presented(at: ForgeInstance, req: ConnectWithTokenRequest) -> PresentedToken:
@@ -222,17 +221,22 @@ async def _ask(
 ) -> _Checked:
     at, verify = _edition_at(deps, provider, instance)
     presented = _presented(at, req)
+    check_bases(at)
+    for url in dict.fromkeys((at.instance_url, at.api_base_url)):
+        await resolve_outbound_url(url, resolver=deps.resolver)
+    target = Endpoint(at.api_base_url, "GET", at.edition.verification_paths)
     try:
-        return _Checked(identity=await verify(at, presented, deps.http_client), presented=presented)
+        async with connection_client(deps.http_client, target) as http:
+            identity = await verify(at, presented, http)
+        return _Checked(identity=identity, presented=presented, binding=binding(at, req.user_id))
     except TokenRefusedError as exc:
-        raise _status(grpclib.const.Status.INVALID_ARGUMENT, str(exc)) from exc
-    except httpx.HTTPError as exc:
-        logger.warning("token check at %s failed in transport", instance, exc_info=True)
-        raise _status(
-            grpclib.const.Status.UNAVAILABLE,
-            f"{forge_provider(provider).display_name} at {instance} did not answer "
-            f"({type(exc).__name__}) — the token was not stored",
-        ) from exc
+        status = exc.status_code
+        reason = ForgeFailure.TOKEN_REFUSED
+        if status is not None and status >= 500:
+            reason = ForgeFailure.UNAVAILABLE
+        elif status is not None and status not in {401, 403}:
+            reason = ForgeFailure.PROVIDER_ERROR
+        raise ForgeConnectionError(reason, status_code=status) from None
 
 
 def connection_of(

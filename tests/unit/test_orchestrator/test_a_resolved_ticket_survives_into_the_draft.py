@@ -16,7 +16,9 @@ the ACTIVITY handed the writer, and the writer is where the request is built.
 """
 from __future__ import annotations
 
+import importlib
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -96,9 +98,8 @@ class TestTheIdsReachTheRequest:
 
                 return _Resp()
 
-        # Patched on the SOURCE module: the writer imports these inside the function, so
-        # the name is resolved at call time and there is nothing to patch on the caller.
-        import ai_council_shared.grpc_client as grpc_client
+        # Match the writer's local import even if the package attribute points at an old module.
+        grpc_client = importlib.import_module("ai_council_shared.grpc_client")
 
         monkeypatch.setattr(
             grpc_client, "create_stub", lambda *_a, **_k: (_Stub(), object()),
@@ -111,9 +112,22 @@ class TestTheIdsReachTheRequest:
         return sent
 
     @pytest.mark.asyncio
-    async def test_the_request_carries_the_reference_tags(
+    async def test_the_request_carries_the_reference_tags_with_a_stale_package_attribute(
         self, monkeypatch: pytest.MonkeyPatch,
     ) -> None:
+        package = importlib.import_module("ai_council_shared")
+        grpc_client = importlib.import_module("ai_council_shared.grpc_client")
+
+        def unexpected_stub(*_args: Any, **_kwargs: Any) -> None:
+            pytest.fail("The writer reached create_stub without the request recorder")
+
+        monkeypatch.setattr(grpc_client, "create_stub", unexpected_stub)
+        # Restoring sys.modules after a reimport can leave the package pointing elsewhere.
+        monkeypatch.setattr(
+            package, "grpc_client", SimpleNamespace(create_stub=None, close_channel_safely=None),
+            raising=False,
+        )
+
         sent = self._capture_request(monkeypatch)
         await mod._write_provisional_entry(
             project_id="p-1", title="t", content="c",

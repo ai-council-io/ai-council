@@ -180,6 +180,7 @@ def test_a_directory_nobody_can_see_is_a_404_saying_so(http: TestClient, gateway
     answered = _get(http, name="nobody", remote="")
 
     assert answered.status_code == 404
+    assert answered.json()["code"] == "no_visible_project_match"
     assert "nobody" in answered.text and "visible" in answered.text
 
 
@@ -202,11 +203,14 @@ def test_no_credential_is_a_401_before_the_gateway(http: TestClient, gateway: _G
     assert not gateway.asked
 
 
-@pytest.mark.parametrize("status", [401, 403])
-def test_a_refused_token_keeps_the_gateway_s_status(http: TestClient, gateway: _Gateway, status: int) -> None:
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_a_refused_listing_keeps_the_gateway_s_status(http: TestClient, gateway: _Gateway, status: int) -> None:
     gateway.answer = lambda _r: httpx.Response(status, json={"detail": "no"})
 
-    assert _get(http, name="billing").status_code == status
+    answered = _get(http, name="billing")
+
+    assert answered.status_code == status
+    assert "no_visible_project_match" not in answered.text
 
 
 def test_an_outage_is_a_503(http: TestClient, gateway: _Gateway) -> None:

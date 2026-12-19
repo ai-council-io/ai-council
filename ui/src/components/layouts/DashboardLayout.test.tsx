@@ -26,13 +26,14 @@ let mockLastProjectId: string | null = null
 const mockSetLastProjectId = vi.fn()
 const mockNavigate = vi.fn()
 
-vi.mock('react-router', () => ({
+vi.mock('react-router', async (importOriginal) => ({
+  matchPath: (await importOriginal<typeof import('react-router')>()).matchPath,
   Outlet: () => <div data-testid="outlet">Page content</div>,
   NavLink: ({ children, to }: { children: React.ReactNode; to: string }) => (
     <a href={to} data-testid="nav-link">{children}</a>
   ),
-  Link: ({ children, to }: { children: React.ReactNode; to: string }) => (
-    <a href={to}>{children}</a>
+  Link: ({ children, to, 'aria-current': current }: React.ComponentProps<'a'> & { to: string }) => (
+    <a href={to} aria-current={current}>{children}</a>
   ),
   useLocation: () => ({ pathname: mockPathname, search: mockSearch }),
   useNavigate: () => mockNavigate,
@@ -192,7 +193,7 @@ describe('DashboardLayout', () => {
   // still half-exists.
   it('offers none of the retired pages', () => {
     render(<DashboardLayout />)
-    const hrefs = screen.getAllByTestId('nav-link').map((a) => a.getAttribute('href'))
+    const hrefs = screen.getAllByRole('link').map((a) => a.getAttribute('href'))
     expect(hrefs).not.toContain('/projects/proj-99/dependencies')
     expect(hrefs).not.toContain('/projects/proj-99/expert-review')
     expect(screen.queryByText('C4 Architecture')).not.toBeInTheDocument()
@@ -408,6 +409,8 @@ describe('DashboardLayout', () => {
           label: 'Extension probe',
           icon: Shield,
           permission: ['knowledge', 'view'],
+          beforePath: '/defects',
+          relatedPages: { '/extension-queue': 'Extension queue' },
         },
       ],
     }
@@ -420,11 +423,13 @@ describe('DashboardLayout', () => {
       )
     }
 
-    it("shows the item in the project's navigation, beside the open ones", () => {
+    it("shows the item before its anchor in the project's navigation", () => {
       renderWith(probe)
       const link = screen.getByText('Extension probe').closest('a')
       expect(link?.getAttribute('href')).toBe('/projects/proj-99/extension-probe')
-      expect(screen.getByText('Defects')).toBeInTheDocument()
+      const links = screen.getAllByRole('link').map((item) => item.textContent?.trim())
+      const index = links.indexOf('Extension probe')
+      expect(links.slice(index - 1, index + 2)).toEqual(['Knowledge review', 'Extension probe', 'Defects'])
     })
 
     it('hides the item from a caller without the grant it names', () => {
@@ -439,6 +444,14 @@ describe('DashboardLayout', () => {
       renderWith(probe)
       const trail = screen.getByRole('navigation', { name: 'breadcrumb' })
       expect(trail.textContent).toContain('Extension probe')
+    })
+
+    it('selects the parent item and labels the related page without adding a sidebar link', () => {
+      mockPathname = '/projects/proj-99/extension-queue/record'
+      renderWith(probe)
+      expect(screen.getByRole('link', { name: 'Extension probe' })).toHaveAttribute('aria-current', 'page')
+      expect(screen.getByRole('navigation', { name: 'breadcrumb' })).toHaveTextContent('Extension queue')
+      expect(screen.queryByRole('link', { name: 'Extension queue' })).toBeNull()
     })
   })
 

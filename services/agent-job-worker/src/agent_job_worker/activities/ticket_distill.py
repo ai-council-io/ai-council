@@ -170,10 +170,8 @@ def build_ticket_distill_prompt(
         f"Project id: {project_id}",
         f"Ticketing provider: {provider}",
         "",
-        "MINDSET — a ticket records something about this project, but NOT "
-        "necessarily something that exists yet. It may describe work ALREADY DONE "
-        "(a resolved/closed ticket) or only PLANNED / IN PROGRESS / PROPOSED (an "
-        "open ticket) — or even something REJECTED. Judge which from the ticket's "
+        "MINDSET — distinguish work DONE, PROPOSED or REJECTED. Closing a ticket "
+        "does not prove implementation. Judge the outcome from the ticket's "
         "`status` and its discussion, and when it matters confirm with code-search "
         "whether the change is actually in the code yet. A future reader must never "
         "mistake a proposal for reality. Capture the long-term knowledge a future "
@@ -188,9 +186,8 @@ def build_ticket_distill_prompt(
         "The list at the end is only a WORK QUEUE (id + subject). For EACH ticket:",
         "  1. READ THE FULL TICKET: call mcp__ai-council__get_ticket with "
         f"external_id=<id> and project `{project_id}` — it returns the description, "
-        "`status`, attachments, relations, and the COMPLETE change history "
-        "(journals). Everything you distill comes from THIS, never from the queue "
-        "line, which carries only the id and subject.",
+        "`status`, attachments, relations and journals. Follow next_offset for "
+        "remaining journals. Use the queue's lifecycle verdict with this evidence.",
         "  1b. USE its attachments: if this ticket has staged attachments (listed "
         "under 'Staged attachments' below), READ the ones relevant to understanding "
         "it — the Read tool renders images (a failing DAG grid, a diagram, an error "
@@ -198,12 +195,12 @@ def build_ticket_distill_prompt(
         "into the knowledge; an attachment is often the real content the ticket "
         "text omits, and if it reveals code, code-search it.",
         "  2. Check for an EXISTING entry for THIS ticket — ONE "
-        "mcp__ai-council__list_knowledge filtered by `ticket_id=<id>`. If it "
-        "returns a hit, read it with mcp__ai-council__get_knowledge and UPDATE it "
-        "in place (a re-distill of the same ticket must not duplicate). Do NOT "
-        "survey the whole base and do NOT call brief_me_on per ticket.",
+        "mcp__ai-council__list_knowledge with include_history=true and "
+        f"`tags_all=[\"source={provider}\", \"ticket_id=<id>\"]`. Read hits with "
+        "mcp__ai-council__get_knowledge. UPDATE the primary note in place even "
+        "after a rename. Never create a duplicate or survey the whole base.",
         "  3. Extract the DURABLE knowledge, judging from `status` + the discussion "
-        "whether it describes work DONE or only PROPOSED / in-progress. Leave out "
+        "whether it describes work DONE, REJECTED or PROPOSED. Leave out "
         "transient chatter; keep what stays true after the ticket is closed.",
         "  3b. A ticket that says almost nothing (empty description, no journal) is "
         "NOT evidence the feature is undocumented: before writing that, search the "
@@ -215,12 +212,11 @@ def build_ticket_distill_prompt(
         "       * AUGMENT / REWRITE (update_knowledge on its fqn) when an entry "
         "already covers it but is incomplete or outdated — improve it in place "
         "instead of adding a near-duplicate.",
-        "       * Each ticket keeps its OWN entry — the ticket's record points at it, "
-        "by design. When the store warns that ANOTHER ticket's entry is a likely "
-        "duplicate (two tickets about one feature: a milestone and its tracking "
-        "issue, a change and its revert), keep both, link each to the other with "
-        "[[Ticket #<id>: <subject>]] in both bodies, and move on: merging entries "
-        "is curation's decision, not this run's.",
+        "       * Each ticket keeps its OWN entry. If the store flags another "
+        "ticket's entry as a likely duplicate, keep both. Link each ticket from "
+        "the other entry with Markdown: [Ticket #<id>](<ticket URL>). Use the "
+        "URL from get_ticket, or write the ticket ID as plain text if it has no URL. "
+        "Leave merging entries to curation.",
         "  5. Use for every CREATE/UPDATE:",
         f"       project: {project_id}",
         "       type: note",
@@ -230,15 +226,16 @@ def build_ticket_distill_prompt(
         "disagree the server rewrites the title from the tag and tells you it "
         "did, and this ticket is re-queued rather than recorded",
         f"       tags: include exactly `source={provider}` and `ticket_id=<id>`, "
-        "plus `state=done` when the ticket is resolved/closed (the change exists) "
-        "or `state=proposed` when it is open / in-progress / rejected (not realised "
-        "yet)",
-        "       content: LEAD with the state so the hook never delivers a plan as "
-        "fact — begin with a line like `**Status:** Done (resolved)` or "
-        "`**Status:** Proposed — NOT yet implemented (ticket open)`; then the "
+        "plus exactly one outcome. Replace the old state tag on update. Use "
+        "`state=rejected` for rejected work (including Closed as not planned or "
+        "Closed as duplicate), `state=done` for completed work, "
+        "`state=proposed` for open or in-progress work.",
+        "       content: LEAD with `**Status:**` and the actual tracker status. "
+        "Rewrite stale claims throughout the note, including the opening line. Then give the "
         "distilled summary — what was done OR is proposed / how to test / affected "
         "areas / decisions. Write a proposal AS a proposal, never as existing fact; "
-        "if code-search shows the described code is not there, say so explicitly.",
+        "if code-search shows the described code is not there, say so explicitly. "
+        r"Separate Markdown paragraphs with actual line breaks, never literal \n\n.",
         "       affected_patterns: find the ACTUAL code the ticket touched — use "
         "mcp__ai-council__search_code / mcp__ai-council__grep_code (with "
         f"project `{project_id}`) to locate the specific modules / DAGs / classes "

@@ -14,7 +14,7 @@
 //! 5. the person waived the gate for this session (`/council-without-kb`);
 //! 6. a subagent with no knowledge-base tools is let through, told once per window why;
 //! 7. what the context hook beside this one delivered about the place on this call opens it;
-//! 8. the run of refusals that reached the model is spent (`kb_gate_max_denials`) — fail open;
+//! 8. the window has exhausted a refusal budget (`kb_gate_max_denials`) — fail open;
 //! 9. Council's MCP server is registered in the client at all;
 //!
 //! else the call is refused, the refusal owed until the agent's transcript shows it arrived.
@@ -193,27 +193,37 @@ fn env_or(hook: &Hook, variable: &str, config: impl FnOnce() -> String) -> Strin
     hook.env.get(variable).map_or_else(config, str::to_owned)
 }
 
-/// The agent's state directory (`hook_agent_dir`) and its window (`hook_window_dir`).
-pub(super) fn dirs(call: &Call, place: &Place) -> (Option<PathBuf>, Option<PathBuf>) {
+/// The window of the agent whose transcript the gate read.
+pub(super) fn current_window(call: &Call, place: &Place) -> Option<PathBuf> {
     let (session, agent) = (&call.event.session_id, &call.event.reader.agent_id);
-    let agent_dir = window::agent_dir(&call.root, session, agent);
     let own = window::Transcript {
         path: &place.transcript,
         mark: Some(call.form.compaction),
     };
-    let window = window::window_dir(&call.root, session, agent, own);
-    (agent_dir, window)
+    window::window_dir(&call.root, session, agent, own)
 }
 
 /// The refusal of this call, with its reason.
 pub(super) fn refuse_with(call: &Call, reason: String) {
+    let beside = beside_the_call(call, &reason);
     print(
         call,
         &Reply {
             refusal: Some(reason),
+            context: beside,
             ..Reply::default()
         },
     );
+}
+
+/// The refusal's own words again in `additionalContext`, for an agent whose channel beside a call is
+/// narrow: measured on Codex 0.177.1, a deny inside an `exec` cell loses its reason while
+/// `additionalContext` from the same answer arrives (`knowledge/note/2e07764e…`).
+fn beside_the_call(call: &Call, reason: &str) -> String {
+    match call.hook.channels() {
+        Some(channels) if channels.wide.is_none() => reason.to_owned(),
+        _ => String::new(),
+    }
 }
 
 /// The answer in the agent's own format. The gate is registered before a tool call only, so a

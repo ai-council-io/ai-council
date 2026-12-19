@@ -21,6 +21,17 @@ from typing import Any
 #: breaks on the next one, and the largest project we know is smaller than one we will meet.
 HEADROOM = 10
 
+#: 2026-12-15: `git ls-files -z` in each local project checkout, excluding paths
+#: marked by `is_test_path` and counting by manifest basename. The largest
+#: counts for Cargo/npm/Composer were 11 Cargo.toml (tokio), 11 package.json
+#: (huge-crm) and 6 composer.json (huge-crm).
+L0_MANIFESTS_PER_FORMAT_LARGEST = 11
+
+#: cb8c36dd reproduction, 2026-12-14 on tokio. MCP `find_usages` on
+#: `rust_function/tokio.sync.oneshot.channel` with `limit=200, include_tests=true`
+#: returned 141 CALLS rows, 131 from test code. This is the measured reproduction target.
+TOKIO_ONESHOT_USAGE_ROWS = 141
+
 #: Model keys a host's ``~/.claude/settings.json`` named, at most, on a measured install:
 #: five — ``MODEL_KEYS`` in ``ai_council_shared.host_claude`` (``ANTHROPIC_MODEL``, the three
 #: ``ANTHROPIC_DEFAULT_*`` and ``CLAUDE_CODE_SUBAGENT_MODEL``). Measured 2026-10-19 on the
@@ -356,6 +367,7 @@ __all__ = [
     "TEMPORAL_GRPC_LIMIT",
     "TEMPORAL_GRPC_REFUSAL",
     "TEMPORAL_HISTORY_LIMIT",
+    "TOKIO_ONESHOT_USAGE_ROWS",
     "ProjectScale",
     "TranscriptScale",
     "cyrillic_share",
@@ -685,6 +697,20 @@ REVIEW_COMPARISONS_ON_THE_INSTALLATION = 173
 #:     MATCH (p:ClaimReviewProbe) WITH p.project_id AS pid, count(*) AS n
 #:     RETURN max(n), count(pid), sum(n)                     -> 2 272 (ai_council), 2 projects, 2 607
 REVIEW_PROBES_LARGEST = 2_272
+
+#: One project's accumulated review history and open stock on 2026-12-16 06:50 UTC.
+#: KQ-0.1 (knowledge/note/2c98d7e2cde648b68b8036548bf322fd) read persisted request/probe rows
+#: by project and rebuilt the balance up to the snapshot. The new diagnostics seek a bounded
+#: window and open stock even when these retained histories grow.
+REVIEW_QUEUE_HISTORY_REQUESTS = 43_934
+REVIEW_QUEUE_HISTORY_PROBES = 2_838
+REVIEW_QUEUE_OPEN_REQUESTS = 3_742
+
+#: Obsolete work still carrying waiting_for on the stand, 2026-12-14:
+#: MATCH (r) WHERE (r:ClaimReviewRequest OR r:ClaimReviewProbe)
+#: AND r.status = 'obsolete' AND r.waiting_for IS NOT NULL RETURN labels(r), count(*)
+OBSOLETE_REVIEW_REQUESTS_WITH_WAITING_MARK = 709
+OBSOLETE_REVIEW_PROBES_WITH_WAITING_MARK = 48
 
 #: What a calibration draws its fixtures from (KC-2.36, `claim_review_fixtures`): the base's functions
 #: with a signature, and its classes declaring three methods or more — a sample of each is read, never

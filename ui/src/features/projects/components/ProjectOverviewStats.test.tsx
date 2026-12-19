@@ -215,7 +215,7 @@ describe('ProjectOverviewStats', () => {
     expect(screen.getByText('0%')).toBeInTheDocument()  // security
   })
 
-  it('shows all four ISO dimension labels', () => {
+  it('labels the structure percentage as packages outside DSM cyclic groups', () => {
     mockHealthScore.mockReturnValue({
       data: nativeHealth(8.0, 'green', {
           maintainability: 0.9,
@@ -228,9 +228,12 @@ describe('ProjectOverviewStats', () => {
 
     render(<ProjectOverviewStats projectId="proj-1" onStartAnalysis={vi.fn()} />)
 
-    for (const label of ['Maintainability', 'Reliability', 'Security', 'Structure']) {
+    for (const label of ['Maintainability', 'Reliability', 'Security']) {
       expect(screen.getByText(label)).toBeInTheDocument()
     }
+    const structure = screen.getByTestId('health-dimension-structure')
+    expect(structure).toHaveTextContent('Packages outside DSM cyclic groups')
+    expect(structure).toHaveTextContent('100%')
   })
 
   it('still renders key stats alongside health score', () => {

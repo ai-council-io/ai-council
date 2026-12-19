@@ -22,7 +22,11 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
 import httpx
+from ai_council_shared.forge_errors import ForgeFailure
 from ai_council_shared.forge_providers import forge_provider
+
+from forge_service.connection_diagnostics import ForgeConnectionError, connection_reason, private_forge_request
+from forge_service.forge_http import Endpoint, ForgeHTTP, connection_client
 
 
 class ClientAuth(StrEnum):
@@ -49,9 +53,6 @@ class OAuthDialect:
     scope: str
     #: ``""`` when the forge offers no revocation endpoint.
     revoke_path: str = ""
-    #: Where the person finds the application's current secret when the token endpoint
-    #: refuses the client (``invalid_client``) — said in the forge's own menu words.
-    client_refused_hint: str = ""
 
     @property
     def display_name(self) -> str:
@@ -74,10 +75,11 @@ class AppCredentials:
     client_id: str
     client_secret: str
     instance_url: str
+    revision: str = ""
 
 
 async def post_token_request(
-    http: httpx.AsyncClient,
+    http: ForgeHTTP | httpx.AsyncClient,
     dialect: OAuthDialect,
     app: AppCredentials,
     form: dict[str, str],
@@ -88,12 +90,18 @@ async def post_token_request(
     gives for Data Center; whether it also accepts them in the body was not measured.
     """
     url = dialect.token_url(app.instance_url)
-    pair = {"client_id": app.client_id, "client_secret": app.client_secret}
-    if dialect.client_auth is ClientAuth.FORM:
-        return await http.post(url, data={**form, **pair})
-    if dialect.client_auth is ClientAuth.BASIC:
-        return await http.post(url, data=dict(form), auth=(app.client_id, app.client_secret))
-    return await http.post(url, params={**pair, **form})
+    target = Endpoint(app.instance_url, "POST", (dialect.token_path,))
+    try:
+        with private_forge_request():
+            async with connection_client(http, target) as client:
+                pair = {"client_id": app.client_id, "client_secret": app.client_secret}
+                if dialect.client_auth is ClientAuth.FORM:
+                    return await client.post(url, data={**form, **pair})
+                if dialect.client_auth is ClientAuth.BASIC:
+                    return await client.post(url, data=dict(form), auth=(app.client_id, app.client_secret))
+                return await client.post(url, params={**pair, **form})
+    except httpx.HTTPError as error:
+        raise ForgeConnectionError(connection_reason(error)) from None
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +114,14 @@ class TokenExchange:
     scopes: list[str]
 
 
+def token_exchange(response: httpx.Response) -> TokenExchange:
+    try:
+        payload: object = response.json()
+    except ValueError:
+        raise ForgeConnectionError(ForgeFailure.TOKEN_RESPONSE, status_code=response.status_code) from None
+    return parse_token_response(payload)
+
+
 def parse_token_response(payload: object) -> TokenExchange:
     """Validate and extract the fields of an OAuth token response.
 
@@ -113,21 +129,20 @@ def parse_token_response(payload: object) -> TokenExchange:
     arrive as one space-separated string — GitLab's ``scope``, Bitbucket's ``scope`` (it
     was ``scopes`` before 2026-05) — and a comma is read as a separator too.
     """
-    if not isinstance(payload, dict):
-        msg = f"malformed token response (not a dict): {payload!r}"
-        raise RuntimeError(msg)
     try:
-        access = str(payload["access_token"])
-        refresh = str(payload["refresh_token"])
-        expires_in = int(payload["expires_in"])
-    except (KeyError, TypeError, ValueError) as exc:
-        msg = f"malformed token response: {payload!r}"
-        raise RuntimeError(msg) from exc
+        if not isinstance(payload, dict):
+            raise TypeError
+        access, refresh = payload["access_token"], payload["refresh_token"]
+        if not isinstance(access, str) or not access or not isinstance(refresh, str) or not refresh:
+            raise TypeError
+        expires_at = datetime.now(UTC) + timedelta(seconds=int(payload["expires_in"]))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        raise ForgeConnectionError(ForgeFailure.TOKEN_RESPONSE) from None
     scope_raw = str(payload.get("scope") or payload.get("scopes") or "")
     return TokenExchange(
         access_token=access,
         refresh_token=refresh,
-        expires_at=datetime.now(UTC) + timedelta(seconds=expires_in),
+        expires_at=expires_at,
         scopes=[s for s in scope_raw.replace(",", " ").split(" ") if s],
     )
 

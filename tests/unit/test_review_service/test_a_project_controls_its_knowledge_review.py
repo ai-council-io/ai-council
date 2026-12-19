@@ -84,8 +84,8 @@ class _Queues:
         )
         self.fails = fails
 
-    async def of(self, project_id: str) -> KnowledgeQueue:
-        del project_id
+    async def of(self, project_id: str, *, include_diagnostics: bool = False) -> KnowledgeQueue:
+        del project_id, include_diagnostics
         if self.fails is not None:
             raise self.fails
         return self.queue
@@ -332,6 +332,6 @@ class TestTheQueueIsReadOffGraphService:
         carried = {
             "waiting", "probes_waiting", "taken_today", "probes_today", "requested",
             "read_waiting", "read_window_days", "waiting_code", "waiting_pairs", "taken_today_code",
-            "taken_today_pairs",
+            "taken_today_pairs", "diagnostics",
         }
         assert set(KnowledgeReviewQueue.__dataclass_fields__) - carried == {"paused_at"}

@@ -32,7 +32,10 @@ __all__ = [
 #: guessing which one an author meant is exactly what this module refuses to do.
 _URL = re.compile(r"\b[a-z][a-z0-9+.-]*://\S+")
 
-_DOTTED_PATH = re.compile(r"\b([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*){1,})\b")
+_DOTTED_PATH = re.compile(
+    r"((?<![\w.-])[\w][\w.-]*\.(?i:md|rst)(?![\w-]|\.\w)"
+    r"|\b[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)+\b)",
+)
 
 
 def _is_abbreviation(dotted: str) -> bool:
@@ -62,10 +65,7 @@ MAX_INFERRED_PATTERNS = 10
 def infer_patterns_from_text(title: str, content: str) -> list[str]:
     """Anchors this text probably refers to, best effort, possibly empty.
 
-    Deliberately conservative in shape rather than in count: it proposes only things that look
-    like identifiers a reader would recognise — dotted module paths and suffixed class names —
-    and never tries to infer intent from prose. A wrong guess costs the author one edit; a
-    guess drawn from prose would cost them trust in the whole field.
+    Recognises dotted module paths, documentation filenames and suffixed class names.
 
     What it does NOT tell apart: a dotted run of real words from a module path. "config.yaml"
     and "graph_service.domain" look the same to it, so a file name in prose still becomes an

@@ -19,6 +19,8 @@ import pytest
 from ai_council_proto.ai_council.graph.v1 import DomainJsonResponse
 from api_gateway.routes.knowledge import router as knowledge_router
 from fastapi import FastAPI, Request
+from graph_service import knowledge_write_rpcs
+from graph_service.domain.anchors import BranchAnchor
 
 from tests.unit.api_gateway.authz_stubs import stub_permissions
 
@@ -114,3 +116,29 @@ async def test_a_caller_without_a_line_reaches_graph_service_with_an_empty_one(
     assert response.status_code < 300, response.text
     sent = graph.sent[rpc]
     assert (sent.branch, sent.repo_id, sent.base) == ("", "", "")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("task_id", ["task-77", ""], ids=["task-stand", "ordinary-branch"])
+async def test_create_binds_pending_anchors_to_the_writers_stand(
+    monkeypatch: pytest.MonkeyPatch, task_id: str,
+) -> None:
+    graph = _Graph()
+    async with _client(_app(graph, monkeypatch)) as client:
+        response = await client.post(
+            _BASE, params={**_LINE, "task_id": task_id},
+            json={"title": "t", "content": "c", "anchors": [{"repo_id": _REPO, "branch": "feat/x"}]},
+        )
+    assert response.status_code == 201, response.text
+
+    create = AsyncMock(return_value={"fqn": _FQN})
+    monkeypatch.setattr(knowledge_write_rpcs.knowledge_entries, "create_knowledge", create)
+    servicer = knowledge_write_rpcs.KnowledgeWriteRpcs()
+    monkeypatch.setattr(servicer, "_repo", AsyncMock(), raising=False)
+    monkeypatch.setattr(servicer, "_validator", MagicMock(), raising=False)
+    monkeypatch.setattr(servicer, "_audit", AsyncMock(), raising=False)
+    monkeypatch.setattr(servicer, "_apoc_export", AsyncMock(), raising=False)
+    await servicer.create_knowledge(graph.sent["create_knowledge"])
+
+    assert create.await_args is not None
+    assert create.await_args.kwargs["anchors"] == [BranchAnchor(_REPO, "feat/x", task_id=task_id)]

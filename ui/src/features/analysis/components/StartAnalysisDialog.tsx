@@ -153,7 +153,7 @@ export function StartAnalysisDialog({ projectId, open, onOpenChange }: StartAnal
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md" restoreOpenerFocus>
         <DialogHeader>
           <DialogTitle>Start Analysis</DialogTitle>
           <DialogDescription>Select analysis layers to run.</DialogDescription>
@@ -161,7 +161,7 @@ export function StartAnalysisDialog({ projectId, open, onOpenChange }: StartAnal
 
         <div className="space-y-4">
           {/* Presets */}
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {presets.map((preset) => (
               <Button
                 key={preset.label}

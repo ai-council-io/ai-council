@@ -279,6 +279,7 @@ export type CopySelection = ReturnType<typeof useCopySelection>
 /** Everything the page's parts read, assembled once by KnowledgePage. */
 export interface KnowledgePageModel {
   projectId: string | undefined
+  canEdit: boolean
   selectedFqn: string | null
   filters: KnowledgeFilters
   query: string

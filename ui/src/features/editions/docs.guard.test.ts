@@ -1,8 +1,8 @@
 /**
  * Guard: the README and the setup guide say what Enterprise adds exactly as the catalog does (OC-10.4).
  *
- * The catalog is the one list of paid features. The README's "Community and Enterprise" section lists
- * every feature with its sentence, the site and the trial; the setup guide carries, for each place the
+ * The catalog is the one list of paid features. The README's "Community and Enterprise" table shows
+ * each paid feature with its sentence and availability. The setup guide carries, for each place the
  * catalog names, the same line the UI shows there. Both are derived from the catalog here, so a feature
  * added, renamed or moved in the catalog turns this red until the documents follow.
  *
@@ -41,12 +41,21 @@ function readmeProblems(readme: string, features: readonly EnterpriseFeature[]):
   const lines = section(readme, SECTION)
   if (lines === null) return [`no "## ${SECTION}" section`]
   const problems: string[] = []
-  const listed = lines.filter((line) => line.startsWith('- '))
-  const expected = features.map((feature) => `- **${feature.name}** — ${feature.summary}`)
-  if (listed.join('\n') !== expected.join('\n')) {
-    problems.push(`the list differs from the catalog:\n${listed.join('\n')}\nexpected:\n${expected.join('\n')}`)
-  }
   const text = lines.join('\n')
+  const rows = lines.filter((line) => line.startsWith('|'))
+  const names = rows.slice(2).map((row) => row.split('**')[1] ?? row.split('|')[1])
+  if (new Set(names).size !== names.length) problems.push('list each capability only once')
+  const shared = rows.slice(2).filter((row) => row.endsWith('| ✅ | ✅ |'))
+  const expected = [
+    '| Capability | Community | Enterprise |',
+    '| --- | :---: | :---: |',
+    ...shared,
+    ...features.map((feature) => `| **${feature.name}** — ${feature.summary} | ❌ | ✅ |`),
+  ].join('\n')
+  if (rows.join('\n') !== expected || !text.includes(expected)) {
+    problems.push(`the comparison table differs from the catalog. Expected:\n${expected}`)
+  }
+  if (lines.some((line) => line.startsWith('- **'))) problems.push('keep feature descriptions in the table')
   if (!text.includes(EDITIONS_URL)) problems.push(`no link to ${EDITIONS_URL}`)
   if (!text.includes(`${TRIAL_DAYS}-day trial`)) problems.push(`no "${TRIAL_DAYS}-day trial"`)
   return problems
@@ -100,21 +109,24 @@ describe('the README and the setup guide follow the editions catalog', () => {
 
 describe('the judges name a broken document', () => {
   const features = ENTERPRISE_FEATURES.slice(0, 2)
-  const bullets = features.map((feature) => `- **${feature.name}** — ${feature.summary}`)
-  const readmeWith = (list: readonly string[]) =>
+  const rows = features.map((feature) => `| **${feature.name}** — ${feature.summary} | ❌ | ✅ |`)
+  const readmeWith = (tableRows: readonly string[]) =>
     [
       '# AI Council',
       '',
       `## ${SECTION}`,
       '',
-      ...list,
+      '| Capability | Community | Enterprise |',
+      '| --- | :---: | :---: |',
+      '| Code graph | ✅ | ✅ |',
+      ...tableRows,
       '',
       `Request a ${TRIAL_DAYS}-day trial at ${EDITIONS_URL}.`,
       '',
       '## Contributing',
       `- **Extra** — after the section, not in it`,
     ].join('\n')
-  const good = readmeWith(bullets)
+  const good = readmeWith(rows)
 
   it('passes the README that says what the catalog says', () => {
     expect(readmeProblems(good, features)).toEqual([])
@@ -122,9 +134,18 @@ describe('the judges name a broken document', () => {
 
   it.each([
     ['the section is missing', good.replace(`## ${SECTION}`, '## Editions')],
-    ['a feature is missing', good.replace(`- **${features[1].name}**`, '* nothing')],
-    ['a feature the catalog lacks', good.replace('\nRequest', '- **Extra** — more\nRequest')],
-    ['the order differs', readmeWith([...bullets].reverse())],
+    ['a feature is missing', readmeWith(rows.slice(1))],
+    ['a feature the catalog lacks', readmeWith([...rows, '| **Extra** — More. | ❌ | ✅ |'])],
+    ['a feature appears twice', readmeWith([...rows, rows[0]])],
+    ['a feature has conflicting marks', readmeWith([rows[0].replace('❌', '✅'), ...rows])],
+    ['the order differs', readmeWith([...rows].reverse())],
+    ['the editions are swapped', good.replace('Community | Enterprise', 'Enterprise | Community')],
+    ['a paid feature is marked as shared', good.replace('❌', '✅')],
+    ['a paid feature is missing from Enterprise', good.replace('❌ | ✅', '❌ | ❌')],
+    [
+      'the list repeats the table',
+      good.replace('Request', `- **${features[0].name}** — ${features[0].summary}\n\nRequest`),
+    ],
     ['a sentence differs', good.replace(features[0].summary, 'Something else.')],
     ['another site', good.replace(EDITIONS_URL, 'https://example.com/')],
     ['another trial', good.replace(`${TRIAL_DAYS}-day`, '30-day')],

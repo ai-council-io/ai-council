@@ -27,19 +27,21 @@ const NO_FORGE_CARDS: ForgeCard[] = []
 
 // OAuth callback failure codes redirect to /settings/forges?forge_error=<code>.
 // Map each to a friendly, actionable line.
-function forgeErrorMessage(code: string): string {
-  switch (code) {
-    case 'state_invalid':
-      return 'That sign-in link expired or was already used. Start the connection again.'
-    case 'missing_params':
-      return "The forge sign-in didn't return the expected response. Try again."
-    case 'provider_unavailable':
-      return 'The forge is unreachable right now. Try again shortly.'
-    case 'provider_error':
-    default:
-      return 'Connecting to the forge failed. Try again.'
-  }
-}
+const FORGE_ERROR_MESSAGES = new Map([
+  ['state_invalid', 'That sign-in link expired or was already used. Start the connection again.'],
+  ['missing_params', "The forge sign-in didn't return the expected response. Try again."],
+  ['forge_internal_address', 'Edit the forge address below. For a trusted internal forge, ask your administrator to check AI_COUNCIL_OUTBOUND_ALLOWED_INTERNAL.'],
+  ['forge_metadata_address', 'Cloud metadata endpoints cannot be used. Edit the forge address below.'],
+  ['forge_invalid_address', 'The forge web or API address was refused. Check the address in the connection settings below.'],
+  ['forge_dns_temporary', 'The DNS resolver could not answer. Wait a moment, then start the connection again.'],
+  ['forge_dns_name', 'The forge name could not be resolved. Check the saved address and DNS.'],
+  ['forge_proxy', 'The forge proxy could not establish a connection. Ask your administrator to check its configuration.'],
+  ['forge_tls', "The forge TLS connection failed. Ask your administrator to check the certificate and the server's trust settings."],
+  ['forge_reauth_required', 'This authorization is no longer valid. Reconnect your forge account.'],
+  ['forge_oauth_client', 'Check the OAuth application credentials below and connect again.'],
+  ['forge_token_response', 'The forge returned an invalid OAuth token response. Check the OAuth application below.'],
+  ['provider_unavailable', 'The forge is unreachable right now. Start the connection again shortly.'],
+])
 
 // --------------------------------------------------------------------------- #
 // GitHub row (installations)                                                  #
@@ -199,7 +201,7 @@ function useForgeErrorToast() {
   const forgeError = searchParams.get('forge_error')
   useEffect(() => {
     if (!forgeError) return
-    toast.error(forgeErrorMessage(forgeError))
+    toast.error(FORGE_ERROR_MESSAGES.get(forgeError) ?? 'Connecting to the forge failed. Try again.')
     const next = new URLSearchParams(searchParams)
     next.delete('forge_error')
     setSearchParams(next, { replace: true })

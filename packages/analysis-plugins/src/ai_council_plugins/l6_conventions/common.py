@@ -2,10 +2,7 @@
 
 What it does NOT do:
 
-* judge one language by another's syntax. Until 2026-09-23 every language was read as Python — a
-  parameter counted as typed only when it held `:`, a return only after `->`, a function's source
-  found by NAME and its line by `def`/`function` — so Keycloak's Java, typed and documented
-  throughout, measured 0.247 type coverage and 0.02 docstrings;
+* resolve inherited documentation. Java coverage counts explicit Javadoc on each declaration;
 * report a zero for something it could not measure. JavaScript cannot state a type, so its type
   coverage is `None` ("not measured"); a private entity is not asked to be documented, so it is
   `None` there too; an aggregate over nothing measurable is `None`, not 0.0;
@@ -32,6 +29,7 @@ from __future__ import annotations
 import ast
 import re
 from collections.abc import Callable, Iterable, Iterator
+from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -42,6 +40,7 @@ from ai_council_plugins.context import (
     language_metadata_views,
 )
 from ai_council_plugins.hookspecs import hookimpl
+from ai_council_plugins.l3_metrics.java import NO_JAVADOC, javadoc_offsets_by_line
 
 if TYPE_CHECKING:
     from ai_council_plugins.context import AnalysisContext
@@ -490,10 +489,7 @@ def detect_docstring_format(docstring: str) -> str:
     return "plain"
 
 
-#: Where each language keeps a declaration's documentation: `body` — the first statement inside
-#: it (a Python docstring, read through Python's own parser); `above` — a doc comment right before
-#: it (`/** … */`, `/*! … */`, `///`, `//!`). Looking for a docstring inside a Java method is how
-#: Javadoc read as absent.
+#: Java uses the comment token attached to the declaration, including inline Javadoc.
 DOC_POSITIONS: dict[str, str] = {
     Language.PYTHON.value: "body",
     Language.PHP.value: "above",
@@ -502,14 +498,17 @@ DOC_POSITIONS: dict[str, str] = {
     Language.CSHARP.value: "above",
     Language.CPP.value: "above",
     Language.C.value: "above",
-    Language.JAVA.value: "above",
+    Language.JAVA.value: "javadoc",
     Language.KOTLIN.value: "above",
     Language.RUST.value: "above",
 }
 
 
+_MARKDOWN_JAVADOC = re.compile(rb"///[^\n]*(?:\n[ \t]*///(?!/)[^\n]*)*")
+
+
 class SourceFile:
-    """One file's text, split once; its Python docstrings parsed once, on the first ask."""
+    """Source and its lazy documentation lookups, kept for one file at a time."""
 
     def __init__(self, text: str) -> None:
         self._text = text
@@ -517,7 +516,9 @@ class SourceFile:
         self._docstrings: dict[int, str | None] | None = None
         self._parse_failed = False
 
-    def documentation(self, start_line: int, language: str) -> tuple[bool, str] | None:
+    def documentation(
+        self, start_line: int, language: str, *, javadoc_start_byte: int | None = None,
+    ) -> tuple[bool, str] | None:
         """Whether the declaration on 1-based `start_line` is documented, and in what format.
 
         `None` when the question cannot be answered here — the line holds no declaration the
@@ -535,9 +536,39 @@ class SourceFile:
                 return None
             doc = docstrings[start_line]
             doc = doc if doc and doc.strip() else None
+        elif position == "javadoc":
+            return self._javadoc(start_line, javadoc_start_byte)
         else:
             doc = _doc_comment_above(self.lines, start_line)
         return (True, detect_docstring_format(doc)) if doc is not None else (False, "none")
+
+    @cached_property
+    def _utf8(self) -> bytes:
+        return self._text.encode("utf-8")
+
+    @cached_property
+    def _javadoc_offsets(self) -> dict[int, int | None]:
+        """Only line-only callers need a parse. L3 already supplies the exact offset."""
+        return javadoc_offsets_by_line(self._utf8)
+
+    def _javadoc(self, line: int, start: int | None) -> tuple[bool, str] | None:
+        """A missing delimiter at L3's offset means the source no longer matches the parse."""
+        if start is None:
+            start = self._javadoc_offsets.get(line)
+        if start == NO_JAVADOC:
+            return False, "none"
+        if start is None or start < 0:
+            return None
+        if self._utf8.startswith(b"/**", start):
+            end = self._utf8.find(b"*/", start + 2)
+            if end < 0:
+                return None
+            doc = self._utf8[start:end + 2]
+        elif match := _MARKDOWN_JAVADOC.match(self._utf8, start):
+            doc = match.group()
+        else:
+            return None
+        return True, detect_docstring_format(doc.decode("utf-8"))
 
     def _python_docstrings(self) -> dict[int, str | None] | None:
         """`def`/`class` line → its docstring, by Python's own parser.
@@ -562,13 +593,8 @@ class SourceFile:
 def _doc_comment_above(lines: list[str], start_line: int) -> str | None:
     """The doc comment directly above the declaration on 1-based `start_line`, or None.
 
-    Relies on L3's contract that `start_line` is the first line of the declaration's syntax, its
-    annotations, decorators, attributes and `template <…>` head included — held for every language
-    documented ABOVE its declarations by the fixtures of
-    `test_l6_measures_each_language_by_its_own_grammar.py`. So only blank lines are skipped, as the
-    languages' own tools skip them. A plain `/* … */` or `//` comment is not documentation to any
-    of those tools (Javadoc, KDoc, JSDoc, PHPDoc, Doxygen, C# XML docs), and neither is a comment
-    trailing code on its own line.
+    L3's `start_line` includes annotations, decorators, attributes and `template <…>` heads.
+    The line scanner skips only blank lines and excludes comments trailing code.
     """
     i = start_line - 2
     while i >= 0 and not lines[i].strip():
@@ -642,7 +668,8 @@ class ConventionPlugin:
 
         # A per-file run sees ONE file: an aggregate it wrote would replace the project's numbers
         # with that file's on every save (invariant 1, `knowledge/decision/e147e8af…`).
-        if context.affected_scope is None:
+        project_rollup = context.affected_scope is None
+        if project_rollup:
             nodes.extend(_aggregate_packages(context, l1, class_stats, func_stats))
 
         return AnalysisResult(
@@ -651,6 +678,7 @@ class ConventionPlugin:
             nodes=nodes,
             metadata={
                 **_convention_totals(class_stats, func_stats),
+                "project_rollup": project_rollup,
                 "class_count": len(class_stats),
                 "function_count": len(func_stats),
             },
@@ -690,10 +718,7 @@ def _documentation_by_node(
 ) -> dict[int, tuple[bool | None, str | None]]:
     """`(documented, format)` per entity, reading each file ONCE and holding one file at a time.
 
-    Every entity is looked up by its own `file_path` and `start_line` — written by every L3
-    plugin. That replaced a lookup by entity NAME through an index of
-    `class|interface|trait|function|enum` keywords, which found no Java or C# method at all and,
-    for the first of several same-named classes, whichever file happened to be indexed first.
+    Java declarations can share a line, so L3 also supplies each one's Javadoc offset.
 
     `(None, None)` means the question does not apply or cannot be answered: a private entity is
     not asked to be documented, and an unreadable file cannot say "no".
@@ -712,7 +737,7 @@ def _documentation_by_node(
         for node in group:
             start = node.properties.get("start_line")
             found = (
-                source.documentation(start, lang)
+                source.documentation(start, lang, javadoc_start_byte=node.properties.get("javadoc_start_byte"))
                 if source is not None and isinstance(start, int) and start >= 1 else None
             )
             answers[id(node)] = found if found is not None else (None, None)

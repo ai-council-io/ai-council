@@ -132,11 +132,10 @@ export function RunReviewControl({
   const run = useLineRun(projectId, {
     autoRemedy: autoRemedy && mayAnalyse === true,
     going: activity?.run_id ?? '',
-    // The run a person's request started — read so the panel says how it ended (ADR-184).
     started:
-      activity?.request && REQUEST_SHOWN[activity.request.state] === 'started'
-        ? activity.request.run_id
-        : '',
+      activity?.incomplete_run_id ??
+      (activity?.request && REQUEST_SHOWN[activity.request.state] === 'started'
+        ? activity.request.run_id : ''),
   })
   // A request waiting for the line's analysis IS the review asked for, whoever asked: the line
   // has one, and the automatic review starts it by itself (ADR-184). A second press would only
@@ -615,8 +614,6 @@ function RunStatus({
         <p className="text-sm text-muted-foreground">
           Nothing proved the review failed — it stopped waiting for an answer,
           and the work may still be finishing where this page cannot see it.
-          Starting another review reuses this run's id, so work already in
-          flight is not paid for twice.
         </p>
       </>
     )

@@ -1,44 +1,35 @@
-//! Steps 8 and 9 of `super::kb_gate`, then the refusal: the denial budget — the backstop against
-//! a session wedged by a gate it cannot satisfy — counted only for refusals the agent's own
-//! transcript shows the MODEL received (`crate::refusal`); the MCP registration; and the refusal,
-//! owed until that transcript says it arrived.
-//!
-//! The budget counts CONSECUTIVE refusals: `kb-marker` clears it when the agent complies, and so
-//! does an answer the context hook delivered. With no verdict after `AI_COUNCIL_OWED_UNKNOWN_MAX`
-//! calls a refusal is counted anyway — the opposite of the delivery hook's choice, deliberately: a
-//! gate that cannot read its own witness and so never gives up would refuse every call for ever.
-//!
-//! What it does not do: see a dead MCP server — a registration is all it can check, and the budget
-//! is what runs out when the tools do not answer.
+//! The KB gate's per-window refusal budget and the reply it emits while that budget lasts.
+//! A missing receipt has its own bounded fallback for clients that cannot report refusals.
+//! Neither counter measures MCP availability.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::kb_gate::{dirs, Call, PHRASE};
+use super::kb_gate::{current_window, Call, PHRASE};
 use super::kb_gate_open::Delivery;
 use super::kb_gate_place::{marker, or_window, Place};
 use super::kb_gate_text::{self, Said};
 use crate::mcp_registration;
 use crate::project::Project;
-use crate::refusal::{self, Debtor, Verdict};
+use crate::refusal::{self, Verdict};
 
 pub(super) fn refuse(call: &Call, project: &Project, place: &Place, delivery: &Delivery) {
-    let (agent_dir, window) = dirs(call, place);
-    let budget_file = agent_dir
-        .as_ref()
-        .map(|d| d.join(format!("kb-denials-{}", project.id)));
-    let Some(mut denials) = unspent(call, place, budget_file.as_deref()) else {
+    let window = current_window(call, place);
+    let state = window.as_deref().map(|w| state_dir(w, &project.id));
+    if state.as_deref().is_some_and(|dir| spent(call, place, dir)) {
         return;
-    };
+    }
     let Some(endpoint) = registered(call) else {
         return;
     };
-    owe(call, budget_file.as_deref(), &mut denials);
-    let pending_left = leave_pending(call, project, place, agent_dir.as_deref());
+    if let Some(dir) = &state {
+        owe(call, dir);
+    }
+    let pending_left = leave_pending(call, project, place, window.as_deref());
     let session = !call.event.session_id.is_empty();
     let window_marked = session && window.is_some_and(|w| marker(&w, &project.id, "").is_file());
-    let max = call.config.value("kb_gate_max_denials", "3");
-    log_deny(call, place, denials, &max);
+    log_deny(call, place);
     let api = api(call);
     let said = Said {
         place,
@@ -76,76 +67,105 @@ fn print_refusal(call: &Call, said: &Said) {
     super::kb_gate::refuse_with(call, reason);
 }
 
-/// The denials so far, settled; `None` when they spent the budget and the gate gives up.
-fn unspent(call: &Call, place: &Place, budget_file: Option<&Path>) -> Option<u64> {
-    let max = call.config.value("kb_gate_max_denials", "3");
-    let mut denials = budget_file.map_or(0, read_count);
-    settle(call, place, budget_file, &mut denials, &max);
-    if max.trim().parse::<u64>().is_ok_and(|max| denials >= max) {
-        call.log.step(&format!(
-            "GIVING UP after {denials} denials — KB tools look unreachable; failing open"
-        ));
-        return None;
-    }
-    Some(denials)
+fn state_dir(window: &Path, project: &str) -> PathBuf {
+    window.join(format!("kb-denials-{project}"))
 }
 
-/// The settle loop: each owed refusal judged by the agent's own transcript.
-fn settle(call: &Call, place: &Place, budget_file: Option<&Path>, denials: &mut u64, max: &str) {
+/// Retire the entire run, including receipts that have yet to settle.
+pub(super) fn reset(window: &Path, project: &str) {
+    let dir = state_dir(window, project);
+    let retired = dir.with_extension(unique_name());
+    if fs::rename(&dir, &retired).is_ok() {
+        let _ = fs::remove_dir_all(retired);
+    }
+}
+
+fn unique_name() -> String {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    format!("{}-{}", std::process::id(), now.as_nanos())
+}
+
+fn spent(call: &Call, place: &Place, dir: &Path) -> bool {
+    settle(call, place, dir);
+    let Ok(max) = call
+        .config
+        .value("kb_gate_max_denials", "3")
+        .trim()
+        .parse::<usize>()
+    else {
+        return false;
+    };
+    for kind in ["confirmed", "unconfirmed"] {
+        let count = refusals(&dir.join(kind)).count();
+        if count >= max {
+            call.log.step(&format!(
+                "GIVING UP after {count} {kind} refusals in this window — failing open"
+            ));
+            return true;
+        }
+    }
+    false
+}
+
+fn refusals(dir: &Path) -> impl Iterator<Item = fs::DirEntry> {
+    fs::read_dir(dir).into_iter().flatten().flatten()
+}
+
+/// Each receipt is moved at most once, even if parallel hooks see the same verdict.
+fn settle(call: &Call, place: &Place, dir: &Path) {
     let unknown_max: Option<u32> = call
         .hook
         .env
         .get("AI_COUNCIL_OWED_UNKNOWN_MAX")
         .map_or(Some(2), |v| v.trim().parse().ok());
-    for owed in debtor(call).owed() {
-        let name = owed
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let (verdict, unknowns) = refusal::verdict(&owed, &place.transcript, Some(call.form));
-        let line = match verdict {
-            Verdict::Arrived => Some(count(budget_file, denials, &format!("refusal {name} reached the model — denial {}/{max}", *denials + 1))),
-            Verdict::Lost => Some(format!("refusal {name} never reached the model — not counted (another hook's refusal won that call)")),
-            Verdict::Unknown if unknown_max.is_some_and(|m| unknowns >= m) => Some(count(budget_file, denials, &format!(
-                "refusal {name} unconfirmed after {unknowns} calls — counted, so a client that records nothing cannot wedge this session"
-            ))),
-            Verdict::Unknown => None,
+    for entry in refusals(&dir.join("owed")) {
+        let owed = entry.path();
+        let kind = match refusal::verdict(&owed, &place.transcript, Some(call.form)) {
+            (Verdict::Arrived, _) => "confirmed",
+            (Verdict::Unknown, count) if unknown_max.is_some_and(|max| count >= max) => {
+                "unconfirmed"
+            }
+            (Verdict::Lost, _) => {
+                let _ = fs::remove_dir_all(&owed);
+                continue;
+            }
+            (Verdict::Unknown, _) => continue,
         };
-        if let Some(line) = line {
-            call.log.step(&line);
-            let _ = fs::remove_dir_all(&owed);
+        let bucket = dir.join(kind);
+        let _ = fs::create_dir(&bucket);
+        if fs::rename(&owed, bucket.join(entry.file_name())).is_ok() {
+            call.log.step(&format!(
+                "KB gate refusal {}: {kind}",
+                entry.file_name().to_string_lossy()
+            ));
         }
     }
 }
 
-/// One more denial, written down; the line to log about it.
-fn count(budget_file: Option<&Path>, denials: &mut u64, line: &str) -> String {
-    *denials += 1;
-    if let Some(file) = budget_file {
-        let _ = fs::write(file, denials.to_string());
-    }
-    line.to_owned()
-}
-
-/// OWED, not counted: the budget moves once the transcript says the refusal arrived. A call with no
-/// `tool_use_id` cannot be asked about afterwards, so it is counted now, as before.
-fn owe(call: &Call, budget_file: Option<&Path>, denials: &mut u64) {
-    if debtor(call)
-        .owe(&call.event.reader.call_id, PHRASE)
-        .is_none()
+fn owe(call: &Call, dir: &Path) {
+    let id = &call.event.reader.call_id;
+    if crate::window::is_plain_name(id)
+        && ["confirmed", "unconfirmed"]
+            .iter()
+            .any(|kind| dir.join(kind).join(id).exists())
     {
-        count(budget_file, denials, "");
+        return;
+    }
+    if refusal::owe_in(&dir.join("owed"), id, PHRASE).is_none() {
+        let _ = fs::create_dir_all(dir.join("unconfirmed").join(unique_name()));
         call.log
-            .step("no tool_use_id — this refusal cannot be confirmed; counted now, as before");
+            .step("KB gate refusal could not be recorded for a receipt");
     }
 }
 
 /// The territory left behind, so the knowledge call that answers this refusal opens it.
-fn leave_pending(call: &Call, project: &Project, place: &Place, agent_dir: Option<&Path>) -> bool {
+fn leave_pending(call: &Call, project: &Project, place: &Place, window: Option<&Path>) -> bool {
     if call.event.session_id.is_empty() || place.territory.is_empty() {
         return false;
     }
-    let Some(dir) = agent_dir else {
+    let Some(dir) = window else {
         return false;
     };
     fs::write(
@@ -155,33 +175,15 @@ fn leave_pending(call: &Call, project: &Project, place: &Place, agent_dir: Optio
     .is_ok()
 }
 
-fn log_deny(call: &Call, place: &Place, denials: u64, max: &str) {
+fn log_deny(call: &Call, place: &Place) {
     let id = &call.event.reader.call_id;
     let id = if id.is_empty() { "unnamed" } else { id };
     let read = u8::from(place.transcript_read);
     call.log.step(&format!(
-        "DENY {} (denial {denials}+1/{max} once the model has it, call {id}) — KB not consulted about {} (asked {} in window, {} before it, transcript read={read})",
+        "DENY {} (call {id}) — KB not consulted about {} (asked {} in window, {} before it, transcript read={read})",
         call.tool.name,
         or_window(&place.territory),
         place.asked_in_window,
         place.asked_before
     ));
-}
-
-fn debtor<'a>(call: &'a Call) -> Debtor<'a> {
-    Debtor {
-        root: &call.root,
-        session: &call.event.session_id,
-        agent: &call.event.reader.agent_id,
-        who: "kb-gate",
-    }
-}
-
-/// A count as `case "$DENIALS" in ''|*[!0-9]*) DENIALS=0` reads it.
-fn read_count(file: &Path) -> u64 {
-    let text = fs::read_to_string(file).unwrap_or_default();
-    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
-        return 0;
-    }
-    text.parse().unwrap_or(0)
 }

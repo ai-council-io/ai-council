@@ -204,16 +204,19 @@ hook_state_leg() {
   budget="${SMOKE_HOOK_STATE_BUDGET:-300}"
   quiet="${SMOKE_HOOK_STATE_QUIET:-8}"
   local appear="${SMOKE_HOOK_STATE_APPEAR:-60}"
-  # The smoke's token lives ten minutes and the run is longer: read the live one.
-  token="${TOKEN:-}"
-  if [ -n "${SMOKE_TOKEN_FILE:-}" ] && [ -s "${SMOKE_TOKEN_FILE}" ]; then
-    token="$(cat "$SMOKE_TOKEN_FILE")"
-  fi
-  if [ -z "$project_id" ] || [ -z "$token" ]; then
+  if [ -z "$project_id" ]; then
     warn "hook-state leg skipped" \
-      "no analysed project or token in this run — where the hooks keep their state was NOT verified"
+      "no analysed project in this run — where the hooks keep their state was NOT verified"
     return 0
   fi
+  # The detached Stop request cannot refresh the smoke driver's token.
+  if ! smoke_reauth || [ -z "${TOKEN:-}" ]; then
+    c red "  FAIL  hook-state[batch-reaches-the-stand] could not renew the smoke session before handing it to the hook"
+    FAIL=$((FAIL + 1))
+    ERRORS="${ERRORS}\n  - hook-state[batch-reaches-the-stand]: could not renew the smoke session before handing it to the hook"
+    return 0
+  fi
+  token="$TOKEN"
 
   local tmp root other log tree session rel started
   tmp="$(mktemp -d)"

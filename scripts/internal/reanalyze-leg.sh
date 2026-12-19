@@ -6,27 +6,14 @@
 #
 # ## What this exists to catch
 #
-# Every Write/Edit an agent makes fires the reanalyze hook, which POSTs
-# /projects/{id}/reanalyze-file; the worker answers 202 and does the work in the background. On
-# production the work's first query — every existing node of the file — named no label, the
-# planner turned it into an AllNodesScan, and graph-service's plan guard refused it (AF-240):
-# 52 reanalyses of 52 failed on 2026-09-14. The 202 kept arriving, the graph stopped following
-# the code, and nothing in this gate noticed, because no leg had ever edited a file and then
-# looked for the edit in the graph.
-#
-# So this leg does exactly that, on the product's own road:
-#
-#   write a new module into the analysed fixture, on the host — the project's clone root
-#   links to the live tree (/clones/<pid>/<repo> -> /projects/<local_path>)
-#     -> POST /api/v1/projects/{id}/reanalyze-file      the call the hook makes
-#     -> poll /api/v1/projects/{id}/search?q=<class>    until the class it defines is there
-#   delete the module
-#     -> POST reanalyze-file again
-#     -> poll until the class is gone
+# A Write/Edit notification queues a structural analysis of the server's project tree.
+# Create a module in the fixture, wait for the queued job to finish, and check its class
+# and knowledge binding. Remove the module and check that another completed job removed it.
 #
 # ## Markers
 #
-#   reanalyze[accepted]     the gateway took the request — the form, never the verdict
+#   reanalyze[accepted]     the gateway returned the queued analysis job
+#   reanalyze[completed]    the report's queued analysis finished successfully
 #   reanalyze[appears]      the new module's class reached the graph within the budget
 #   reanalyze[waiting-entry-linked]
 #                           a knowledge entry written BEFORE the module existed (stored verdict
@@ -42,8 +29,7 @@
 # ## What it cannot see
 #
 # A gate aimed at a remote install, where there is no host-side tree to write
-# (SMOKE_REPO_HOST_PATH unset): declared and skipped, and the skip does not depend on whether
-# reanalysis works. The cascade to importers and the vector half of reanalysis are not asserted.
+# (SMOKE_REPO_HOST_PATH unset): skipped because the probe cannot change the server's source tree.
 #
 # Returns 0 ALWAYS, like every other leg: this file runs under the smoke's `set -euo pipefail`,
 # so a non-zero status here would end the whole gate at this line.
@@ -64,29 +50,47 @@ print("yes" if any(r.get("name") == sys.argv[1] for r in results) else "no")
 ' "$class" <<<"$body" 2>/dev/null || echo unreadable
 }
 
-# POST reanalyze-file until the worker ACCEPTS it. The worker drops a request for a file it is
-# still processing ("already_in_progress"), and the leg's second POST can land while the first
-# run is finishing its cascade — read as "the deletion was not reanalysed", that would be a red
-# the product never earned. Prints `<http code>\t<status>\t<message>`.
-_reanalyze_post_until_accepted() {
-  local project_id="$1" rel="$2" budget="$3"
-  local deadline response code status message
+# Print HTTP code, status, job id (or a placeholder), and message.
+_reanalyze_post() {
+  local project_id="$1" rel="$2" response
+  response=$(smoke_curl -s -w $'\n%{http_code}' -X POST -H "Content-Type: application/json" \
+    -d "{\"file_path\":\"$rel\"}" \
+    "$BASE/api/v1/projects/$project_id/reanalyze-file" || echo $'\n000')
+  printf '%s\t' "${response##*$'\n'}"
+  python3 -c '
+import json, sys
+try:
+    body = json.load(sys.stdin)
+except ValueError:
+    body = {}
+print(body.get("status") or "none", body.get("job_id") or "-", body.get("message", ""), sep="\t")
+' <<<"${response%$'\n'*}"
+}
+
+_reanalyze_wait_for_completion() {
+  local job_id="$1" budget="$2" deadline body state detail
   deadline=$(( $(date +%s) + budget ))
-  while : ; do
-    response=$(smoke_curl -s -w $'\n%{http_code}' -X POST -H "Content-Type: application/json" \
-      -d "{\"file_path\":\"$rel\"}" \
-      "$BASE/api/v1/projects/$project_id/reanalyze-file" || echo $'\n000')
-    code="${response##*$'\n'}"
-    status=$(python3 -c "import sys,json; print(json.load(sys.stdin).get('status',''))" \
-      <<<"${response%$'\n'*}" 2>/dev/null || echo "")
-    message=$(python3 -c "import sys,json; print(json.load(sys.stdin).get('message',''))" \
-      <<<"${response%$'\n'*}" 2>/dev/null || echo "")
-    if [ "$status" != "already_in_progress" ] || [ "$(date +%s)" -ge "$deadline" ]; then
-      printf '%s\t%s\t%s\n' "$code" "${status:-none}" "$message"
-      return 0
-    fi
+  while :; do
+    body=$(smoke_curl -s "$BASE/api/v1/analysis/$job_id" || echo "")
+    state=$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("status", "unreadable"))' \
+      <<<"$body" 2>/dev/null || echo unreadable)
+    case "$state" in
+      completed|COMPLETED)
+        c green "  PASS  reanalyze[completed]: analysis $job_id completed"
+        PASS=$((PASS + 1))
+        return 0
+        ;;
+      failed|FAILED|cancelled|CANCELLED|completed_with_errors|COMPLETED_WITH_ERRORS) break ;;
+    esac
+    [ "$(date +%s)" -ge "$deadline" ] && break
     sleep 2
   done
+  detail=$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("error_message") or "")' \
+    <<<"$body" 2>/dev/null || echo "")
+  c red "  FAIL  reanalyze[completed]: analysis $job_id reported $state — $detail"
+  FAIL=$((FAIL + 1))
+  ERRORS="${ERRORS}\n  - reanalyze[completed]: job $job_id reported $state"
+  return 1
 }
 
 # Poll search until the class is listed (want=yes) or gone (want=no). Prints the last answer.
@@ -124,24 +128,6 @@ except (ValueError, AttributeError):
 print(next((str(b.get("verdict") or "unreadable") for b in bindings
             if isinstance(b, dict) and b.get("pattern") == sys.argv[1]), "unreadable"))
 ' "$pattern" <<<"$body" 2>/dev/null || echo unreadable
-}
-
-# What the workers say about this probe, across EVERY replica.
-#
-# The stack runs more than one analysis-worker, and `docker ps -q … | head -n1` reads the logs of
-# whichever one docker lists first. On the run that found this, the work landed on the other
-# replica: the failure printed no evidence at all, and the leg's own instrument was answering a
-# neighbouring question — which container did I happen to pick.
-_reanalyze_worker_says() {
-  local nonce="$1" cid lines all=""
-  while read -r cid; do
-    [ -n "$cid" ] || continue
-    lines=$(docker logs --since 15m "$cid" 2>&1 \
-      | grep -E "smoke_reanalyze_probe_${nonce}|Reanalysis failed" \
-      | tail -n 3 | cut -c1-300 || true)
-    [ -n "$lines" ] && all="${all}${lines}"$'\n'
-  done <<<"$(docker ps -q --filter label=com.docker.compose.service=analysis-worker 2>/dev/null || true)"
-  printf '%s' "$all" | tr '\n' ' '
 }
 
 reanalyze_leg() {
@@ -199,9 +185,9 @@ reanalyze_leg() {
     return 0
   fi
 
-  local posted code status message listed
-  posted=$(_reanalyze_post_until_accepted "$project_id" "$rel" 30)
-  IFS=$'\t' read -r code status message <<<"$posted"
+  local posted code status job_id message listed
+  posted=$(_reanalyze_post "$project_id" "$rel")
+  IFS=$'\t' read -r code status job_id message <<<"$posted"
   # The stand's own decision, not a fault: since 2026-10-30 the auto-reanalysis switch — off by
   # default — ignores the per-file road as it ignores the Stop batch. Only that answer is a skip.
   if [ "$code" = "202" ] && [ "$status" = "ignored" ] && [ "$message" = "auto-reanalysis disabled" ]; then
@@ -210,17 +196,21 @@ reanalyze_leg() {
     rm -f "$path"
     return 0
   fi
-  if [ "$code" = "202" ] && [ "$status" = "accepted" ]; then
+  if [ "$code" = "202" ] && [ "$status" = "accepted" ] && [ "$job_id" != "-" ]; then
     c green "  PASS  reanalyze[accepted]: the gateway took $rel (HTTP 202, accepted)"
     PASS=$((PASS + 1))
   else
-    c red "  FAIL  reanalyze[accepted]: POST reanalyze-file answered HTTP $code, status $status"
+    c red "  FAIL  reanalyze[accepted]: POST reanalyze-file answered HTTP $code, status $status, job id $job_id (- means missing)"
     FAIL=$((FAIL + 1))
-    ERRORS="${ERRORS}\n  - reanalyze[accepted]: HTTP $code, status $status"
+    ERRORS="${ERRORS}\n  - reanalyze[accepted]: HTTP $code, status $status, job id $job_id (- means missing)"
     rm -f "$path"
     return 0
   fi
 
+  if ! _reanalyze_wait_for_completion "$job_id" "$budget"; then
+    rm -f "$path"
+    return 0
+  fi
   listed=$(_reanalyze_wait_for "$project_id" "$class" yes "$budget")
   if [ "$listed" = "yes" ]; then
     c green "  PASS  reanalyze[appears]: $class reached the graph"
@@ -244,14 +234,7 @@ reanalyze_leg() {
       fi
     fi
   else
-    local evidence started
-    evidence=$(_reanalyze_worker_says "$nonce")
-    started=$(printf '%s' "$evidence" | grep -c "Reanalyzing file" || true)
-    c red "  FAIL  reanalyze[appears]: $class was not in the graph ${budget}s after the reanalysis was accepted (search: $listed)"
-    if [ "$started" = "0" ]; then
-      c red "        the worker never started on this file inside the budget — the queue, not the graph"
-    fi
-    [ -n "$evidence" ] && c red "        worker: $evidence"
+    c red "  FAIL  reanalyze[appears]: $class was not in the graph after job $job_id completed (search: $listed)"
     FAIL=$((FAIL + 1))
     ERRORS="${ERRORS}\n  - reanalyze[appears]: $class never reached the graph"
     rm -f "$path"
@@ -259,8 +242,17 @@ reanalyze_leg() {
   fi
 
   rm -f "$path"
-  posted=$(_reanalyze_post_until_accepted "$project_id" "$rel" "$budget")
-  IFS=$'\t' read -r code status message <<<"$posted"
+  posted=$(_reanalyze_post "$project_id" "$rel")
+  IFS=$'\t' read -r code status job_id message <<<"$posted"
+  if [ "$code" != "202" ] || [ "$status" != "accepted" ] || [ "$job_id" = "-" ]; then
+    c red "  FAIL  reanalyze[disappears]: deletion did not return an accepted job (HTTP $code, $status, job id $job_id)"
+    FAIL=$((FAIL + 1))
+    ERRORS="${ERRORS}\n  - reanalyze[disappears]: the deletion was refused"
+    return 0
+  fi
+  if ! _reanalyze_wait_for_completion "$job_id" "$budget"; then
+    return 0
+  fi
   listed=$(_reanalyze_wait_for "$project_id" "$class" no "$budget")
   if [ "$listed" = "no" ]; then
     c green "  PASS  reanalyze[disappears]: $class left the graph once its file was deleted"

@@ -17,6 +17,7 @@ import asyncio
 import contextlib
 import json
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from ai_council_shared.analysis_contract import (
@@ -385,21 +386,18 @@ async def _run(
             cli_describe or fake_describe_scan_worker,
         ],
     )
-    scan_dotnet_worker = Worker(
-        env.client, task_queue=SCAN_DOTNET_QUEUE,
-        activities=[
-            *([dotnet_scan or fake_scan_dotnet]),
-            *([dotnet_describe] if dotnet_describe is not None else
-              ([fake_describe_scan_worker] if dotnet_describe_registered else [])),
-        ],
-    )
-    tasks = [
-        asyncio.create_task(_serve(main_worker)),
-        asyncio.create_task(_serve(analysis_worker)),
-        asyncio.create_task(_serve(scan_cli_worker)),
-        *([] if dotnet_worker_absent
-          else [asyncio.create_task(_serve(scan_dotnet_worker))]),
-    ]
+    workers = [main_worker, analysis_worker, scan_cli_worker]
+    # Temporal 1.31 can start polling when a never-started worker is garbage collected.
+    if not dotnet_worker_absent:
+        dotnet_activities = [dotnet_scan or fake_scan_dotnet]
+        if dotnet_describe is not None:
+            dotnet_activities.append(dotnet_describe)
+        elif dotnet_describe_registered:
+            dotnet_activities.append(fake_describe_scan_worker)
+        workers.append(Worker(
+            env.client, task_queue=SCAN_DOTNET_QUEUE, activities=dotnet_activities,
+        ))
+    tasks = [asyncio.create_task(_serve(w)) for w in workers]
     try:
         return await env.client.execute_workflow(
             AnalyzeProjectWorkflow.run, inp,
@@ -868,6 +866,16 @@ class TestScanWorkerVersionPreflight:
     the worker nor the remedy. The contract is now one payload (so arity cannot
     drift) and a pre-flight asks the queue what it speaks before dispatching.
     """
+
+    @pytest.mark.parametrize("absent", [False, True])
+    async def test_only_constructs_a_dotnet_worker_when_present(self, absent: bool) -> None:
+        with patch(f"{__name__}.Worker", wraps=Worker) as create_worker:
+            async with await WorkflowEnvironment.start_time_skipping() as env:
+                await _run(env, _input("p-worker-lifetime"), dotnet_worker_absent=absent)
+
+        queues = {call.kwargs["task_queue"] for call in create_worker.call_args_list}
+        assert SCAN_CLI_QUEUE in queues
+        assert (SCAN_DOTNET_QUEUE in queues) == (not absent)
 
     async def test_worker_without_the_probe_is_reported_as_out_of_date(self) -> None:
         """The live shape of the bug: an image old enough to lack the probe."""

@@ -127,7 +127,6 @@ from ai_council_proto.ai_council.orchestrator.v1 import (
     ResolveReviewBasesRequest,
 )
 from ai_council_proto.ai_council.review.v1 import (
-    AgentWorkQueue,
     CommentForm,
     DismissFindingRequest,
     FindingDismissal,
@@ -178,6 +177,8 @@ from api_gateway.dependencies import require_project_permission
 from api_gateway.grpc_errors import grpc_error_to_http
 from api_gateway.grpc_retry import retry_idempotent_grpc
 from api_gateway.routes.review_activity import ReviewActivitySchema, review_activity
+from api_gateway.schemas.review_queue_diagnostics import AgentWorkQueueSchema
+from api_gateway.schemas.review_queue_diagnostics import work_queue_view as _work_queue
 
 logger = logging.getLogger(__name__)
 
@@ -1067,7 +1068,7 @@ async def review_branch(
 
     No derived deadline, and that is case 1 of the budgeted-RPC convention
     rather than an omission: the run no longer happens inside this call, so what
-    is left is a map write and a task creation, and the generic default is doing
+    is left is a receipt write and a task creation, and the generic default is doing
     its real job as a liveness guard.
 
     **Who pressed travels** (ADR-184): a press refused for now — the line is not
@@ -1119,8 +1120,7 @@ async def get_review_run(
     The project stays because it is the AUTHORIZATION boundary, and the servicer
     scopes the lookup by it for the same reason.
 
-    Retried: this is a map lookup, so a repeat costs a round trip and nothing
-    else. That is what makes polling cheap enough to be the shape of this road.
+    Retried: a poll only reads the run by ID, including from the branch journal after a restart.
     """
     try:
         response = await retry_idempotent_grpc(
@@ -1923,42 +1923,6 @@ class KnowledgeReviewModelOptionSchema(BaseModel):
     fixture_control: bool | None = None
 
 
-class AgentWorkQueueSchema(BaseModel):
-    """What waits for the project's knowledge reviewer and how much of today's budget it was given
-    (KC-2.18). A count review-service could not read is null with ``unknown_reason`` — never a 0,
-    which would read as an empty queue or an untouched budget."""
-
-    waiting: int | None = None
-    #: A calibration's probes waiting beside the requests (R-KR-20).
-    probes_waiting: int | None = None
-    spent_today: int | None = None
-    #: Of ``spent_today``, the calibration probes — what the measurement took of the day's budget
-    #: (KR-18). Null for a queue that has none or could not be read.
-    probes_today: int | None = None
-    #: Null when there is no limit, or the spending could not be read.
-    budget_left: int | None = None
-    #: When the day's budget starts again, in words: "00:00 UTC".
-    resets_at: str
-    unknown_reason: str = ""
-    #: Of ``waiting``, the knowledge reviews a person asked for — taken first and outside the
-    #: budget (R-KR-53). Null for a queue that has no such requests (ticket distillation) or that
-    #: could not be read.
-    requested: int | None = None
-    #: Of ``waiting``, the knowledge reviews whose entry the hook showed agents whole or quoted in the
-    #: last ``read_window_days`` days — taken next (KR-9). Null for a queue that weighs nothing
-    #: (ticket distillation) or that could not be read.
-    read_waiting: int | None = None
-    #: The days ``read_waiting`` covers; 0 — the queue was not told over how many.
-    read_window_days: int = 0
-    #: Of ``waiting``, the code tasks and the pairs; of ``spent_today``, the code tasks and the pairs beside
-    #: ``probes_today`` (KR-27). Null for a queue with no such kinds (ticket distillation), that could not
-    #: be read, or whose server is older than the fields — never 0, which would read as none waiting.
-    waiting_code: int | None = None
-    waiting_pairs: int | None = None
-    taken_today_code: int | None = None
-    taken_today_pairs: int | None = None
-
-
 class KnowledgeReviewSettingsSchema(BaseModel):
     """How the project's knowledge entries are reviewed (R-KR-38, KC-2.18): the model, whether at
     all, the second opinion and the daily budget, with every model on offer and how each measured
@@ -2046,17 +2010,6 @@ def _knowledge_review_settings(answer: KnowledgeReviewSettingsResponse) -> Knowl
     )
 
 
-def _work_queue(queue: AgentWorkQueue) -> AgentWorkQueueSchema:
-    return AgentWorkQueueSchema(
-        waiting=queue.waiting, probes_waiting=queue.probes_waiting, spent_today=queue.spent_today,
-        probes_today=queue.probes_today,
-        budget_left=queue.budget_left, resets_at=queue.resets_at, unknown_reason=queue.unknown_reason,
-        requested=queue.requested, read_waiting=queue.read_waiting, read_window_days=queue.read_window_days,
-        waiting_code=queue.waiting_code, waiting_pairs=queue.waiting_pairs,
-        taken_today_code=queue.taken_today_code, taken_today_pairs=queue.taken_today_pairs,
-    )
-
-
 @router.get(
     "/{project_id}/knowledge-review-settings",
     response_model=KnowledgeReviewSettingsSchema,
@@ -2070,7 +2023,7 @@ async def get_knowledge_review_settings(
     try:
         answer = await retry_idempotent_grpc(
             lambda: request.app.state.grpc_pool.review.get_knowledge_review_settings(
-                GetKnowledgeReviewSettingsRequest(project_id=project_id),
+                GetKnowledgeReviewSettingsRequest(project_id=project_id, include_queue_diagnostics=True),
             ),
         )
     except GRPCError as exc:
@@ -2101,7 +2054,7 @@ async def set_knowledge_review_settings(
             SetKnowledgeReviewSettingsRequest(
                 project_id=project_id, model=body.model, enabled=body.enabled,
                 second_opinion=body.second_opinion, daily_budget=body.daily_budget,
-                no_limit=body.no_limit,
+                no_limit=body.no_limit, include_queue_diagnostics=True,
             ),
         )
     except GRPCError as exc:

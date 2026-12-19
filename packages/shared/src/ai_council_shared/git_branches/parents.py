@@ -16,7 +16,8 @@ appearance of precision (ADR-061 §7).
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import cached_property
 from pathlib import Path
 
 from ai_council_shared.branch_inference import (
@@ -25,6 +26,8 @@ from ai_council_shared.branch_inference import (
     answer_after_the_winner_moved,
     better_guess,
 )
+from ai_council_shared.branch_vocabulary import SHALLOW_HISTORY_REASON
+from ai_council_shared.git_branches.ancestry import ANCESTOR, commit_ancestry
 from ai_council_shared.git_branches.reachability import (
     ReachabilityIndex,
     _distance_floor,
@@ -57,6 +60,11 @@ class ParentGuess:
     #: The answer came from ranking every candidate. Set only by :class:`PlannedPass`, where it
     #: says what the pass actually paid: a planned full walk, or a re-rank that could not decide.
     walked_in_full: bool = False
+    reason: str = ""
+
+    @property
+    def incomplete(self) -> bool:
+        return bool(self.reason)
 
 
 #: :func:`rank_parent`'s shape, for a caller that ranks through its own binding of it.
@@ -83,6 +91,8 @@ class PlannedPass:
     default_branch: str
     index: ReachabilityIndex
     rank: Ranker | None = None
+    landed_parents: Mapping[str, str] | None = None
+    landed_tips: Mapping[str, str] | None = None
 
     async def answer(self, branch: BranchRef) -> ParentGuess:
         """Reused, re-ranked against the movers, or walked — as the plan says. A branch the plan
@@ -107,6 +117,8 @@ class PlannedPass:
             self.repo_dir, branch=branch, candidates=movers,
             default_branch=self.default_branch, index=self.index,
         )
+        if guess.incomplete:
+            return None
         challenger = (guess.parent, guess.hops) if guess.parent else None
         if branch.name not in self.plan.winner_moved:
             parent, hops = better_guess(
@@ -125,7 +137,35 @@ class PlannedPass:
         )
         # rank_parent answers the default branch, and a ref with no name or tip, without a walk.
         walked = bool(branch.name and branch.tip_sha and branch.name != self.default_branch)
-        return ParentGuess(guess.parent, guess.inferred, guess.hops, walked_in_full=walked)
+        if guess.incomplete:
+            retained = await self._retained_parent(branch)
+            guess = replace(guess, parent=retained, inferred=bool(retained))
+        return replace(guess, walked_in_full=walked)
+
+    @cached_property
+    def _current_tips(self) -> dict[str, str]:
+        return {ref.name: ref.tip_sha for ref in self.refs}
+
+    async def _retained_parent(self, branch: BranchRef) -> str:
+        if self.landed_parents is not None and self.landed_tips is not None:
+            parent = self.landed_parents.get(branch.name, "")
+            old_tips = self.landed_tips
+        else:
+            record = self.recorded.get(branch.name)
+            winner = self.recorded.get(record.parent) if record else None
+            parent = record.parent if record and winner and 0 < winner.tip_since <= record.answered_at else ""
+            old_tips = {name: answer.branch_tip for name, answer in self.recorded.items()}
+        current = self._current_tips
+        if parent and parent in current and parent != branch.name:
+            for name in (branch.name, parent):
+                verdict = await commit_ancestry(
+                    self.repo_dir, old_tips.get(name, ""), current[name], shallow=True,
+                )
+                if verdict.verdict != ANCESTOR:
+                    break
+            else:
+                return parent
+        return ""
 
 
 async def infer_parent(
@@ -145,7 +185,7 @@ async def infer_parent(
         repo_dir, branch=branch, candidates=candidates,
         default_branch=default_branch, index=index,
     )
-    return guess.parent, guess.inferred
+    return ("", False) if guess.incomplete else (guess.parent, guess.inferred)
 
 
 async def rank_parent(
@@ -220,6 +260,8 @@ async def rank_parent(
         c for c in candidates
         if c.name != branch.name and c.tip_sha
     ]
+    if _different_boundaries(index, branch, usable):
+        return _parent_with_incomplete_history(branch, usable, default_branch, index)
     # The bound must be taken over the candidates that can actually WIN. A
     # candidate the guard below refuses contains this branch whole, so it leaves
     # nothing of it unreached and drags the union — and with it the floor — to
@@ -268,6 +310,7 @@ async def rank_parent(
 
     best: tuple[int, int, str] | None = None
     settled = False
+    failure = ""
     probed: set[str] = set()
 
     async def _measure(candidate: BranchRef) -> int | None:
@@ -280,32 +323,14 @@ async def rank_parent(
         15 parents, several into two-branch cycles of exactly the kind the guard
         below exists to prevent. Reverted.
         """
-        nonlocal best, settled
+        nonlocal best, failure, settled
         probed.add(candidate.name)
-        rc, out, _ = await run_git(
-            repo_dir, "merge-base", branch.tip_sha, candidate.tip_sha,
-        )
-        base = out.strip()
-        if rc != 0 or not base:
-            return None  # unrelated histories, or the ref is gone
-        rc, out, _ = await run_git(
-            repo_dir, "rev-list", "--count", f"{base}..{branch.tip_sha}",
-        )
-        if rc != 0:
+        distances, why = await _measure_distances(repo_dir, branch.tip_sha, candidate.tip_sha)
+        if distances is None:
+            if why:
+                failure = f"could not measure parent {candidate.name}: {why}"
             return None
-        try:
-            distance = int(out.strip() or "0")
-        except ValueError:
-            return None
-        rc, out, _ = await run_git(
-            repo_dir, "rev-list", "--count", f"{base}..{candidate.tip_sha}",
-        )
-        if rc != 0:
-            return None
-        try:
-            candidate_ahead = int(out.strip() or "0")
-        except ValueError:
-            return None
+        distance, candidate_ahead = distances
         # A FEATURE candidate that contains this branch WHOLE and has moved on by
         # itself is downstream, not upstream: it absorbed the branch (a merge),
         # so it cannot be what the branch was cut from. Without this it wins
@@ -394,6 +419,55 @@ async def rank_parent(
         if settled:
             break
 
+    return _rank_answer(best, default_branch, failure)
+
+
+def _rank_answer(best: tuple[int, int, str] | None, default_branch: str, failure: str) -> ParentGuess:
+    if failure and best != (0, 0, default_branch):
+        return ParentGuess("", inferred=False, reason=failure)
     if best is None:
         return ParentGuess("", inferred=False)
     return ParentGuess(best[2], inferred=True, hops=best[0])
+
+
+
+async def _measure_distances(
+    repo_dir: Path, branch_tip: str, candidate_tip: str,
+) -> tuple[tuple[int, int] | None, str]:
+    rc, out, error = await run_git(repo_dir, "merge-base", branch_tip, candidate_tip)
+    if rc == 1:
+        return None, ""
+    base = out.strip()
+    if rc != 0 or not base:
+        return None, f"git merge-base: {error or f'exit {rc}, no SHA'}"
+    distances: list[int] = []
+    for tip in (branch_tip, candidate_tip):
+        rc, out, error = await run_git(repo_dir, "rev-list", "--count", f"{base}..{tip}")
+        if rc:
+            return None, f"git rev-list: {error or f'exit {rc}'}"
+        try:
+            distances.append(int(out.strip() or "0"))
+        except ValueError:
+            return None, "git rev-list returned an invalid count"
+    return (distances[0], distances[1]), ""
+
+
+def _parent_with_incomplete_history(
+    branch: BranchRef, candidates: list[BranchRef], default_branch: str, index: ReachabilityIndex,
+) -> ParentGuess:
+    default = next((candidate for candidate in candidates if candidate.name == default_branch), None)
+    if default and index.reach_of_tip.get(branch.tip_sha, 0) & index.bit_of.get(default.tip_sha, 0):
+        return ParentGuess(default_branch, inferred=True)
+    return ParentGuess("", inferred=False, reason=f"{SHALLOW_HISTORY_REASON} git could not establish the parent")
+
+
+def _different_boundaries(index: ReachabilityIndex, branch: BranchRef, candidates: list[BranchRef]) -> bool:
+    if not candidates or not index.boundary_shas:
+        return False
+    if not index.available:
+        return True
+    population = index.bit_of.get(branch.tip_sha, 0)
+    for candidate in candidates:
+        population |= index.bit_of.get(candidate.tip_sha, 0)
+    # Ancestors hidden below a boundary shared by all tips cannot change their rank.
+    return any(0 < mask & population < population for mask in index.boundary_masks)

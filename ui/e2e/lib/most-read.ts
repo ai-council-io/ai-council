@@ -37,7 +37,7 @@ function fixtureClaims(): Record<string, unknown> {
 }
 
 /** Serve the rows to the panel of `projectId`, with two of them marked by review. */
-export async function serveMostRead(page: Page, projectId: string): Promise<void> {
+export async function serveMostRead(page: Page, projectId: string, ready?: Promise<void>): Promise<void> {
   const now = Math.floor(Date.now() / 1000)
   const items: KnowledgeAccessItem[] = MOST_READ_TITLES.map((title, i) => ({
     fqn: `${projectId}::knowledge/${TYPES[i]}/e2e-most-read-${i}`,
@@ -68,9 +68,11 @@ export async function serveMostRead(page: Page, projectId: string): Promise<void
   const claims = fixtureClaims()
   const marked: Record<string, unknown> = { [items[3].fqn]: claims.outdated, [items[5].fqn]: claims.other_code }
 
-  await page.route(/\/api\/v1\/telemetry\/knowledge-access(\?|$)/, (route) =>
-    route.request().method() === 'GET' ? route.fulfill({ json: body }) : route.continue(),
-  )
+  await page.route(/\/api\/v1\/telemetry\/knowledge-access(\?|$)/, async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    await ready
+    return route.fulfill({ json: body })
+  })
   await page.route(/\/api\/v1\/projects\/[^/]+\/knowledge-claims$/, (route) => {
     const asked = (route.request().postDataJSON()?.entry_fqns ?? []) as string[]
     const answer = Object.fromEntries(asked.filter((fqn) => fqn in marked).map((fqn) => [fqn, marked[fqn]]))

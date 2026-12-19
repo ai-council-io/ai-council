@@ -234,13 +234,6 @@ function DeliveryDepth({
   )
 }
 
-/** One read entry: how often, its title with what review marked on it (KR-47), its type, how deep the
- * pushes went and when it was last read.
- *
- * Below lg the row is two lines: the count and the title across the row, the title up to two lines; under
- * the title, the marks, type, depth and time, wrapping. One line left the title 44–76 px of a phone row
- * (knowledge/note/352afbc0758a4059a738ad7b816f73b1). From lg the second line's box is dissolved
- * (`lg:contents`) and the row is the single line it always was. */
 function MostReadRow({
   item,
   claim,
@@ -251,13 +244,13 @@ function MostReadRow({
   reportsSince: number | null
 }) {
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5 first:pt-0 max-lg:items-baseline">
+    <li className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-1.5 first:pt-0 @min-[40rem]/most-read:items-center">
       <span className="w-8 shrink-0 text-right text-sm font-semibold tabular-nums">{item.access_count}</span>
-      <span className="min-w-0 flex-1 text-sm max-lg:line-clamp-2 lg:truncate" title={item.title}>
+      <span className="min-w-0 flex-1 text-sm line-clamp-2 wrap-anywhere @min-[40rem]/most-read:truncate" title={item.title}>
         {item.title}
       </span>
-      <span className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 pl-11 lg:contents">
-        <span className="flex min-w-0 max-w-full flex-wrap gap-1 empty:hidden lg:shrink-0">
+      <span className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 pl-11 @min-[40rem]/most-read:contents">
+        <span className="flex min-w-0 max-w-full flex-wrap gap-1 empty:hidden @min-[40rem]/most-read:shrink-0">
           <ReviewMarkBadges claim={claim} />
         </span>
         <Badge variant="outline" className={`shrink-0 text-[10px] ${TYPE_TONE[item.type] ?? ''}`}>
@@ -292,9 +285,14 @@ function MostReadRow({
  * Telemetry knows nothing of review, so the rows' marks come from one read of their addresses on the
  * page's line (`branch`, KR-47), asked only while the panel is open — collapsed, it shows no row.
  */
-export function MostReadKnowledgePanel({ projectId, branch = '' }: { projectId: string; branch?: string }) {
-  const [open, setOpen] = useState(false)
-  const { data, isLoading } = useQuery({
+interface MostReadKnowledgePanelProps {
+  projectId: string
+  branch?: string
+  disclosure?: { open: boolean; setOpen: (open: boolean) => void }
+}
+
+function useMostReadKnowledge(projectId: string) {
+  return useQuery({
     queryKey: ['knowledge-access', projectId],
     queryFn: () => getKnowledgeAccess({ project_id: projectId, limit: 8 }),
     refetchInterval: 60_000,
@@ -308,7 +306,12 @@ export function MostReadKnowledgePanel({ projectId, branch = '' }: { projectId: 
     // than left to the default, because the default is also what a site that
     // DOES need the flag looks like.
   })
+}
 
+export function MostReadKnowledgePanel({ projectId, branch = '', disclosure }: MostReadKnowledgePanelProps) {
+  const [localOpen, setLocalOpen] = useState(false)
+  const { open, setOpen } = disclosure ?? { open: localOpen, setOpen: setLocalOpen }
+  const { data, isLoading } = useMostReadKnowledge(projectId)
   const items = data?.items ?? EMPTY
   const marks = useReviewClaims(projectId, items.map((item) => item.fqn), { branch, enabled: open })
   const vanishedReads = data?.vanished_access_count ?? 0
@@ -382,11 +385,11 @@ export function MostReadKnowledgePanel({ projectId, branch = '' }: { projectId: 
   if (isLoading || !projectHasSomethingToSay) return null
 
   return (
-    <Card className={open ? 'p-4' : 'px-4 py-2'}>
-      <div className={`flex items-center justify-between ${open ? 'mb-3' : ''}`}>
+    <Card className={open ? '@container/most-read p-4' : '@container/most-read px-4 py-2'}>
+      <div className={`flex flex-wrap items-center justify-between gap-2 ${open ? 'mb-3 bg-card lg:sticky lg:top-0 lg:z-10 lg:py-2' : ''}`}>
         <button
           type="button"
-          onClick={() => setOpen((prev) => !prev)}
+          onClick={() => setOpen(!open)}
           aria-expanded={open}
           className="-m-1 flex min-w-0 items-center gap-2 rounded p-1 text-left transition-colors hover:text-foreground/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >

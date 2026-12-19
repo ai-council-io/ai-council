@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock
 
 from graph_service.domain.quality import (
+    GET_FINDINGS_CYPHER,
     KindPage,
     _risk_score,
     get_analysis_sources,
@@ -15,6 +16,7 @@ from graph_service.domain.quality import (
     get_riskiest_problems,
 )
 
+from tests.scale_profile import HEADROOM, LARGEST_FINDINGS_OF_ONE_SOURCE
 from tests.unit.grpc_stub_seam import fake_create_stub
 
 
@@ -33,6 +35,40 @@ async def test_get_findings_groups_by_source_and_severity() -> None:
     assert out["by_source"] == {"sonarqube": 2}
     assert out["by_severity"] == {"high": 1, "low": 1}
     assert out["findings"][0]["line"] == 5  # int_or_none coerces the string
+
+
+async def test_findings_compare_their_own_scan_unit_and_line() -> None:
+    for prop in ("revision", "analyzed_at", "scan_unit"):
+        assert f"f.{prop} AS {prop}" in GET_FINDINGS_CYPHER
+
+    date = "2026-12-15T10:00:00Z"
+    rows = [
+        {"origin_scope": "proj", "scan_unit": "web", "revision": "aaa", "analyzed_at": date},
+        {"origin_scope": "proj", "scan_unit": "api", "revision": "aaa", "analyzed_at": date},
+        {"origin_scope": "proj", "scan_unit": "api"},
+        {"origin_scope": "proj", "scan_unit": "unknown", "revision": "aaa"},
+        {"origin_scope": "line", "scan_unit": "web", "revision": "aaa"},
+        {"origin_scope": "ambiguous", "scan_unit": "web", "revision": "aaa"},
+    ]
+    volume = HEADROOM * LARGEST_FINDINGS_OF_ONE_SOURCE
+    repo = AsyncMock()
+    repo.query.side_effect = [rows + [rows[1]] * (volume - len(rows)), [
+        {"scope": "proj", "analyzed_heads": '{"web":"aaa","api":"bbb"}'},
+        {"scope": "line", "analyzed_heads": '{"web":"ccc"}'},
+        {"scope": "ambiguous", "analyzed_heads": '{"web":"aaa"}'},
+        {"scope": "ambiguous", "analyzed_heads": '{"web":"ccc"}'},
+    ]]
+
+    out = await get_findings(repo, "proj", scopes=["proj", "line", "ambiguous"])
+
+    assert [row["current"] for row in out["findings"][:len(rows)]] == [True, False, None, None, False, None]
+    assert out["total"] == volume
+    assert out["findings"][-1]["current"] is False
+    assert out["findings"][1]["revision"] == "aaa"
+    assert out["findings"][1]["analyzed_at"] == date
+    assert out["findings"][2]["revision"] is None
+    assert repo.query.await_count == 2
+    assert repo.query.await_args.kwargs["pids"] == ["ambiguous", "line", "proj"]
 
 
 async def test_get_analysis_sources_shapes_rows() -> None:

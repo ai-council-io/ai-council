@@ -92,14 +92,3 @@ def test_a_parsed_file_names_the_key_empty(tmp_path: Path) -> None:
     _tree(tmp_path)
     (node,) = [n for n in scan_file(PID, tmp_path, "m.py").nodes if n.label == "File"]
     assert "content_fingerprint" in node.properties and node.properties["content_fingerprint"] is None
-
-
-def test_the_per_file_reanalysis_parses_exactly_the_kinds_this_answer_names() -> None:
-    """Two readers of one question: the inventory decides which files are measured whole, the
-    per-file reanalysis which files get a language's plugins. Were they to disagree, a file would be
-    measured neither way, or both."""
-    from ai_council_shared.file_discovery import AMBIGUOUS_EXTENSIONS, LANGUAGE_EXTENSIONS
-    from analysis_worker.reanalyze import SUPPORTED_EXTENSIONS
-
-    every = {ext for exts in LANGUAGE_EXTENSIONS.values() for ext in exts} | set(AMBIGUOUS_EXTENSIONS)
-    assert {ext for ext in every if is_parsed_extension(ext)} == set(SUPPORTED_EXTENSIONS)

@@ -7,8 +7,8 @@
   come after, elsewhere.
 - It dispatches nothing. The orchestrator runs the reviewer; this module says what is due, holds it
   for one run, and takes back what the run says.
-- It does not order across lines. A run is one line's checkout, so a lease takes the oldest due
-  request and requests of ITS line: a busy line can make an older request of another line wait a run.
+- A run carries one line's checkout. When classes compete, the allocator keeps places that cannot
+  fit that checkout for a later run (KQ-D1).
 - Module affinity reads the directories of the code an entry DOCUMENTS. An entry bound to nothing is
   nobody's neighbour and is taken in age order.
 - A gone request — its entry (or a pair's other entry) deleted, archived, provisional or a draft,
@@ -19,14 +19,9 @@
 
 ## What it does
 
-1. **Lease** (`lease_claim_reviews`): the first due request — pending, or leased with its lease run
-   out, and past ``not_before`` — seeds the run: the oldest change first, then the old base (KC-3.1),
-   the entry agents were handed most first (R-KR-07). Requests of the same line fill it, nearest the seed
-   by the directories of their code, within a budget of entry text; the seed always goes, however
-   big, or a big entry would block the queue for ever. The take is compare-and-set: each request is
-   locked, re-read and taken only if still free, so two runs never hold one request. A run that asks
-   again — its first answer lost on the way back and the call retried — is handed what it already
-   holds, under its first lease, and takes nothing more.
+1. **Lease** (`lease_claim_reviews`): the allocator selects a single checkout from requests past
+   ``not_before`` and within the project budget. The take locks each request and checks that it is
+   pending or its lease expired. A retry of an active run reads what that run already holds.
 2. **Material**: what the task gives the reviewer besides the bodies (KC-2.19, R-KR-50). A code task:
    the commit the line's position was checked on — the diff runs from it — and the symbols the entry
    speaks of with their place on the line and their fingerprint now and when checked, the changed ones
@@ -62,12 +57,13 @@ from ai_council_shared.agent_job_contract import (
     KNOWLEDGE_REVIEW_TIERS,
     TIER_MEASURED,
 )
-from ai_council_shared.branch_vocabulary import BRANCH_STATUS_ACTIVE
 from ai_council_shared.graph_labels import base_entity_mark
 from ai_council_shared.knowledge_review import answering_parts, is_old_base
-from ai_council_shared.work_budget import budget_left, day_start
+from ai_council_shared.work_budget import day_start
 
-from graph_service.domain import claim_revision_conflicts, visibility
+from graph_service.claim_review_storage import PAIRS_COUNTED
+from graph_service.claim_review_storage import SPENT_CYPHER as SPENT_CYPHER
+from graph_service.domain import claim_pair_admission, claim_revision_conflicts, visibility
 from graph_service.domain.claim_carry import (
     CARRY_CARRIED,
     CARRY_HOLDOUT,
@@ -79,6 +75,7 @@ from graph_service.domain.claim_carry import (
 )
 from graph_service.domain.claim_confirm import CAUSE_NO_FILE_CHANGED
 from graph_service.domain.claim_line_text import FIXTURE_LABEL, ReviewLine, line_text_scope, task_entries
+from graph_service.domain.claim_review_fair_storage import lock_project, restore_credits
 from graph_service.domain.claim_reviews import (
     APPLICATION_APPLIED,
     APPLICATION_MISMATCHED,
@@ -100,6 +97,7 @@ from graph_service.domain.claim_reviews import (
     REQUEST_PENDING,
     REQUEST_REFUSED,
     RETIRED_REASONS,
+    STATE_LABEL,
     borrowed_not_a_change,
     dismissed_on_line,
     kind_not_code_checked,
@@ -123,7 +121,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
 
     from graph_service.domain.claims import StoredClaim
-    from graph_service.repository import Neo4jRepository
+    from graph_service.repository import GraphTransaction, Neo4jRepository
 
 #: What a run says about one request. The first three end it under the request status of the same
 #: name; a failure and an absent worker return it to wait.
@@ -236,7 +234,7 @@ def _retired(probes: bool) -> list[str]:
     """
     return [] if probes else sorted(RETIRED_REASONS)
 #: Due: free (pending, or held by a lease that ran out) and past its quiet window.
-_DUE = (
+DUE_TIME = (
     "(r.status = $pending OR (r.status = $leased AND r.lease_until < $now)) "
     "AND r.not_before <= $now"
 )
@@ -300,17 +298,14 @@ FIXTURE_PROBE_KINDS = (PROBE_FIXTURE_HOLDS, PROBE_FIXTURE_GROWN, PROBE_FIXTURE_O
 #: (`CAUSE_DISMISSED`) dropped exactly the answers the share counts. A request carries no kind.
 _KNOWN_TO_HOLD = f"coalesce(r.kind, '') IN {list(HOLDS_PROBE_KINDS)!r}"
 
-DUE_CYPHER = f"""
-// claim-review-queue:due
-MATCH (r:ClaimReviewRequest)
-WHERE r.project_id = $pid AND r.status IN [$pending, $leased] AND {_DUE} AND {_REQUESTED_ONLY}
-WITH r ORDER BY {_ORDER} LIMIT $scan
-OPTIONAL MATCH (k:KnowledgeEntry {{fqn: r.entry_fqn}})
-OPTIONAL MATCH (b:Branch {{fqn: r.line_fqn}})
-OPTIONAL MATCH (other:KnowledgeEntry {{fqn: r.other_entry_fqn}})
-OPTIONAL MATCH (rival:KnowledgeRevision {{fqn: r.other_entry_fqn}})
-RETURN r.fqn AS fqn, r.line_fqn AS line_fqn,
-       k IS NOT NULL AND {_UNDER_REVIEW} AS visible,
+DUE_SUBJECTS = """
+OPTIONAL MATCH (k:KnowledgeEntry {fqn: r.entry_fqn})
+OPTIONAL MATCH (b:Branch {fqn: r.line_fqn})
+OPTIONAL MATCH (other:KnowledgeEntry {fqn: r.other_entry_fqn})
+OPTIONAL MATCH (rival:KnowledgeRevision {fqn: r.other_entry_fqn})
+"""
+DUE_ELIGIBILITY = f"""
+k IS NOT NULL AND {_UNDER_REVIEW} AS visible,
        coalesce(r.task, $code) <> $pair OR (other IS NOT NULL AND {_OTHER_VISIBLE})
          OR (rival IS NOT NULL AND coalesce(rival.tombstone, '') <> 'true')
          OR (k IS NOT NULL AND r.other_entry_fqn = {text_address("k")}) AS other_visible,
@@ -323,13 +318,27 @@ RETURN r.fqn AS fqn, r.line_fqn AS line_fqn,
        k IS NOT NULL AND {borrowed_not_a_change("r", "k", "b")} AS borrowed_not_a_change
 """
 
+DUE_READY = (
+    "visible AND other_visible AND NOT ticket_history AND NOT retired_only AND NOT open_form_probe "
+    "AND line_live AND NOT dismissed AND NOT borrowed_not_a_change"
+)
+
+DUE_CYPHER = f"""
+// claim-review-queue:due
+MATCH (r:ClaimReviewRequest)
+WHERE r.project_id = $pid AND r.status IN [$pending, $leased] AND {DUE_TIME} AND {_REQUESTED_ONLY}
+WITH r ORDER BY {_ORDER} LIMIT $scan
+{DUE_SUBJECTS}
+RETURN r.fqn AS fqn, r.line_fqn AS line_fqn, {DUE_ELIGIBILITY}
+"""
+
 CLOSE_GONE_CYPHER = """
 // claim-review-queue:close-gone
 UNWIND $rows AS row
 MATCH (r:ClaimReviewRequest {fqn: row.fqn})
 WHERE r.status IN [$pending, $leased]
 SET r.status = $obsolete, r.cause = row.cause, r.obsoleted_at = $now
-REMOVE r.lease_run, r.lease_until
+REMOVE r.lease_run, r.lease_until, r.waiting_for
 RETURN count(r) AS closed
 """
 
@@ -338,7 +347,7 @@ RETURN count(r) AS closed
 LINE_DUE_CYPHER = f"""
 // claim-review-queue:line-due
 MATCH (r:ClaimReviewRequest)
-WHERE r.project_id = $pid AND r.status IN [$pending, $leased] AND r.line_fqn = $line AND {_DUE}
+WHERE r.project_id = $pid AND r.status IN [$pending, $leased] AND r.line_fqn = $line AND {DUE_TIME}
   AND {_REQUESTED_ONLY}
 WITH r ORDER BY {_ORDER} LIMIT $scan
 MATCH (b:Branch {{fqn: $line}})
@@ -376,14 +385,15 @@ TAKE_CYPHER = f"""
 UNWIND $fqns AS fqn
 MATCH (r:ClaimReviewRequest {{fqn: fqn}})
 REMOVE r.lease_probe
-WITH r WHERE {_DUE}
+WITH r WHERE {DUE_TIME}
 SET r.status = $leased, r.lease_run = $run, r.lease_until = $until, r.leased_at = $now,
-    r.taken_at = $now
-REMOVE r.waiting_for
+    r.taken_at = $now, r.ordinary_credit = CASE WHEN r.requested_at IS NULL THEN $credits[r.fqn] END
+REMOVE r.waiting_for, r.leased_pair_hash, r.leased_other_pair_hash
 RETURN r.fqn AS fqn, r.entry_fqn AS entry_fqn, r.entry_hash AS entry_hash,
        coalesce(r.reasons, []) AS reasons, r.raised_at AS raised_at,
        coalesce(r.attempts, 0) AS attempts, coalesce(r.task, $code) AS task,
-       coalesce(r.other_entry_fqn, '') AS other_entry_fqn, coalesce(r.diff_before, '') AS diff_before
+       coalesce(r.other_entry_fqn, '') AS other_entry_fqn, coalesce(r.diff_before, '') AS diff_before,
+       r.ordinary_credit AS credit
 """
 
 #: What a run already holds — the answer to a lease asked again under the same run.
@@ -513,7 +523,7 @@ RETURN r.fqn AS fqn, r.status = $failed AS final
 DUE_PROJECTS_CYPHER = f"""
 // claim-review-queue:due-projects
 MATCH (r:ClaimReviewRequest)
-WHERE r.status IN [$pending, $leased] AND {_DUE}
+WHERE r.status IN [$pending, $leased] AND {DUE_TIME}
 WITH r.project_id AS project_id, count(r) AS due, min(r.raised_at) AS oldest,
      min({_EVENT}) AS oldest_change, count(r.requested_at) AS requested
 RETURN project_id, due, oldest, requested
@@ -529,8 +539,9 @@ MATCH (r:ClaimReviewRequest {fqn: row.fqn})
 WHERE r.project_id = $pid AND r.status = $leased AND r.lease_run = $run
 SET r.status = $pending, r.cause = row.cause, r.cause_at = $now, r.not_before = row.resume,
     r.run_id = $run, r.waiting_for = $worker
-REMOVE r.lease_run, r.lease_until, r.taken_at
-RETURN r.fqn AS fqn
+WITH r, r.ordinary_credit AS credit
+REMOVE r.lease_run, r.lease_until, r.taken_at, r.ordinary_credit
+RETURN r.fqn AS fqn, credit
 """
 
 #: A run met the account at its limit with a named lift: the whole queue waits until it (`account_hold`).
@@ -607,41 +618,6 @@ MATCH (h:{ACCOUNT_HOLD_LABEL} {{fqn: $fqn}}) WHERE h.until > $now
 RETURN h.until AS until, h.cause AS cause, h.run_id AS run_id, h.project_id AS project_id
 """
 
-#: How many of the requests in scope (`r`) are pairs — one spelling for what waits and for what went
-#: today, so the settings line and panel 07 cannot come to count different things (KR-27). A request
-#: raised before tasks were named has no `task` and is not counted here: it is a code task.
-_PAIRS_COUNTED = f"count(CASE WHEN r.task = '{KNOWLEDGE_REVIEW_TASK_PAIR}' THEN 1 END)"
-
-#: What the project handed the reviewer since the start of the day — its live requests and its
-#: calibration probes alike: the budget is the reviewer's work, whatever the work is for (KC-2.18).
-#: `taken_at` is stamped by the take and removed when the job never reached a worker (`WAIT_CYPHER`).
-#: A review a person asked for is outside the budget, and so outside this count — and so is a probe of
-#: a measurement a person asked for, once it is taken after the ask: one taken before was the day's.
-#: Split by kind too (KR-23): the code tasks, the pairs and the probes of what was spent — a request
-#: raised before tasks were named is a code task.
-#: Each lookup seeks the project's day by `(project_id, taken_at)`: requests and probes are never deleted, and one
-#: found by project and status read every request and probe the project ever had (KR-38, KR-40). The probe's ask is a
-#: CASE: a disjunction beside the seek ties with a union of two seeks on an empty index sample (KR-62).
-SPENT_CYPHER = f"""
-// claim-review-queue:spent
-UNWIND $pids AS pid
-CALL (pid) {{
-  MATCH (r:{REQUEST_LABEL})
-  USING INDEX SEEK r:{REQUEST_LABEL}(project_id, taken_at)
-  WHERE r.project_id = pid AND r.taken_at >= $day AND r.requested_at IS NULL
-  RETURN count(r) AS requests, {_PAIRS_COUNTED} AS pairs
-}}
-CALL (pid) {{
-  MATCH (p:ClaimReviewProbe)
-  USING INDEX SEEK p:ClaimReviewProbe(project_id, taken_at)
-  WHERE p.project_id = pid AND p.taken_at >= $day
-    AND (CASE WHEN p.requested_at IS NULL THEN true ELSE p.requested_at >= p.taken_at END)
-  RETURN count(p) AS probes
-}}
-RETURN pid AS project_id, requests + probes AS spent, probes AS probes_today,
-       requests - pairs AS code_today, pairs AS pairs_today
-"""
-
 #: The calibration probes waiting, per project (KR-23) — beside the requests the health read counts.
 PROBES_WAITING_CYPHER = """
 // claim-review-queue:probes-waiting
@@ -658,7 +634,7 @@ QUEUE_CYPHER = f"""
 // claim-review-queue:queue
 CALL () {{
   MATCH (r:{REQUEST_LABEL}) WHERE r.project_id = $pid AND r.status IN [$pending, $leased]
-  RETURN count(r) AS waiting, count(r.requested_at) AS requested, {_PAIRS_COUNTED} AS waiting_pairs,
+  RETURN count(r) AS waiting, count(r.requested_at) AS requested, {PAIRS_COUNTED} AS waiting_pairs,
          count(CASE WHEN coalesce(r.delivered, 0) > 0 THEN 1 END) AS read_waiting
 }}
 CALL () {{
@@ -669,14 +645,6 @@ OPTIONAL MATCH (s:KnowledgeReviewState {{fqn: $state}})
 RETURN waiting, requested, waiting_pairs, read_waiting, probes,
        coalesce(toString(s.paused_at), '') AS paused_at,
        coalesce(s.delivery_window_days, 0) AS read_window_days
-"""
-
-#: The due requests a person asked for, in one project — whether a lease may go past a spent budget.
-REQUESTED_DUE_CYPHER = f"""
-// claim-review-queue:requested-due
-MATCH (r:ClaimReviewRequest)
-WHERE r.project_id = $pid AND r.requested_at IS NOT NULL AND r.status IN [$pending, $leased] AND {_DUE}
-RETURN count(r) AS n
 """
 
 #: Mark the open requests of the named entries as asked for by a person; an entry with none open is
@@ -710,16 +678,6 @@ RETURN r.entry_fqn AS fqn, count(CASE WHEN no_answer THEN 1 END) AS no_answer,
 
 #: The most entries one request for review names — a person's list, not a sweep.
 REQUESTED_REVIEWS_MAX = 1_000
-
-#: Two runs of one project lease at once; the budget is the project's. The take writes the project's
-#: state node first, so the second take waits for the first to commit before it counts.
-BUDGET_LOCK_CYPHER = """
-// claim-review-queue:budget-lock
-OPTIONAL MATCH (s:KnowledgeReviewState {fqn: $state})
-SET s.budget_lock = $run
-RETURN count(s) AS locked
-"""
-
 
 #: The probes of a calibration (`claim_review_calibration`, R-KR-20) are taken, held and answered
 #: exactly as requests are, under a label of their own: nothing that reads the live queue — its
@@ -762,6 +720,7 @@ def _for_probes(cypher: str) -> str:
     )
 
 
+PROBE_DUE_SUBJECTS = _entry_or_fixture(DUE_SUBJECTS)
 PROBE_DUE_CYPHER = _for_probes(DUE_CYPHER)
 PROBE_CLOSE_GONE_CYPHER = _for_probes(CLOSE_GONE_CYPHER)
 PROBE_LINE_DUE_CYPHER = _for_probes(LINE_DUE_CYPHER)
@@ -775,7 +734,6 @@ PROBE_COMPARISON_CYPHER = _for_probes(COMPARISON_CYPHER)
 PROBE_CLOSE_CYPHER = _for_probes(CLOSE_CYPHER)
 PROBE_FAIL_CYPHER = _for_probes(FAIL_CYPHER)
 PROBE_WAIT_CYPHER = _for_probes(WAIT_CYPHER)
-PROBE_REQUESTED_DUE_CYPHER = _for_probes(REQUESTED_DUE_CYPHER)
 
 #: What became of every project's answers (KC-2.7): verdicts applied inside the window, held because
 #: the second opinion did not confirm them (KR-32: either spelling — rows from before it say
@@ -953,7 +911,7 @@ class Lease:
     checkout_committed_at: str = ""
     lease_until: str = ""
     items: list[LeasedReview] = field(default_factory=list)
-    #: Gone requests closed on the way (their entry or line went away).
+    #: Requests closed before review because their material is gone or already reviewed.
     closed: int = 0
     #: What is left of the project's daily budget after this lease; None — the project set none.
     budget_left: int | None = None
@@ -1107,11 +1065,6 @@ def _hold_named(outcomes: Sequence[ReviewOutcome], moment: datetime) -> tuple[st
     return max(limited) if limited else None
 
 
-#: How many times a run chooses again when another run took everything it chose first (KC-2.0):
-#: runs of one project start together, so one race is common, a third loss means the line is empty.
-LEASE_ROUNDS = 3
-
-
 async def lease_claim_reviews(
     repo: Neo4jRepository,
     *,
@@ -1124,106 +1077,26 @@ async def lease_claim_reviews(
     probes: bool = False,
     daily_budget: int | None = None,
 ) -> Lease:
-    """Take the due requests of one line for ``run_id`` and say what the reviewer is told.
+    """Lease one line's due reviews under the shared project lock (KQ-D1, ADR-195)."""
+    from graph_service.domain.claim_review_allocation import BatchSpace
+    from graph_service.domain.claim_review_leasing import LeaseOrder, lease
 
-    ``daily_budget`` is the project's (KC-2.18): no more than that many requests and probes are
-    handed to the reviewer per UTC day, and the take enforces it under the project's lock — two runs
-    leasing at once share it. None is no limit. What does NOT count: work no worker took
-    (`WAIT_CYPHER` gives it back), and anything closed instead of reviewed.
-
-    ``probes`` takes a calibration's probes instead (`claim_review_calibration`, R-KR-20) — the
-    same lease over the other label.
-
-    A review a person asked for (`request_claim_reviews`) is outside the budget: while any is due,
-    the lease takes only those, whatever the day has spent, and they do not count against it. So is
-    a probe of a measurement a person asked for (`claim_review_calibration.request_calibration`).
-    """
     if not run_id or limit < 1:
         msg = "a lease needs a run id and room for at least one request"
         raise ValueError(msg)
-    held = await repo.query(
-        PROBE_HELD_CYPHER if probes else HELD_CYPHER, pid=project_id, run=run_id, leased=REQUEST_LEASED,
-        code=KNOWLEDGE_REVIEW_TASK_CODE,
-    )
-    if held:
-        line_fqn, until = str(held[0]["line_fqn"]), str(held[0]["lease_until"])
-        lease = await _describe_line(repo, line_fqn, run_id=run_id, until=until, closed=0)
-        lease.items = await _material(repo, project_id, lease, held, probes=probes)
-        return lease
-    moment = now or datetime.now(UTC)
-    stamp, until = _iso(moment), _iso(moment + lease_for)
-    day = _iso(day_start(moment))
-    requested_only = False
-    if daily_budget is not None:
-        if await _requested_due(repo, project_id, stamp, probes=probes):
-            requested_only = True
-        else:
-            left = budget_left(daily_budget, await _spent(repo, project_id, day))
-            if not left:
-                return Lease(run_id=run_id, budget_left=0)
-            limit = min(limit, left)
-    closed, taken, seed_line = 0, [], ""
-    # A project's runs start together and read the same requests as due; the take re-reads them
-    # under its lock and one run wins. The loser chooses again from what is still due (KC-2.0)
-    # rather than holding its slot empty until the next dispatch.
-    for _ in range(LEASE_ROUNDS):
-        gone, seed_line = await _seed_line(
-            repo, project_id, stamp, probes=probes, requested_only=requested_only,
-        )
-        closed += gone
-        if not seed_line:
-            return Lease(run_id=run_id, closed=closed)
-        candidates = await repo.query(
-            PROBE_LINE_DUE_CYPHER if probes else LINE_DUE_CYPHER, pid=project_id, line=seed_line, now=stamp,
-            scan=limit * CANDIDATES_PER_SLOT, requested_only=requested_only,
-            uid=_NO_READER, retired=_retired(probes), **await _line_due_params(repo, project_id, seed_line),
-        )
-        chosen = choose_batch(candidates, limit=limit, budget_chars=material_budget_chars)
-        taken = await _take(
-            repo, chosen, run_id=run_id, stamp=stamp, until=until, probes=probes,
-            project_id=project_id, daily_budget=None if requested_only else daily_budget, day=day,
-        )
-        if taken or not chosen:
-            break
-    lease = await _describe_line(repo, seed_line, run_id=run_id, until=until, closed=closed)
-    if daily_budget is not None:
-        lease.budget_left = budget_left(daily_budget, await _spent(repo, project_id, day))
+    return await lease(repo, LeaseOrder(
+        project_id, run_id, (now or datetime.now(UTC)).astimezone(UTC), lease_for,
+        BatchSpace(limit, material_budget_chars), probes, daily_budget,
+    ))
+
+async def _fill_lease(
+    repo: Neo4jRepository, project_id: str, lease: Lease, taken: list[dict[str, Any]], admission_stamp: str | None,
+) -> Lease:
     if taken:
-        lease.items = await _material(repo, project_id, lease, taken, probes=probes)
+        lease.items = await _material(repo, project_id, lease, taken, probes=admission_stamp is None)
+    if admission_stamp is not None:
+        await claim_pair_admission.admit(repo, project_id, lease, admission_stamp)
     return lease
-
-
-async def _requested_due(repo: Neo4jRepository, project_id: str, stamp: str, *, probes: bool = False) -> int:
-    rows = await repo.query(
-        PROBE_REQUESTED_DUE_CYPHER if probes else REQUESTED_DUE_CYPHER, pid=project_id, now=stamp,
-        pending=REQUEST_PENDING, leased=REQUEST_LEASED,
-    )
-    return int(rows[0]["n"]) if rows else 0
-
-
-async def _seed_line(
-    repo: Neo4jRepository, project_id: str, stamp: str, *, probes: bool = False,
-    requested_only: bool = False,
-) -> tuple[int, str]:
-    """The line of the first due request still worth reviewing — closing gone ones on the way."""
-    closed = 0
-    for _ in range(SEED_ROUNDS):
-        rows = await repo.query(
-            PROBE_DUE_CYPHER if probes else DUE_CYPHER, pid=project_id, now=stamp, scan=DUE_SCAN,
-            requested_only=requested_only,
-            code=KNOWLEDGE_REVIEW_TASK_CODE, pair=KNOWLEDGE_REVIEW_TASK_PAIR,
-            active=BRANCH_STATUS_ACTIVE,
-            pending=REQUEST_PENDING, leased=REQUEST_LEASED, uid=_NO_READER, retired=_retired(probes),
-        )
-        gone = [{"fqn": row["fqn"], "cause": _closing_cause(row)} for row in rows if _closing_cause(row)]
-        if gone:
-            closed += await _close_gone(repo, gone, stamp, probes=probes)
-        live = next((row for row in rows if not _closing_cause(row)), None)
-        if live is not None:
-            return closed, str(live["line_fqn"])
-        if len(rows) < DUE_SCAN:
-            return closed, ""
-    return closed, ""
 
 
 def _closing_cause(row: Mapping[str, Any]) -> str:
@@ -1249,17 +1122,6 @@ def _closing_cause(row: Mapping[str, Any]) -> str:
     if row["borrowed_not_a_change"]:
         return CAUSE_BORROWED_NOT_A_CHANGE
     return ""
-
-
-async def _close_gone(
-    repo: Neo4jRepository, rows: list[dict[str, str]], stamp: str, *, probes: bool = False,
-) -> int:
-    async with repo.write_transaction(PROBE_LABEL if probes else REQUEST_LABEL) as tx:
-        result = await tx.query(
-            PROBE_CLOSE_GONE_CYPHER if probes else CLOSE_GONE_CYPHER, rows=rows, now=stamp,
-            pending=REQUEST_PENDING, leased=REQUEST_LEASED, obsolete=REQUEST_OBSOLETE,
-        )
-    return int(result[0]["closed"]) if result else 0
 
 
 def _directories(paths: Iterable[object]) -> list[tuple[str, ...]]:
@@ -1339,28 +1201,6 @@ async def _spent_row(repo: Neo4jRepository, project_id: str, day: str) -> Mappin
     total and its parts (KR-18, KR-27)."""
     rows = await repo.query(SPENT_CYPHER, pids=[project_id], day=day)
     return rows[0] if rows else None
-
-
-async def _take(
-    repo: Neo4jRepository, fqns: list[str], *, run_id: str, stamp: str, until: str,
-    probes: bool = False, project_id: str = "", daily_budget: int | None = None, day: str = "",
-) -> list[dict[str, Any]]:
-    if not fqns:
-        return []
-    async with repo.write_transaction(PROBE_LABEL if probes else REQUEST_LABEL) as tx:
-        if daily_budget is not None:
-            # Under the project's lock: what another run took a moment ago is counted here.
-            await tx.query(BUDGET_LOCK_CYPHER, state=review_state_fqn(project_id), run=run_id)
-            rows = await tx.query(SPENT_CYPHER, pids=[project_id], day=day)
-            fqns = fqns[:budget_left(daily_budget, int(rows[0]["spent"]) if rows else 0) or 0]
-            if not fqns:
-                return []
-        await tx.query(PROBE_LOCK_CYPHER if probes else LOCK_CYPHER, fqns=fqns, run=run_id)
-        return await tx.query(
-            PROBE_TAKE_CYPHER if probes else TAKE_CYPHER, fqns=fqns, run=run_id, now=stamp,
-            code=KNOWLEDGE_REVIEW_TASK_CODE,
-            until=until, pending=REQUEST_PENDING, leased=REQUEST_LEASED,
-        )
 
 
 async def _line_due_params(repo: Neo4jRepository, project_id: str, line_fqn: str) -> dict[str, Any]:
@@ -1612,9 +1452,13 @@ async def record_claim_review_outcomes(
     common = {"pid": project_id, "run": run_id, "now": stamp, "leased": REQUEST_LEASED}
     written: set[str] = set()
     answered = closed = retried = failed = waiting = 0
+    unreached = rows(OUTCOME_UNREACHED)
     async with repo.write_transaction(
         PROBE_LABEL if probes else REQUEST_LABEL, ACCOUNT_HOLD_LABEL, INSTRUMENT_LABEL, COMPARISON_LABEL,
+        STATE_LABEL,
     ) as tx:
+        if unreached:
+            await lock_project(tx, project_id, run_id, stamp)
         if orchestrator_identity or heard_worker:
             await tx.query(
                 INSTRUMENT_HEARD_CYPHER, fqn=INSTRUMENT_FQN, orchestrator=orchestrator_identity,
@@ -1640,31 +1484,36 @@ async def record_claim_review_outcomes(
             failed = sum(1 for r in result if r["final"])
             retried = len(result) - failed
             written.update(str(r["fqn"]) for r in result)
-        if batch := rows(OUTCOME_UNREACHED):
+        if unreached:
             result = await tx.query(
-                PROBE_WAIT_CYPHER if probes else WAIT_CYPHER, rows=batch, pending=REQUEST_PENDING,
+                PROBE_WAIT_CYPHER if probes else WAIT_CYPHER, rows=unreached, pending=REQUEST_PENDING,
                 worker=WAITING_FOR_WORKER, **common,
             )
+            await restore_credits(tx, project_id, result)
             waiting = len(result)
             written.update(str(r["fqn"]) for r in result)
         if comparisons := _comparison_rows(project_id, run_id, outcomes, written):
             await tx.query(
                 PROBE_COMPARISON_CYPHER if probes else COMPARISON_CYPHER, rows=comparisons, **common,
             )
-        # The account's word, kept whether or not the run still held what it reported on — it is a
-        # fact about the account, not about those requests. Only an answer lifts a hold: a "could
-        # not review" may come from the run itself (an entry too big to send) without the model.
-        if any(o.kind == OUTCOME_ANSWERED for o in outcomes):
-            await tx.query(LIFT_HOLD_CYPHER, fqn=ACCOUNT_HOLD_FQN, now=stamp, run=run_id)
-        if hold := _hold_named(outcomes, moment):
-            await tx.query(
-                HOLD_CYPHER, fqn=ACCOUNT_HOLD_FQN, until=hold[0], cause=hold[1], now=stamp,
-                pid=project_id, run=run_id,
-            )
+        await _record_account_outcomes(tx, outcomes, moment, project_id, run_id)
     lost = tuple(o.request_fqn for o in outcomes if o.request_fqn not in written)
     return RecordReport(
         answered=answered, closed=closed, retried=retried, failed=failed, waiting=waiting, lost=lost,
     )
+
+
+async def _record_account_outcomes(
+    tx: GraphTransaction, outcomes: Sequence[ReviewOutcome], moment: datetime, project_id: str, run_id: str,
+) -> None:
+    """Keep account evidence from any run, including one whose requests were leased again."""
+    stamp = _iso(moment)
+    if any(o.kind == OUTCOME_ANSWERED for o in outcomes):
+        await tx.query(LIFT_HOLD_CYPHER, fqn=ACCOUNT_HOLD_FQN, now=stamp, run=run_id)
+    if hold := _hold_named(outcomes, moment):
+        await tx.query(
+            HOLD_CYPHER, fqn=ACCOUNT_HOLD_FQN, until=hold[0], cause=hold[1], now=stamp, pid=project_id, run=run_id,
+        )
 
 
 def _outcome_rows(

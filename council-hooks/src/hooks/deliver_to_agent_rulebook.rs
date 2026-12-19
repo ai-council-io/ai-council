@@ -5,11 +5,12 @@
 //!
 //! An agent whose only channel beside a call cannot carry the whole rulebook is handed it in PAGES
 //! (`super::rulebook_pages`): the marker is the last page's business, and the pages' own state lives
-//! beside it.
+//! beside it — including how many times the page has been handed over without a receipt.
 //!
 //! What it does not do: write the marker or the versions — they describe a window, and are booked
 //! when the transcript confirms the refusal arrived (`crate::owed`); fetch while a neighbour's claim
-//! is live; send a rulebook the window already holds.
+//! is live; send a rulebook the window already holds; hand one page over past
+//! `rulebook_pages::MAX_HAND_OVERS` attempts that nobody confirmed.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -40,6 +41,9 @@ pub(super) struct Rulebook {
     pub(super) parts: String,
     /// The pages state the next call must find once this page arrived; `None` when it is the last.
     pub(super) next_page: Option<String>,
+    /// True for a page: the narrow channel carries it as `additionalContext` beside the call, not as
+    /// a refusal (`deliver_to_agent::hand_over`).
+    pub(super) paged: bool,
     text: String,
     _claim: Claim,
 }
@@ -94,6 +98,7 @@ fn whole(call: &Call, project: &Project, marker: &Path, claim: Claim) -> Option<
         versions: Some(versions),
         parts: parts.to_owned(),
         next_page: None,
+        paged: false,
         text,
         _claim: claim,
     })
@@ -130,6 +135,7 @@ fn paged(
         versions: last.then(|| state.versions.clone()),
         parts,
         next_page: (!last).then(|| next.written()),
+        paged: true,
         text: page,
         _claim: claim,
     })

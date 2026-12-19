@@ -98,6 +98,13 @@ _DESTRUCTIVE = re.compile(
 #: site fails the build until somebody judges it — that is the whole mechanism.
 _CLASSIFIED: dict[tuple[str, str], str] = {
     (
+        "ee/infrastructure/smoke/project-by-link-leg.sh",
+        '[[ ! "$BASE" =~ ^https?://(localhost|',
+    ): (
+        "The alternation is a Bash regular expression within [[ ... ]]. No command "
+        "is piped, and a non-local API endpoint is refused before changing the stand."
+    ),
+    (
         "infrastructure/scripts/install-council-agent.sh",
         "docker info 2>/dev/null | grep -q sysbox-runc",
     ): (

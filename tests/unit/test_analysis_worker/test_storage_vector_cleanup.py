@@ -694,7 +694,8 @@ class TestLayerEdgeSweep:
         """The layer's own edge kinds are swept of what this store did not write again, so removed
         imports/memberships do not linger — keyed on the source label and the writer the stamp names,
         so a shared edge name stays the layer's own."""
-        await _sweep_layer_edges(mock_graph_stub, "p", "L2_dependencies", "L2_dependencies:store-1", LAYER_EDGE_SPECS)
+        live = json.dumps({"L2_dependencies:store-1": True})
+        await _sweep_layer_edges(mock_graph_stub, "p", "L2_dependencies", live, LAYER_EDGE_SPECS)
         sweeps = [
             c.args[0] for c in mock_graph_stub.query.await_args_list
             if "DELETE r" in c.args[0].cypher
@@ -703,7 +704,7 @@ class TestLayerEdgeSweep:
         assert any(":DEPENDS_ON" in q.cypher for q in sweeps)
         assert all("WHERE" in q.cypher for q in sweeps)
         assert all(LAYER_STORE_PROPERTY in q.cypher for q in sweeps)
-        assert all(q.parameters.get("layer_store") == "L2_dependencies:store-1" for q in sweeps)
+        assert all(q.parameters.get("live_stamps") == live for q in sweeps)
         assert all(q.parameters.get("writer") == "L2_dependencies:" for q in sweeps)
 
 

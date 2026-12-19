@@ -3,6 +3,8 @@ import { Link, useParams, useSearchParams } from 'react-router'
 import { BookCheck, Undo2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { ListPane } from '@/components/common/ListPane'
+import { SplitView, WorkPage, WorkPageHeader } from '@/components/common/WorkPage'
 import { LoadingSpinner } from '@/components/common/LoadingSpinner'
 import { entryHref } from '@/features/knowledge/lib/entry-link'
 import { useProject } from '@/features/projects/api/use-project'
@@ -49,23 +51,22 @@ export function KnowledgeReviewPage() {
     setParams(next, { replace: true })
   }
 
-  return (
-    <div className="w-full space-y-6 p-4 lg:p-6">
-      <header className="space-y-2">
-        <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
-          <BookCheck className="h-5 w-5 shrink-0 text-muted-foreground" />
-          Knowledge review
-        </h1>
-        <p className="max-w-prose text-sm leading-relaxed text-muted-foreground">
-          What reviews of this project&apos;s knowledge found, and what was done with it. A review never rewrites
-          or hides an entry: it marks it — outdated since a commit, superseded in whole or in part, disputed — and
-          readers get the entry with its marks beside it.
-        </p>
-      </header>
-
-      <Journal projectId={projectId} entry={entry} mayEdit={mayEdit} onClearEntry={clearEntry} />
-    </div>
+  const header = (
+    <WorkPageHeader title="Knowledge review" detailOpen={false}
+      icon={<BookCheck className="h-5 w-5 shrink-0 text-muted-foreground" />}>
+      <p className="max-w-prose text-sm leading-relaxed text-muted-foreground">
+        What reviews of this project&apos;s knowledge found, and what was done with it. A review never rewrites
+        or hides an entry: it marks it — outdated since a commit, superseded in whole or in part, disputed — and
+        readers get the entry with its marks beside it.
+      </p>
+    </WorkPageHeader>
   )
+  const journal = (
+    <ListPane label="Knowledge review journal" viewportRef={null}>
+      <Journal projectId={projectId} entry={entry} mayEdit={mayEdit} onClearEntry={clearEntry} />
+    </ListPane>
+  )
+  return <WorkPage header={header}><SplitView list={journal} /></WorkPage>
 }
 
 const OP_WORDS: Record<string, string> = {

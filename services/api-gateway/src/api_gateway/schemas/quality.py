@@ -48,14 +48,9 @@ class SmellsResponse(BaseModel):
     paths_unresolved: int = 0
 
 
-class ProblemsByKindQuery(BaseModel):
-    """The query of `GET /projects/{id}/problems-by-kind`: one page of the problems of one kind.
+class ProblemFeedQuery(BaseModel):
+    """The reader's line for the problem feed."""
 
-    The page's size is graph-service's to bound — 0 takes its default, and a limit past its ceiling is
-    held to it — and the answer names the offset and limit it actually read beside the kind's `total`.
-    """
-
-    kind: str = Field(..., description="Problem kind: a smell_type or a rule_id")
     branch: str = Field(
         "",
         description=(
@@ -67,6 +62,17 @@ class ProblemsByKindQuery(BaseModel):
         ),
     )
     repo: str = Field("", description="Repository id, when the project has several")
+    branch_unmeasured: bool = Field(False, description="Reader branch could not be measured")
+
+
+class RiskiestProblemsQuery(ProblemFeedQuery):
+    limit: int = Field(15, ge=1, le=100, description="Max problems to return")
+
+
+class ProblemsByKindQuery(ProblemFeedQuery):
+    """One page of problems of a single kind, with the size bounded by graph-service."""
+
+    kind: str = Field(..., description="Problem kind: a smell_type or a rule_id")
     offset: int = Field(0, ge=0, description="How many problems of the kind to skip, worst first")
     limit: int = Field(
         0, ge=0, description="The most problems to return; 0 takes graph-service's default page",

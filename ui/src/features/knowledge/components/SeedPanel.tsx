@@ -30,7 +30,7 @@ function summarise(run: KnowledgeSeedRun): string {
  * Runs by itself on a schedule for every project that has not been seeded; this
  * is the button for filling one now, and the record of what the last runs did.
  */
-export function SeedPanel({ projectId }: { projectId: string | undefined }) {
+export function SeedPanel({ projectId, canEdit }: { projectId: string | undefined; canEdit: boolean }) {
   const seedMutation = useSeedKnowledge(projectId)
   const { data } = useKnowledgeSeedRuns(projectId)
   const runs = data?.runs ?? EMPTY_RUNS
@@ -63,20 +63,7 @@ export function SeedPanel({ projectId }: { projectId: string | undefined }) {
             waits for your review.
           </p>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          className="gap-1 shrink-0"
-          onClick={fill}
-          disabled={seedMutation.isPending || !projectId}
-        >
-          {seedMutation.isPending ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <History className="h-3.5 w-3.5" />
-          )}
-          Fill from history
-        </Button>
+        {canEdit && <FillFromHistory pending={seedMutation.isPending} disabled={!projectId} onFill={fill} />}
       </div>
 
       {runs.length > 0 && (
@@ -102,5 +89,18 @@ export function SeedPanel({ projectId }: { projectId: string | undefined }) {
         </ul>
       )}
     </div>
+  )
+}
+
+function FillFromHistory({ pending, disabled, onFill }: {
+  pending: boolean
+  disabled: boolean
+  onFill: () => void
+}) {
+  return (
+    <Button variant="outline" size="sm" className="gap-1 shrink-0" onClick={onFill} disabled={pending || disabled}>
+      {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <History className="h-3.5 w-3.5" />}
+      Fill from history
+    </Button>
   )
 }

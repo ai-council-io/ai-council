@@ -160,8 +160,8 @@ from orchestrator_service.agent_control import (
 )
 from orchestrator_service.analysis_request import (
     AnalysisQueueInput,
-    AnalysisRequestSpec,
     analysis_child_workflow_id,
+    analysis_spec_from_rpc,
     queue_workflow_id,
 )
 from orchestrator_service.config import settings
@@ -390,25 +390,13 @@ class OrchestratorServiceImpl(HostCheckRpcs, DefectFixRpcs, OrchestratorServiceB
         finally:
             await close_channel_safely(channel)
 
-        # Unique key: user-initiated runs (manual, MCP, hooks, and the repo
-        # add/remove auto-trigger) must NEVER collapse into one another. Only
-        # the sweeps pass a stable key to dedup a re-fire of the same trigger.
-        spec = AnalysisRequestSpec(
-            project_id=req.project_id,
-            job_id=job_id,
-            request_key=job_id,
-            layers=list(req.layers) if req.layers else None,
-            changed_files=list(req.changed_files) if req.changed_files else None,
-            requester_user_id=req.user_id,
-        )
-
         await self._client.start_workflow(
             AnalysisQueueWorkflow.run,
             AnalysisQueueInput(project_id=req.project_id),
             id=queue_workflow_id(req.project_id),
             task_queue=settings.task_queue,
             start_signal="enqueue",
-            start_signal_args=[spec],
+            start_signal_args=[analysis_spec_from_rpc(req, job_id)],
             id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
         )
 

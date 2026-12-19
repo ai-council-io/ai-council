@@ -275,6 +275,31 @@ describe('a request that closed without a run', () => {
     expect(screen.getByRole('button', { name: /^review$/i })).toBeEnabled()
   })
 
+  it('shows the interruption after reload, without a pending review request', async () => {
+    mockedGet.mockResolvedValue({
+      data: {
+        run_id: 'interrupted-review', state: 'UNDETERMINED',
+        failure_reason: "Review service restarted before recording the review's outcome.",
+      },
+    } as never)
+    renderWith(activity({ incomplete_run_id: 'interrupted-review' }))
+
+    expect(await screen.findByText(/review service restarted/i)).toBeVisible()
+    expect(mockedGet).toHaveBeenCalledWith(`/projects/${PROJECT}/review-runs/interrupted-review`)
+    expect(mockedPost).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: /^review$/i })).toBeEnabled()
+  })
+
+  it('does not follow a superseded request when the journal has a newer answer', () => {
+    renderWith(activity({
+      incomplete_run_id: '',
+      request: request({ state: 'dispatched', closed_at: new Date().toISOString(), run_id: 'old-run' }),
+    }))
+
+    expect(mockedGet).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: /^review$/i })).toBeEnabled()
+  })
+
   it('a run the registry no longer holds says nothing — the request is history', async () => {
     mockedGet.mockResolvedValue({ data: { run_id: 'run-7', state: 'UNKNOWN', failure_reason: '' } } as never)
     renderWith(activity({

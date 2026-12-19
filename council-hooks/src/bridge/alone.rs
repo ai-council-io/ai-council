@@ -124,7 +124,7 @@ impl Bridge {
 
     /// A call of the stand-in's tool asks the server again, with a request the server knows.
     fn ask_again(self: &Arc<Self>, message: &Value, id: &Value) {
-        match self.upstream.send(&listing(id), false) {
+        match self.upstream.send(&listing(id), false, "", None) {
             Ok(_) => {
                 self.council_answered();
                 self.write(&stand_in::reachable_again(id).to_string());
@@ -139,7 +139,9 @@ impl Bridge {
         let os = std::env::consts::OS;
         while self.alone.load(Ordering::SeqCst) {
             thread::sleep(self.short);
-            let knocked = self.upstream.send(&listing(&json!(KNOCK_ID)), false);
+            let knocked = self
+                .upstream
+                .send(&listing(&json!(KNOCK_ID)), false, "", None);
             match knocked
                 .err()
                 .map(|why| stand_in::unreachable(&why, false, self.upstream.url(), os))

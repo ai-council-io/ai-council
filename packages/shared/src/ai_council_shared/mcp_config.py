@@ -48,8 +48,8 @@ SESSION_ID_HEADER = "X-AI-Council-Session-ID"
 #:                        time so it cannot be a previous tenant of a recycled pid
 #:   ``hook-unverified``  the marker was there and one side could not produce a start time
 #:   ``none``             a bridge is running and could not name the session
-#:   ``spawner``          no bridge, and none needed: the process that started the client named its
-#:                        own RUN — a chat dialog, a host job, a workspace task (``SESSION_SOURCE_SPAWNER``)
+#:   ``spawner``          the host named its run — a Codex thread, a chat dialog, a host job or a
+#:                        workspace task (``SESSION_SOURCE_SPAWNER``)
 #:   *absent*             no bridge: the client speaks to us directly and cannot name itself
 #:
 #: The distinction earns its place in the ONE message an unattributed agent reads: "install
@@ -62,13 +62,13 @@ SESSION_ID_HEADER = "X-AI-Council-Session-ID"
 #: ``/auth/whoami``, and nothing may ever be granted on the strength of these two.
 SESSION_SOURCE_HEADER = "X-AI-Council-Session-Source"
 
-#: The ``SESSION_SOURCE_HEADER`` value of a session named by its spawner rather than by a bridge.
+#: The ``SESSION_SOURCE_HEADER`` value of a session named by the host.
 #: Without it such a caller read as "no bridge", and a refusal sent a chat or a job to run
 #: install-hooks.sh — a remedy nothing inside either can apply (ADR-098).
 SESSION_SOURCE_SPAWNER = "spawner"
 
-#: Every value a client may put in ``SESSION_SOURCE_HEADER`` — the bridge's three and the
-#: spawners' one. The bridge ships without the repository and spells its own;
+#: Every value a client may put in ``SESSION_SOURCE_HEADER``.
+#: The bridge ships without the repository and spells its own;
 #: tests/unit/test_hooks/test_mcp_bridge.py holds the spellings together.
 SessionSource = Literal["hook", "hook-unverified", "none", "spawner"]
 SESSION_SOURCES: tuple[SessionSource, ...] = get_args(SessionSource)
@@ -134,6 +134,23 @@ def recorded_mark(declared: str | None, vocabulary: Collection[str]) -> str:
 #: therefore answers from the session's own readings first. Absent when the client did not
 #: start inside a working tree. Attribution, not authentication, like the two above.
 TREE_HEADER = "X-AI-Council-Tree"
+
+#: The branch git reads in the tree the bridge names — `git rev-parse --abbrev-ref HEAD` in the
+#: folder the client works in, measured ON EVERY TOOL CALL and not once at start-up, because a
+#: session that switched branches must not anchor a write on the one it left (defect 09173aad).
+#:
+#: It is the same measurement the context hook sends (`council-hooks context`), taken one hop
+#: earlier: the hook fires on a file operation, so a session that writes knowledge before opening
+#: any file has no reading anywhere, and its entry was written as knowledge of the project with
+#: "the writer's branch was not measured" although its checkout was right there (measured
+#: 2026-12-14: a write at 07:34, the session's first file read at 07:36).
+#:
+#: A measurement, not the caller's recollection: the bridge runs git in the caller's own working
+#: tree. The server uses it only where the gateway's memo has nothing — the hooks' reading of the
+#: session's own tree is finer, since a stdio server is spawned once. Absent outside a tree, on a
+#: detached HEAD, and from any client that does not run the bridge. Attribution, not
+#: authentication, like the headers above.
+BRANCH_HEADER = "X-AI-Council-Branch"
 
 #: The `params._meta` key of a tool call under which the stdio bridge says what git knows about each
 #: absolute path among the call's arguments: `{path: {repo_path, same_repository, remote, why}}`
@@ -232,6 +249,7 @@ def render_user_mcp_config(
 
 
 __all__ = [
+    "BRANCH_HEADER",
     "RECORDED_SESSION_SOURCES",
     "RUN_KINDS",
     "KNOWLEDGE_FILES_CALL_MAX_BYTES",

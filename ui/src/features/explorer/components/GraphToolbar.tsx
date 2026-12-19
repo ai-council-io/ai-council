@@ -72,7 +72,6 @@ export function GraphToolbar({
           </Badge>
         )}
 
-        {/* Level selector */}
         <div className="flex flex-wrap items-center gap-1">
           <span className="mr-1 text-xs text-muted-foreground">Level:</span>
           {levels.map((l) => (
@@ -81,6 +80,7 @@ export function GraphToolbar({
               variant={level === l.value ? 'default' : 'outline'}
               size="sm"
               className="h-7 px-2.5 text-xs"
+              aria-pressed={level === l.value}
               onClick={() => onLevelChange(l.value)}
             >
               {l.label}

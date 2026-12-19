@@ -910,6 +910,7 @@ message FindUsagesRequest {
   string project_id = 1;
   string fqn = 2;
   int32 limit = 3;
+  bool exclude_tests = 4;
 }
 
 message FindPathRequest {
@@ -946,6 +947,8 @@ message ProblemKindsRequest {
   string project_id = 1;
   string branch = 2;
   string repo_id = 3;
+  // An empty branch after measurement failed, rather than an explicit base read.
+  bool branch_unmeasured = 4;
 }
 
 message RiskiestProblemsRequest {
@@ -954,6 +957,7 @@ message RiskiestProblemsRequest {
   // The reader's line, as on ProblemKindsRequest. Empty = the base.
   string branch = 3;
   string repo_id = 4;
+  bool branch_unmeasured = 5;
 }
 
 // One page of the problems of one kind. The answer carries the kind's whole count beside the page,
@@ -967,6 +971,7 @@ message ProblemsByKindRequest {
   string repo_id = 4;
   int32 offset = 5;
   int32 limit = 6;
+  bool branch_unmeasured = 7;
 }
 
 message ResolveLocationRequest {
@@ -987,6 +992,10 @@ message GetEntityContextRequest {
   string project_id = 1;
   string fqn = 2;
   string caller_user_id = 3;  // For draft filtering (empty = show only non-drafts)
+  // The reader's line scopes linked knowledge (ADR-061 §13, ADR-233).
+  string branch = 4;
+  string repo_id = 5;
+  string base = 6;
 }
 
 // --- Convention messages ---
@@ -1928,6 +1937,8 @@ message BranchSpec {
   // of the line's journal of observations; "unknown" — git could not tell (a shallow clone cannot prove
   // a negative); "" — not judged (the tip did not move, or the graph had none).
   string tip_move = 13;
+  // Why the parent could not be re-established from the history available in this pass.
+  string parent_unknown = 14;
 }
 
 // One observed merge — from the forge or from history.
@@ -2691,6 +2702,7 @@ message DueClaimReviewProject {
 
 message GetKnowledgeReviewQueueRequest {
   string project_id = 1;
+  bool include_diagnostics = 2;
 }
 
 message KnowledgeReviewQueue {
@@ -2720,6 +2732,7 @@ message KnowledgeReviewQueue {
   optional int32 waiting_pairs = 10;
   optional int32 taken_today_code = 11;
   optional int32 taken_today_pairs = 12;
+  optional ai_council.common.v1.KnowledgeReviewQueueDiagnostics diagnostics = 13;
 }
 
 message RequestClaimReviewsRequest {
@@ -2777,7 +2790,9 @@ message RequestKnowledgeReviewCalibrationResponse {
   string requested_at = 4;
 }
 
-message GetKnowledgeReviewHealthRequest {}
+message GetKnowledgeReviewHealthRequest {
+  bool include_diagnostics = 1;
+}
 
 // One project's knowledge review, read off its requests.
 message KnowledgeReviewProjectHealth {
@@ -2881,6 +2896,7 @@ message KnowledgeReviewProjectHealth {
   // at `oversized_at`; unset when no sweep has counted them: not measured is not 0.
   optional int32 oversized_entries = 54;
   string oversized_at = 55;
+  optional ai_council.common.v1.KnowledgeReviewQueueDiagnostics diagnostics = 56;
 }
 
 // Where a project's measurement of the reviewer stands (R-KR-20), beside the reviewer answering its

@@ -1,10 +1,11 @@
 //! `bash_reads::reads` against the decision it ports: `_bash_reads`, the Python embedded in
 //! `kb-gate.sh` at the commit below (read with `git show`), run by `python3` on the same commands.
 //! Per command both answer the same: not a read of the project (the reference's exit 1), or the
-//! operand lines it prints (`+<operand>` or `*`).
+//! operand lines it prints (`+<operand>` or `*`). Git classification deliberately diverges
+//! from the Python reference and is covered by `kb_gate_from_a_subdirectory`.
 //!
 //! The commands are built here, one per rule, and — with `KB_PARITY_CORPUS` naming a directory of
-//! transcripts — every Bash command an agent ran in them. Without it the corpus half says so.
+//! transcripts — the Bash commands outside the Git classifier. Without it the corpus half says so.
 
 use std::io::Write;
 use std::path::Path;
@@ -117,10 +118,6 @@ const BUILT: &[&str] = &[
     "for f in *.py; do cat $f; done",
     "for f in /tmp/*.log; do cat $f; done",
     "grep -rn foo",
-    "git show HEAD:a.py",
-    "git show abc123",
-    "git log -p -- x.py",
-    "git blame x.py",
     "sudo timeout 30 cat /w/proj/a.py",
     "cat /etc/hosts",
     "tail -n 100 log.txt",
@@ -154,7 +151,7 @@ fn every_rule_answers_as_the_decision_it_ports() {
     );
 }
 
-/// Every Bash command an agent ran in the transcripts under `root`.
+/// Bash commands under `root` that still use the ported classification rules.
 fn corpus(root: &Path) -> Vec<String> {
     let mut commands = Vec::new();
     for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
@@ -177,6 +174,8 @@ fn corpus(root: &Path) -> Vec<String> {
             }
         }
     }
+    let git = regex_lite::Regex::new(r"\bgit\s").unwrap();
+    commands.retain(|command| !git.is_match(command));
     commands
 }
 

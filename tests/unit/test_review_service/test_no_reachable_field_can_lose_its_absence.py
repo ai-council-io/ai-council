@@ -169,7 +169,11 @@ def test_the_walk_reaches_every_message_the_contract_declares() -> None:
         name for name in reached
         if not messages[name].get("options", {}).get("mapEntry")
     }
-    short_names = {name.rsplit(".", 1)[-1] for name in reached}
+    # This side of the comparison reads declarations in review.proto. Imported
+    # messages still participate in the transitive field checks below.
+    short_names = {
+        name.rsplit(".", 1)[-1] for name in reached if name.startswith(f"{_REVIEW_PACKAGE}.")
+    }
     declared = _declared_in_source()
 
     assert declared, "the source parse found no message — it is broken, not the file"

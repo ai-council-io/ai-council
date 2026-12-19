@@ -34,6 +34,8 @@ from ai_council_proto.ai_council.state.v1 import (
     UpsertForgeInstallationRequest,
     UpsertForgeInstallationResponse,
 )
+from ai_council_shared.forge_errors import ForgeFailure
+from forge_service.connection_diagnostics import ForgeConnectionError
 from forge_service.oauth import AppPage, GitHubAppInstallFlow
 
 # --------------------------------------------------------------------------- #
@@ -231,15 +233,17 @@ class TestCompleteFlow:
 
     async def test_unknown_state_raises(self) -> None:
         flow, _, _ = _build_flow()
-        with pytest.raises(RuntimeError, match="unknown or already consumed"):
+        with pytest.raises(ForgeConnectionError) as error:
             await flow.complete_flow(state="never-started", installation_id="1")
+        assert error.value.reason is ForgeFailure.STATE_INVALID
 
     async def test_replay_second_consume_raises(self) -> None:
         flow, _, _ = _build_flow()
         start = await flow.start_flow(user_id="u-1", next_url="")
         await flow.complete_flow(state=start.state, installation_id="1")
-        with pytest.raises(RuntimeError, match="unknown or already consumed"):
+        with pytest.raises(ForgeConnectionError) as error:
             await flow.complete_flow(state=start.state, installation_id="1")
+        assert error.value.reason is ForgeFailure.STATE_INVALID
 
     async def test_cross_provider_state_rejected(self) -> None:
         """A state row created for GitLab must not be consumable by GitHub."""
@@ -254,11 +258,12 @@ class TestCompleteFlow:
             pkce_verifier="v",
             created_at=Timestamp(seconds=0),
         )
-        with pytest.raises(RuntimeError, match="provider"):
+        with pytest.raises(ForgeConnectionError) as error:
             await flow.complete_flow(
                 state=gitlab_state,
                 installation_id="1",
             )
+        assert error.value.reason is ForgeFailure.STATE_INVALID
 
     async def test_missing_state_rejected(self) -> None:
         flow, _, _ = _build_flow()

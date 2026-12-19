@@ -30,6 +30,7 @@ from ai_council_proto.ai_council.forge.v1 import (
     ListReposRequest,
     PollSinceRequest,
 )
+from ai_council_shared.outbound_url import OutboundUrlRefusedError
 from forge_service.adapter import (
     Branch,
     Commit,
@@ -675,6 +676,13 @@ class TestErrorTranslation:
             )
         assert exc.value.status == grpclib.const.Status.FAILED_PRECONDITION
         assert "keycloak/keycloak" in str(exc.value.message)
+
+    async def test_invalid_api_base_is_refused_during_resolution(self) -> None:
+        servicer, resolver = _servicer(_FakeAdapter())
+        resolver.exception = OutboundUrlRefusedError("Invalid forge API base")
+        with pytest.raises(grpclib.GRPCError, match="forge_invalid_address") as exc:
+            await servicer.list_repos(ListReposRequest(user_id="u-1", provider="gitlab"))
+        assert exc.value.status == grpclib.Status.FAILED_PRECONDITION
 
     async def test_resolver_failure_propagates(self) -> None:
         """Resolver-level failures (no installation, revoked token) bubble up."""

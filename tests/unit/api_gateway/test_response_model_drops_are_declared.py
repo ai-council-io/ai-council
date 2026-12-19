@@ -313,10 +313,10 @@ class TestADropOnPurpose:
         path = "/api/v1/projects/{project_id}/entity-context/{fqn:path}"
         assert _DELIBERATE_DROPS[path] == frozenset({"file_path", "start_line", "end_line"})
 
-        # The whole route module, not the handler alone: the handler hands the payload to
-        # `_read_source`, which is where the top-level copy is read.
+        # The handler delegates loading; the loader reads the source with the top-level copy.
         source = _inspect.getsource(entity_context)
-        assert "_read_source(" in _inspect.getsource(entity_context.get_entity_context)
+        assert "_load_context(" in _inspect.getsource(entity_context.get_entity_context)
+        assert "_read_source(" in _inspect.getsource(entity_context._load_context)
         for key in ("file_path", "start_line", "end_line"):
             assert f'data.get("{key}")' in source, (
                 f"the route no longer reads the top-level `{key}` — check whether "

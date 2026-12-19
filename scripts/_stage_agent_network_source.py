@@ -16,7 +16,7 @@ The closure is that of the three programs the host-runtime archive carries:
 ``agent-job-worker``. A Council installed without a checkout builds its own host processes
 from these same pieces (``scripts/host_runtime.py``, OC-7.11), as the paid build's host
 runs them from the archive. ``uv export`` takes one package at a time, so the closure is
-the union of one export per program, each package pinned once.
+the union of one export per program, preserving the lock's environment markers.
 
 Every piece must be a function of the source, or ``bundle_id`` moves on a rebuild of an
 unchanged tree and every VM is offered an update that changes nothing. Hence the export is
@@ -88,19 +88,24 @@ def split_export(text: str) -> tuple[list[str], str]:
     """``uv export --no-editable`` output, one export or several of one lock run together →
     (workspace member paths, requirements text)."""
     members: set[str] = set()
-    pins: dict[str, tuple[str, str]] = {}
+    pins: dict[str, dict[str, tuple[str, str]]] = {}
     for line in _logical_lines(text):
         if line.startswith("./"):
             members.add(line.split()[0])
             continue
         requirement, body = _render_pin(line)
-        name = requirement.split("==")[0].split(";")[0].strip()
-        if name in pins and pins[name] != (requirement, body):
-            raise ValueError(f"{name} is pinned two ways: {pins[name][0]!r} and {requirement!r}")
-        pins[name] = (requirement, body)
+        pin, _, marker = requirement.partition(";")
+        name = pin.split("==")[0].strip()
+        marker = marker.strip()
+        variants = pins.setdefault(name, {})
+        for existing_marker, existing in variants.items():
+            if existing != (requirement, body) and (not marker or not existing_marker or marker == existing_marker):
+                raise ValueError(f"{name} is pinned two ways: {existing[0]!r} and {requirement!r}")
+        variants[marker] = (requirement, body)
     if not members:
         raise ValueError(f"the export of {AGENT_PACKAGE} names no workspace member to build")
-    requirements = "".join(body + "\n" for _, body in sorted(pins.values()))
+    all_pins = sorted(pin for variants in pins.values() for pin in variants.values())
+    requirements = "".join(body + "\n" for _, body in all_pins)
     return sorted(members), requirements
 
 

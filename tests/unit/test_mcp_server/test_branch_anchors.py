@@ -13,6 +13,7 @@ from mcp_server.tools.branch_anchors import (
     _anchors_for_named_branch,
     resolve_anchors,
 )
+from mcp_server.writer_line import WriterLine
 
 from tests.unit.mcp_caller import calling_as
 
@@ -209,9 +210,10 @@ class TestTheStandIsStamped:
         written to protect had just been extended to a second tool it could not see. A test
         that names its subject cannot follow it.
         """
+        from mcp_server.tools import branch_anchors
         from mcp_server.tools import knowledge_tool as kt
 
-        sent: list[dict[str, object]] = []
+        sent: list[tuple[dict[str, object], WriterLine]] = []
 
         class _Fake:
             async def list_branches(self, _pid: str) -> dict[str, object]:
@@ -233,9 +235,9 @@ class TestTheStandIsStamped:
                 }
 
             async def create_knowledge(
-                self, _pid: str, data: dict[str, object], *, line: object,
+                self, _pid: str, data: dict[str, object], *, line: WriterLine,
             ) -> dict[str, object]:
-                sent.append(data)
+                sent.append((data, line))
                 return {"fqn": "p::knowledge/note/1", "linked_count": 1}
 
             async def find_similar_knowledge(
@@ -253,6 +255,7 @@ class TestTheStandIsStamped:
         monkeypatch.setattr(kt, "resolve_project", _pid)
         monkeypatch.setattr(kt, "resolve_repo", _repo_id)
         monkeypatch.setattr(kt, "current_task_id", lambda: "task-77")
+        monkeypatch.setattr(branch_anchors, "current_task_id", lambda: "task-77")
 
         store = getattr(kt.store_knowledge, "fn", kt.store_knowledge)
         batch = getattr(kt.batch_store_knowledge, "fn", kt.batch_store_knowledge)
@@ -265,11 +268,9 @@ class TestTheStandIsStamped:
         )
 
         assert len(sent) == 2
-        for data in sent:
+        for data, line in sent:
             anchors = cast("list[dict[str, str]]", data["anchors"])
-            assert anchors[0]["task_id"] == "task-77", (
-                "an unstamped pending entry is invisible to everyone, its author included"
-            )
+            assert anchors[0]["task_id"] == line.task_id == "task-77"
 
     def test_the_read_path_names_the_task(self) -> None:
         """Read by NAME, not by line number.

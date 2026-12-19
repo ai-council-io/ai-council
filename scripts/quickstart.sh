@@ -57,8 +57,10 @@ Usage: scripts/quickstart.sh [--registry REGISTRY] [--tag TAG] [--no-pull] | [--
 
 Installs AI Council from this checkout on prebuilt images, or with --from-source on images
 built here from this checkout, and updates it when run again.
-The first run asks three things (or reads them from the environment) and writes them to
-infrastructure/.env; later runs ask nothing and keep every value and secret there.
+The first run asks three things — and a fourth when the address is not localhost — or reads
+them from the environment, and writes them to infrastructure/.env; later runs ask nothing and
+keep every value and secret there. With an address other than localhost it sets the preview
+domain from that address and prints the wildcard DNS record workspace-task previews need.
 
 Options:
   --registry REGISTRY  where the images live, e.g. registry.example.com/ai-council
@@ -89,6 +91,10 @@ Answers for an unattended first run (otherwise asked, with the default in bracke
   AIC_PROJECTS_DIR     the directory with projects to analyse, mounted read-only
                                                            [\$HOME/ai-council/projects]
   AIC_UI_BASE_URL      the address browsers open AI Council on [http://localhost]
+  AIC_PREVIEW_DOMAIN   the suffix workspace-task previews open under; a wildcard DNS
+                       record *.DOMAIN must point at this host. Its default is
+                       preview.<host of AIC_UI_BASE_URL> there; empty keeps previews on
+                       this machine only (also the default for a localhost address)
 The administrator's password is generated and printed at the end.
 HELP
 }
@@ -177,18 +183,84 @@ ask() {
     fi
 }
 
+# The UI address answers the preview question: preview.<host>, or nothing for an IP address
+# (a wildcard DNS name cannot be built from one). Prints scheme, host, kind and the derived
+# suffix, tab-separated.
+preview_facts() {
+    python3 - "$1" <<'PY'
+import ipaddress
+import sys
+from urllib.parse import urlsplit
+
+raw = sys.argv[1].strip()
+parts = urlsplit(raw if "://" in raw else "http://" + raw)
+host = (parts.hostname or "").strip().lower().rstrip(".")
+scheme = (parts.scheme or "http").lower()
+if not host:
+    kind, derived = "none", ""
+elif host == "localhost" or host.endswith(".localhost"):
+    kind, derived = "local", ""
+else:
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        kind, derived = "name", f"preview.{host}"
+    else:
+        kind, derived = ("local", "") if address.is_loopback else ("ip", "")
+print(f"{scheme}\t{host}\t{kind}\t{derived}")
+PY
+}
+
+valid_preview_domain() {
+    [[ "$1" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]]
+}
+
+# Sets the preview domain the UI address implies and says which DNS record a remote server
+# needs. Localhost keeps the stack default; an empty answer or an IP address leaves previews
+# on this machine and says how to enable them.
+write_preview_values() {
+    local UI_SCHEME="$1" UI_HOST="$2" HOST_KIND="$3" PREVIEW_DOMAIN="$4"
+    if [[ -n "$PREVIEW_DOMAIN" && "$PREVIEW_DOMAIN" != "preview.localhost" && "$PREVIEW_DOMAIN" != *.localhost ]]; then
+        set_env AI_COUNCIL_PREVIEW_DOMAIN "$PREVIEW_DOMAIN"
+        local tls_note=""
+        if [[ "$UI_SCHEME" == https ]]; then
+            tls_note=" The preview opens in its own tab from an HTTPS page; the preview embedded in the page needs preview TLS (acme with a DNS provider token — infrastructure/.env.example)."
+        fi
+        log "Workspace task previews: add the DNS record *.${PREVIEW_DOMAIN} (A/AAAA) pointing at this host; previews open at http://<task>.${PREVIEW_DOMAIN}:8081/ from another machine.${tls_note}"
+    elif [[ "$HOST_KIND" == ip ]]; then
+        warn "workspace task previews stay on this machine: ${UI_HOST} is an IP address, and a preview URL needs a DNS name. Set AI_COUNCIL_PREVIEW_DOMAIN=preview.<your-domain> (a wildcard DNS record *.preview.<your-domain> pointing at this host) and run this command again."
+    elif [[ "$HOST_KIND" == name || "$HOST_KIND" == none ]]; then
+        local example="preview.<your-domain>"
+        [[ "$HOST_KIND" == name ]] && example="preview.${UI_HOST}"
+        warn "workspace task previews stay on this machine. To open them from another machine, set AI_COUNCIL_PREVIEW_DOMAIN (for example ${example}) and add the DNS record *.${example} (A/AAAA) pointing at this host."
+    fi
+}
+
 first_values() {
     local ADMIN_EMAIL PROJECTS_DIR UI_BASE_URL scheme=http
+    local UI_SCHEME UI_HOST HOST_KIND PREVIEW_DEFAULT PREVIEW_DOMAIN=""
     [[ -n "$TLS_CERT" ]] && scheme=https
     ask ADMIN_EMAIL "Administrator e-mail" "admin@ai-council.local"
     ask PROJECTS_DIR "Directory with projects to analyse (absolute path)" "$HOME/ai-council/projects"
     ask UI_BASE_URL "Address browsers open AI Council on" "$scheme://localhost"
     [[ "$PROJECTS_DIR" == /* ]] || error "the projects directory must be an absolute path: $PROJECTS_DIR"
     mkdir -p "$PROJECTS_DIR"
+    IFS=$'\t' read -r UI_SCHEME UI_HOST HOST_KIND PREVIEW_DEFAULT < <(preview_facts "$UI_BASE_URL")
+    if [[ "$HOST_KIND" == name || "$HOST_KIND" == ip || -n "${AIC_PREVIEW_DOMAIN:-}" ]]; then
+        ask PREVIEW_DOMAIN \
+            "Preview domain for workspace tasks (a wildcard DNS record *.DOMAIN must point at this host; empty keeps previews on this machine)" \
+            "$PREVIEW_DEFAULT"
+    fi
+    PREVIEW_DOMAIN="$(printf '%s' "$PREVIEW_DOMAIN" | tr '[:upper:]' '[:lower:]')"
+    PREVIEW_DOMAIN="${PREVIEW_DOMAIN%.}"
+    if [[ -n "$PREVIEW_DOMAIN" ]] && ! valid_preview_domain "$PREVIEW_DOMAIN"; then
+        error "the preview domain must be a DNS name like preview.example.com, got: $PREVIEW_DOMAIN"
+    fi
     set_env AI_COUNCIL_SEED_ADMIN_EMAIL "$ADMIN_EMAIL"
     set_env AI_COUNCIL_SEED_ADMIN_PASSWORD "$(python3 -c 'import secrets; print(secrets.token_urlsafe(16))')"
     set_env AI_COUNCIL_PROJECTS_DIR "$PROJECTS_DIR"
     set_env AI_COUNCIL_UI_BASE_URL "${UI_BASE_URL%/}"
+    write_preview_values "$UI_SCHEME" "$UI_HOST" "$HOST_KIND" "$PREVIEW_DOMAIN"
 }
 
 write_env() {

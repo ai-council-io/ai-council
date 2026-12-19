@@ -10,11 +10,16 @@
 //!
 //! The bridge is a transport: every message goes up as it came, except the client's answers to the one
 //! question the bridge asks it itself — `roots/list`, which folders it works in (`workplace.rs`). What
-//! it adds is only what this side can know, beside the call: the session, source, tree and run-kind
+//! it adds is only what this side can know, beside the call: the session, source, tree, branch and run-kind
 //! headers, what git says about an absolute path a tool call names (`paths.rs`), and the files a
 //! `store_knowledge_files` call names,
 //! read here so their text never passes through the model (`local_files.rs`, ADR-225). The headers are
 //! attribution, not authentication.
+//!
+//! The branch is measured on every tool call and not once at start-up (`session::branch_of`): the
+//! server can place a write on the caller's line only if somebody measured it, and the hooks measure
+//! it only when a file is opened — a session's first write otherwise landed as knowledge of the
+//! project with "the branch was not measured" (defect 09173aad).
 //!
 //! Registered with `--self-update` — for an agent Council puts no hooks into — it first detaches the
 //! install's check against Council, the one `self-update` hands over (HK-D21): nothing else would
@@ -50,7 +55,8 @@ use workplace::Workplace;
 pub use paths::{absolute_paths_in, PATH_FACTS_META};
 pub use stand_in::STAND_IN_META;
 pub use upstream::{
-    read_sse, RUN_KIND, RUN_KIND_HEADER, SESSION_ID_HEADER, SESSION_SOURCE_HEADER, TREE_HEADER,
+    read_sse, BRANCH_HEADER, RUN_KIND, RUN_KIND_HEADER, SESSION_ID_HEADER, SESSION_SOURCE_HEADER,
+    TREE_HEADER,
 };
 
 /// Socket-level inactivity limit for a tool call: it bounds silence, not duration.
@@ -257,7 +263,17 @@ impl Bridge {
             Some(message) => self.prepared(message, raw),
             None => raw,
         };
-        let messages = match self.upstream.send(&raw, long) {
+        // A tool call may write knowledge, so it carries the LINE its checkout is on — read here,
+        // when the call is made, because the server has no other source until this session's first
+        // file operation reports one (`session::branch_of`, defect 09173aad). The handshake and the
+        // listing write nothing and pay no git run.
+        let branch = if long {
+            session::branch_of(&self.workplace.place().dir)
+        } else {
+            String::new()
+        };
+        let codex_thread = parsed.as_ref().and_then(session::codex_thread_id);
+        let messages = match self.upstream.send(&raw, long, &branch, codex_thread) {
             Ok(messages) => messages,
             Err(why) => return self.fail(parsed.as_ref(), id.as_ref(), &why, long),
         };
@@ -287,7 +303,11 @@ impl Bridge {
             .pointer("/params/protocolVersion")
             .map(text_of)
             .unwrap_or_default();
-        self.upstream.note_client_initialize(&version, raw);
+        let codex = message
+            .pointer("/params/clientInfo/name")
+            .and_then(Value::as_str)
+            == Some(session::CODEX_CLIENT);
+        self.upstream.note_client_initialize(&version, raw, codex);
     }
 
     /// What goes up: `raw`, or the message re-encoded with the files and the path facts it was given.

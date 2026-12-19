@@ -3,16 +3,15 @@
 //! `config.json` → `projects.<name>` decides at once; else a resolution cached for ten minutes under
 //! `<state root>/_projects/resolved-<name>@<path>`; else mcp-server is asked
 //! (`GET <mcp>/hooks/project?name=…&remote=…`, the remote's digest only when the name was not set)
-//! and its answer is cached. `tests/project.rs` holds the cache file, the query and the answer to
-//! the real `common.sh`.
+//! and its answer is cached. A confirmed miss is kept for one minute for the same credentials and
+//! query, so a newly registered project becomes visible on the next lookup after expiry.
 //!
 //! What it does not do: refresh a cache line when the config names the project — the config wins
-//! before the cache is read, as in bash; tell a refused answer from an unreachable server — both are
-//! "no project", with the reason in the hook log.
+//! before the cache is read, as in bash. A failed lookup has no project id to return to the hook.
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use ring::digest;
 use serde_json::Value;
@@ -28,6 +27,7 @@ use crate::state;
 
 /// How long a resolution read from mcp-server is trusted.
 pub const CACHE_FOR: Duration = Duration::from_secs(10 * 60);
+const NO_MATCH_CACHE_FOR: Duration = Duration::from_secs(60);
 /// The cap on the question to mcp-server when `AI_COUNCIL_TIMEOUT` does not name one.
 const ASK_FOR: Duration = Duration::from_secs(2);
 
@@ -98,15 +98,26 @@ pub fn resolve(ask: &Ask, project_dir: &Path) -> Option<Project> {
     // directory: every bash hook that asked for its project left it, found or not.
     let _ = state::ensure_project_state_dir(ask.state_root);
     let cache = resolution_file(ask.state_root, project_dir, &name);
-    if let Some(project) = fresh(&cache) {
+    let cached = fresh(&cache);
+    if let Some(project) = cached.as_ref().and_then(|(line, _)| resolved_project(line)) {
         return Some(project);
     }
-    ask.config.token.as_ref()?;
-    let line = ask_mcp_server(ask, project_dir, &name, named.is_some())?;
-    if state::ensure_project_state_dir(ask.state_root).is_ok() {
-        let _ = fs::write(&cache, &line);
+    let token = ask.config.token.as_ref()?;
+    let url = lookup_url(ask, project_dir, &name, named.is_some());
+    // The leading space keeps the id empty for known() and for older readers.
+    let no_match = format!(
+        " no-visible-project {}",
+        sha256_hex(&format!("{url}\n{token}"))
+    );
+    if cached.is_some_and(|(line, age)| line == no_match && age < NO_MATCH_CACHE_FOR) {
+        return None;
     }
-    Some(take(&line))
+    let line = match ask_mcp_server(ask, &url, &name)? {
+        Lookup::Found(line) => line,
+        Lookup::NoVisibleMatch => no_match,
+    };
+    let _ = fs::write(cache, &line);
+    resolved_project(&line)
 }
 
 /// `hook_known_project`: the project of `dir` as far as it is known without the network — the
@@ -126,17 +137,19 @@ pub fn known(env: &Env, config: &Config, state_root: &Path, dir: &Path) -> Optio
     // `_projects` and keeps the root private on the way: asked even outside a project.
     let _ = state::ensure_project_state_dir(state_root);
     let line = fs::read_to_string(resolution_file(state_root, dir, &name)).ok()?;
-    let project = take(line.trim_end_matches('\n'));
-    (!project.id.is_empty()).then_some(project)
+    resolved_project(line.trim_end_matches('\n'))
 }
 
 /// `hook_project_resolution_file DIR NAME`: `resolved-<name, / as _>@<path, / as %>`, or
 /// `resolved-<name>-<16 hex of the path's sha256>` when that is longer than 200 characters.
+/// On Windows a key containing filename separators or reserved characters uses its full digest.
 pub fn resolution_file(state_root: &Path, dir: &Path, name: &str) -> PathBuf {
     let name = name.replace('/', "_");
     let path = dir.display().to_string();
     let mut key = format!("{name}@{}", path.replace('/', "%"));
-    if key.chars().count() > 200 {
+    if cfg!(windows) && key.contains([':', '\\', '<', '>', '"', '|', '?', '*']) {
+        key = sha256_hex(&key);
+    } else if key.chars().count() > 200 {
         key = format!("{name}-{}", &sha256_hex(&path)[..16]);
     }
     state::project_state_dir(state_root).join(format!("resolved-{key}"))
@@ -174,17 +187,24 @@ pub fn mcp_endpoint(env: &Env, config: &Config) -> String {
         .map_or(endpoint.clone(), str::to_owned)
 }
 
-fn ask_mcp_server(ask: &Ask, dir: &Path, name: &str, named: bool) -> Option<String> {
+enum Lookup {
+    Found(String),
+    NoVisibleMatch,
+}
+
+fn ask_mcp_server(ask: &Ask, url: &str, name: &str) -> Option<Lookup> {
     let cap = ask
         .env
         .get("AI_COUNCIL_TIMEOUT")
         .and_then(|s| s.parse().ok())
         .map_or(ASK_FOR, Duration::from_secs);
-    let answer = match ask
-        .http
-        .get_within(&lookup_url(ask, dir, name, named), ask.budget, cap)
-    {
+    let answer = match ask.http.get_within(url, ask.budget, cap) {
         Ok(answer) if answer.status == 200 => answer,
+        Ok(answer) if answer.status == 404 && is_no_visible_match(&answer.body) => {
+            ask.log
+                .step("project resolution: no visible project matches");
+            return Some(Lookup::NoVisibleMatch);
+        }
         Ok(answer) => {
             return said(
                 ask,
@@ -193,7 +213,11 @@ fn ask_mcp_server(ask: &Ask, dir: &Path, name: &str, named: bool) -> Option<Stri
         }
         Err(_) => return said(ask, &format!("mcp-server answered HTTP 000 for {name}")),
     };
-    let doc: Value = serde_json::from_str(&answer.body).unwrap_or(Value::Null);
+    found_project(ask, &answer.body)
+}
+
+fn found_project(ask: &Ask, body: &str) -> Option<Lookup> {
+    let doc: Value = serde_json::from_str(body).unwrap_or(Value::Null);
     let (id, repo) = (field(&doc, "project_id"), field(&doc, "repository"));
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return said(ask, "mcp-server's answer names no project id");
@@ -203,7 +227,12 @@ fn ask_mcp_server(ask: &Ask, dir: &Path, name: &str, named: bool) -> Option<Stri
         or_unknown(&field(&doc, "matched_by")),
         spaced(&repo)
     ));
-    Some(format!("{id}{}", spaced(&repo)))
+    Some(Lookup::Found(format!("{id}{}", spaced(&repo))))
+}
+
+fn is_no_visible_match(body: &str) -> bool {
+    serde_json::from_str::<Value>(body)
+        .is_ok_and(|doc| field(&doc, "code") == "no_visible_project_match")
 }
 
 /// `<mcp>/hooks/project?name=<name>&remote=<digest of origin>` — no remote when the name was given.
@@ -220,7 +249,7 @@ fn lookup_url(ask: &Ask, dir: &Path, name: &str, named: bool) -> String {
     )
 }
 
-fn said(ask: &Ask, why: &str) -> Option<String> {
+fn said(ask: &Ask, why: &str) -> Option<Lookup> {
     ask.log.step(&format!("project resolution: {why}"));
     None
 }
@@ -255,15 +284,26 @@ fn take(line: &str) -> Project {
     }
 }
 
-fn fresh(cache: &Path) -> Option<Project> {
-    let age = fs::metadata(cache).ok()?.modified().ok()?;
-    let young = SystemTime::now()
-        .duration_since(age)
-        .map_or(true, |age| age < CACHE_FOR);
-    let line = fs::read_to_string(cache).ok()?;
+fn resolved_project(line: &str) -> Option<Project> {
+    let project = take(line);
+    (!project.id.is_empty()).then_some(project)
+}
+
+fn fresh(cache: &Path) -> Option<(String, Duration)> {
+    let file = fs::File::open(cache).ok()?;
+    let age = file
+        .metadata()
+        .ok()?
+        .modified()
+        .ok()?
+        .elapsed()
+        .unwrap_or_default();
+    if age >= CACHE_FOR {
+        return None;
+    }
+    let line = std::io::read_to_string(file).ok()?;
     // `$(cat "$cache")`, as bash reads it: trailing newlines are not part of the line.
-    let project = take(line.trim_end_matches('\n'));
-    (young && !project.id.is_empty()).then_some(project)
+    Some((line.trim_end_matches('\n').to_owned(), age))
 }
 
 fn base_name(dir: &Path) -> String {

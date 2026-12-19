@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import type { MetricsDashboardResponse } from '../src/types/api';
 import {
   LONG_GROUP_NAMES,
   LONG_PARTICIPANT,
@@ -110,6 +111,28 @@ test.describe('Every page fits the phone', () => {
     expect(Object.keys(SWEPT).length + Object.keys(NOT_SWEPT).length).toBeGreaterThan(40);
   });
 
+  for (const section of ['review', 'knowledge', 'conventions']) {
+    test(`${section} — the header search shortcut stays inside the field`, async ({ page }) => {
+      test.skip(!subjects, 'no project to show in the breadcrumb');
+      const address = `/projects/${subjects!.project}/${section}`;
+      await page.setViewportSize({ width: 720, height: 900 });
+      await page.goto(address);
+      await expect(page.getByRole('navigation', { name: 'breadcrumb' })).toBeVisible();
+      const header = page.locator('header').filter({ has: page.getByPlaceholder('Search entities...') });
+      const shortcut = header.locator('kbd').filter({ hasText: /^\/$/ });
+      await page.evaluate(() => document.fonts.ready);
+
+      for (const width of [720, 640]) {
+        await page.setViewportSize({ width, height: 900 });
+        await expect(shortcut).toBeVisible();
+        const overflow = await shortcut.evaluate((hint) =>
+          hint.getBoundingClientRect().right - hint.parentElement!.getBoundingClientRect().right,
+        );
+        expect.soft(overflow, `search shortcut exceeds its field at ${width} CSS px`).toBeLessThanOrEqual(0);
+      }
+    });
+  }
+
   for (const [pattern, open] of Object.entries(SWEPT)) {
     test(pattern, async ({ page }) => {
       test.skip(!subjects, 'the signed-in user sees no project — the project pages have nothing to open');
@@ -166,6 +189,52 @@ test.describe('Every page fits the phone', () => {
     await page.getByRole('button', { name: 'Back to the tree' }).click();
     await expect(page, 'the way back leaves the entity').not.toHaveURL(/fqn=/);
     await expect(page.getByRole('button', { name: 'Tree', exact: true }), 'the tree is back').toBeVisible();
+  });
+
+  test('Quality — all Fitness Functions totals fit on the Metrics tab', async ({ page, request }) => {
+    test.skip(!subjects, 'no project');
+    const projectPath = `/projects/${subjects!.project}`;
+    const metrics = await getJson(request, `${projectPath}/quality-scores`) as Pick<
+      MetricsDashboardResponse, 'fitness_functions' | 'fitness_summary'
+    >;
+    test.skip(!metrics.fitness_functions?.length, 'the project has no fitness functions');
+
+    await page.setViewportSize({ width: PHONE_WIDTH, height: 667 });
+    await page.goto(`${projectPath}/quality`);
+    await page.getByRole('tab', { name: /^Metrics/ }).click();
+    const panel = page.getByTestId('tab-content-metrics');
+    for (const status of ['pass', 'warning', 'fail', 'not_measured'] as const) {
+      const total = panel.getByText(`${metrics.fitness_summary[status]} ${status.replace('_', ' ')}`, { exact: true });
+      await expect(total).toBeVisible();
+    }
+    await page.evaluate(() => document.fonts.ready);
+    const reading = await read(page);
+    expect(reading.sideways, 'the page scrolls sideways').toBe(0);
+    expect(reading.pastEdge, 'drawn past the right edge of the screen').toEqual([]);
+  });
+
+  test('Graph — quickly changing levels keeps the canvas responsive', async ({ page, request }) => {
+    test.skip(!subjects, 'no project');
+    const graphPath = `/projects/${subjects!.project}/graph`;
+    for (const level of ['package', 'module']) {
+      const { nodes } = await getJson(request, `${graphPath}?level=${level}&depth=2`);
+      test.skip(!Array.isArray(nodes) || !nodes.length, `the project has no ${level} graph`);
+    }
+
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.setViewportSize({ width: PHONE_WIDTH, height: 667 });
+    await page.goto(graphPath);
+    const canvas = page.locator('main canvas').first();
+    await expect(canvas).toBeVisible();
+    for (const name of ['Module', 'Package', 'Module', 'Package']) {
+      await page.getByRole('button', { name, exact: true }).click();
+      await expect(canvas).toBeVisible();
+    }
+    await page.getByRole('button', { name: 'Fit', exact: true }).click();
+    // Let pending layout frames run after the old canvas has been unmounted.
+    await page.waitForTimeout(800);
+    expect(errors).toEqual([]);
   });
 
   // The sweep sees a page only with the data its project happens to hold. On ai_council two pages

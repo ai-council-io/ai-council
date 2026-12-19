@@ -7,10 +7,6 @@ true on the branch". The REST answer carried the mark; none of the three MCP ren
 (found 2026-09-23), so an agent on a branch read one undifferentiated list — and one kind could
 appear twice with nothing to tell the two rows apart.
 
-What this does NOT cover: an answer that is NOT branch-scoped cannot say whether the reader was on
-the base line or on a branch the graph does not know — graph-service returns the same empty
-`branch_scopes` for both. That is the producer's gap, not the renderer's.
-
 The payloads are PRODUCED by the graph-service domain functions, over rows shaped as their Cypher
 returns them, with a real overlay scope in `scopes`.
 """
@@ -19,15 +15,25 @@ from __future__ import annotations
 
 import asyncio
 import re
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
+from unittest.mock import AsyncMock
 
+import httpx
 import pytest
+from ai_council_proto.ai_council.graph.v1 import GraphServiceStub
+from api_gateway.routes.quality import router
+from fastapi import FastAPI
 from graph_service.domain.quality import (
     KindPage,
     get_problem_kinds,
     get_problems_by_kind,
     get_riskiest_problems,
 )
+from graph_service.servicer import GraphServiceImpl
+from grpclib.testing import ChannelFor
+from mcp_server.gateway_client import AsyncHTTPClient
+from mcp_server.tools import problems as problem_tools
 from mcp_server.tools.formatters import (
     format_problem_kinds,
     format_problems,
@@ -116,6 +122,54 @@ def _render(surface: str, *, on_branch: bool) -> str:
     scopes = {"scopes": [_PID, _OVERLAY]} if on_branch else {}
     data = _produce(producer, answer([row("base"), row("branch")]), **scopes)
     return formatter(data)
+
+
+@pytest.mark.parametrize("surface", sorted(_SURFACES))
+@pytest.mark.parametrize("has_rows", [False, True])
+def test_base_and_unresolved_branch_are_distinct(surface: str, has_rows: bool) -> None:
+    producer, row, answer, formatter = _SURFACES[surface]
+    rows = answer([row("base")] if has_rows else [])
+    for scopes, status in ((None, "base"), ([_PID], "unresolved"), ([_PID, _OVERLAY], "overlay")):
+        data = _produce(producer, rows, scopes=scopes)
+        assert f'branch_status="{status}"' in formatter(data)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("surface", "path"), [
+    ("get_problems_of_kind", "problems-by-kind"),
+    ("get_riskiest_problems", "riskiest-problems"),
+    ("list_problem_kinds", "problem-kinds"),
+])
+async def test_failed_measurement_reaches_graph_and_back(
+    surface: str, path: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def query(_cypher: str, **params: Any) -> list[dict[str, Any]]:
+        return [{"repo_id": "r1"}] if params.get("branch") == "stable" else []
+
+    repo = cast("Neo4jRepository", SimpleNamespace(query=query))
+    app = FastAPI()
+    app.include_router(router)
+    monkeypatch.setattr("mcp_server.gateway_client.incoming_authorization", lambda: "Bearer test")
+    monkeypatch.setattr(problem_tools, "resolve_project", AsyncMock(return_value=_PID))
+    measurement = AsyncMock(return_value="")
+    monkeypatch.setattr(problem_tools, "read_branch", measurement)
+    async with ChannelFor([GraphServiceImpl(repo)]) as channel, httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://gateway",
+    ) as http:
+        app.state.grpc_pool = SimpleNamespace(graph=GraphServiceStub(channel))
+        client = AsyncHTTPClient()
+        monkeypatch.setattr(client, "_get_raw_client", AsyncMock(return_value=http))
+        monkeypatch.setattr(problem_tools, "get_client", lambda: client)
+        tool = getattr(problem_tools, surface)
+        kwargs = {"kind": "long_method"} if surface == "get_problems_of_kind" else {}
+        assert 'branch_status="unresolved"' in await tool(**kwargs)
+        measurement.return_value = "stable"
+        assert 'branch_status="overlay"' in await tool(**kwargs)
+
+        # A caller explicitly asking for the base gets a distinct answer over the same empty data.
+        response = await http.get(f"/api/v1/projects/{_PID}/{path}", params=kwargs)
+        response.raise_for_status()
+        assert response.json()["branch_status"] == "base"
 
 
 @pytest.mark.parametrize("surface", sorted(_SURFACES))

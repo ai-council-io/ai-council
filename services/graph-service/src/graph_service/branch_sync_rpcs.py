@@ -78,7 +78,7 @@ def _branch_spec(b: BranchSpecMessage) -> branches.BranchSpec:
         own_work_sha=b.own_work_sha,
         own_work_seen_at=b.own_work_seen_at,
         merge_proof=b.merge_proof,
-        tip_move=b.tip_move,
+        tip_move=b.tip_move, parent_unknown=b.parent_unknown,
     )
 
 

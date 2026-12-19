@@ -12,7 +12,7 @@ use std::process::Command;
 
 use serde_json::{json, Value};
 use support::council::Council;
-use support::{stdout, Sandbox};
+use support::{report_edit, stdout, Sandbox};
 
 const CHECKLIST: &str = "## Done?\n- [ ] tests\n<!--AGENT-ONLY-->\nRule bodies here.";
 
@@ -43,6 +43,7 @@ fn world_at(council: Council, url: &str, mcp: &str) -> World {
     let cache = council_hooks::project::resolution_file(&root(&sandbox), &project, "proj");
     fs::create_dir_all(cache.parent().unwrap()).unwrap();
     fs::write(cache, "p-1").unwrap();
+    report_edit(&sandbox, &project, "s-1", "a.py");
     World {
         sandbox,
         council,
@@ -197,11 +198,85 @@ fn without_a_drain_the_whole_checklist_is_the_reason() {
 }
 
 #[test]
+fn a_read_only_session_is_not_held_by_another_sessions_edit() {
+    let world = world();
+    let read = json!({
+        "hook_event_name": "PostToolUse", "session_id": "reader", "cwd": world.project,
+        "tool_name": "Bash", "tool_input": {"command": "cat a.py"}
+    });
+    let out = world.sandbox.hook(
+        &["--agent", "claude-code", "agent-telemetry"],
+        &read.to_string(),
+    );
+    assert!(out.status.success());
+    assert_eq!(
+        world.run("claude-code", &stop("reader", false)),
+        Value::Null
+    );
+    assert_eq!(world.fetches(), 0);
+    assert!(!world.queue("reader").join("checkpoint").exists());
+    assert_eq!(
+        world.run("claude-code", &stop("s-1", false))["decision"],
+        "block"
+    );
+    assert_eq!(
+        checklist_asked(&world).unwrap()["edited_files"],
+        json!(["a.py"])
+    );
+}
+
+fn codex_patch_event(world: &World) -> String {
+    let cwd = world.project.join("sub");
+    fs::create_dir_all(&cwd).unwrap();
+    let path = "résumé.py";
+    fs::write(cwd.join(path), "x = 1\n").unwrap();
+    git(&world.project, &["add", "--", "sub/résumé.py"]);
+    git(
+        &world.project,
+        &["commit", "-qm", "add the file the session will edit"],
+    );
+    fs::write(cwd.join(path), "x = 2\n").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(cwd.join(path))
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    for i in 0..25 {
+        fs::write(world.project.join(format!("foreign-{i}.py")), "x = 3\n").unwrap();
+    }
+    json!({
+        "hook_event_name": "PostToolUse", "session_id": "codex-writer", "cwd": cwd,
+        "tool_name": "apply_patch",
+        "tool_input": {"command": "*** Begin Patch\n*** Update File: résumé.py\n@@\n-x = 1\n+x = 2\n*** End Patch"}
+    })
+    .to_string()
+}
+
+#[test]
+fn codex_sends_its_patch_path_even_when_newer_foreign_files_fill_the_tree() {
+    let world = world();
+    let event = codex_patch_event(&world);
+    let out = world
+        .sandbox
+        .hook(&["--agent", "codex", "agent-telemetry"], &event);
+    assert!(out.status.success());
+    assert_eq!(
+        world.run("codex", &stop("codex-writer", false))["decision"],
+        "block"
+    );
+    assert_eq!(
+        checklist_asked(&world).unwrap()["edited_files"],
+        json!(["sub/résumé.py"])
+    );
+}
+
+#[test]
 fn a_tree_without_changes_asks_nothing() {
     let world = world();
     fs::write(world.project.join("a.py"), "x = 1\n").unwrap();
     assert_eq!(world.run("claude-code", &stop("s-1", false)), Value::Null);
-    assert!(world.council.asked().is_empty());
+    assert_eq!(world.fetches(), 0);
 }
 
 /// The defect this hook was fixed for: a file the session CREATED is untracked, and `git diff HEAD`
@@ -211,6 +286,7 @@ fn a_turn_that_created_a_file_is_held() {
     let world = world();
     committed(&world.project);
     fs::write(world.project.join("created.py"), "y = 2\n").unwrap();
+    report_edit(&world.sandbox, &world.project, "s-1", "created.py");
     let held = world.run("claude-code", &stop("s-1", false));
     assert_eq!(held["decision"], "block", "{held}");
     let sent = checklist_asked(&world).expect("the checklist was asked for");
@@ -233,6 +309,9 @@ fn a_turn_that_only_left_junk_is_not_held() {
         ],
     )
     .unwrap();
+    for path in ["scratch.log", "node_modules/x.js", "screenshot.png"] {
+        report_edit(&world.sandbox, &world.project, "s-1", path);
+    }
     assert_eq!(world.run("claude-code", &stop("s-1", false)), Value::Null);
     assert_eq!(world.fetches(), 0, "nothing to ask about");
 }
@@ -263,11 +342,28 @@ fn a_miss_is_told_to_the_person_each_time_and_to_the_agent_once() {
     );
 }
 
+fn assert_agent_holds(world: &World, agent: &str, file: &str, key: &str, value: &str) {
+    let body = payload(file, &world.project);
+    let event: Value = serde_json::from_str(&body).unwrap();
+    report_edit(
+        &world.sandbox,
+        &world.project,
+        event["session_id"].as_str().unwrap(),
+        "a.py",
+    );
+    let held = world.run(agent, &body);
+    assert_eq!(held[key], value, "{agent}: {held}");
+    assert!(
+        held["reason"].as_str().unwrap().contains("- [ ] tests"),
+        "{agent}"
+    );
+}
+
 /// Each agent's own form of a held turn, from its recorded (Cursor: documented) turn-end payload.
 #[test]
 fn each_agent_holds_the_end_of_a_turn_in_its_own_form() {
     let world = world();
-    let cases = [
+    for (agent, file, key, value) in [
         (
             "grok-build",
             "grok-build/stop-end-turn.json",
@@ -276,19 +372,18 @@ fn each_agent_holds_the_end_of_a_turn_in_its_own_form() {
         ),
         ("gemini-cli", "gemini-cli/turn-end.json", "decision", "deny"),
         ("qwen-code", "qwen-code/stop.json", "decision", "block"),
-    ];
-    for (agent, file, key, value) in cases {
-        let held = world.run(agent, &payload(file, &world.project));
-        assert_eq!(held[key], value, "{agent}: {held}");
-        assert!(
-            held["reason"].as_str().unwrap().contains("- [ ] tests"),
-            "{agent}"
-        );
+    ] {
+        assert_agent_holds(&world, agent, file, key, value);
     }
-    let cursor = world.run(
-        "cursor",
-        &payload("cursor/stop-completed.json", &world.project),
+    let body = payload("cursor/stop-completed.json", &world.project);
+    let event: Value = serde_json::from_str(&body).unwrap();
+    report_edit(
+        &world.sandbox,
+        &world.project,
+        event["conversation_id"].as_str().unwrap(),
+        "a.py",
     );
+    let cursor = world.run("cursor", &body);
     assert!(cursor["followup_message"]
         .as_str()
         .unwrap()
@@ -312,12 +407,13 @@ fn payload(file: &str, project: &Path) -> String {
     value.to_string()
 }
 
-/// A session's own edits are the newest thing in the tree, so they lead the list the server reads.
+/// The session's current changes are sent newest first.
 #[test]
 fn the_newest_change_comes_first() {
     let world = world();
     let older = world.project.join("a.py");
     fs::write(world.project.join("z.py"), "y = 1\n").unwrap();
+    report_edit(&world.sandbox, &world.project, "s-1", "z.py");
     Command::new("git")
         .arg("-C")
         .arg(&world.project)

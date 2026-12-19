@@ -46,6 +46,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from graph_service.domain.knowledge.project_scope import PlacementEvidence
 from graph_service.domain.provenance import BASIS_CITED, Citation
 from graph_service.domain.provisional import provisional_stamp
 
@@ -209,17 +210,19 @@ def tied_to_code(linked: int, citation: Citation) -> bool:
 
 
 async def settled_hold(repo: Neo4jRepository, fqn: str, layer: EntryLayer, props: Mapping[str, object], *,
-                       bound: bool) -> dict[str, object]:
-    """Settle a new entry's hold once its ties to code are known; what a reader should be told about it.
+                       evidence: PlacementEvidence) -> dict[str, object]:
+    """Settle a new entry's hold and scope once its ties to code are known.
 
     ``props`` are the ones the node was written with. A conditional hold on an entry tied to nothing is released in
     its own statement — the window before it is "held", the side on which nobody is served a claim too early.
     """
     held = held_props(props)
-    if held and layer.hold_only_if_bound and not bound:
+    if held and layer.hold_only_if_bound and not evidence.code_bound:
         await repo.query(RELEASE_HELD_CYPHER, fqn=fqn)
         held = {}
     mark = props.get(LINE_UNMEASURED)
+    if mark and not held and not layer.provisional and not props.get("is_draft") and evidence.allows_project_scope:
+        await repo.query("MATCH (k:KnowledgeEntry {fqn: $fqn}) SET k.project_knowledge = true", fqn=fqn)
     return {**held, **({LINE_UNMEASURED: str(mark)} if mark else {})}
 
 

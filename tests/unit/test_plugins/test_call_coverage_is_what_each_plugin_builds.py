@@ -25,7 +25,6 @@ the graph under it had been written by the analysis before — 71 878 Java funct
 
 from __future__ import annotations
 
-import asyncio
 from typing import TYPE_CHECKING
 
 import pytest
@@ -37,7 +36,6 @@ from ai_council_shared.call_coverage import (
     CallCoverage,
     call_coverage,
 )
-from analysis_worker.reanalyze import _run_plugins_for_file
 
 from tests.unit.test_plugins.method_calling_its_sibling import A_CALL
 
@@ -82,25 +80,6 @@ def test_the_verdict_is_what_the_plugin_builds(tmp_path: Path, language: Languag
         "every function carries, as data, what its language's analysis built — a reader of a graph "
         "written by an older analysis must not be told what today's analysis would build"
     )
-
-
-def test_a_single_file_reanalysis_stamps_its_functions_too(tmp_path: Path) -> None:
-    """The hook's per-file path runs L3 through its own plugin manager, not `run_analysis`."""
-    rel, source = A_CALL[Language.JAVA]
-    path = tmp_path / rel
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(source, encoding="utf-8")
-
-    nodes, _ = asyncio.run(_run_plugins_for_file("p", tmp_path, path, Language.JAVA, {}))
-
-    # L6 writes the same functions again with its own properties only, and the store merges a node's
-    # writes by fqn (`SET n += ...`) — so the stamp is read off the merge, as the graph will hold it.
-    stored: dict[str, dict[str, object]] = {}
-    for node in nodes:
-        if node.label == "Function":
-            stored.setdefault(node.fqn, {}).update(node.properties)
-    assert len(stored) >= 2
-    assert {props.get("call_coverage") for props in stored.values()} == {CallCoverage.EXACT.value}
 
 
 class TestWhatAReaderIsTold:

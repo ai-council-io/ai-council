@@ -115,6 +115,39 @@ class TestTheBrief:
         assert gateway_item(rag_item(_entry("design"))).history is None
 
 
+def test_the_ticket_status_and_age_warning_precede_a_contradictory_note_on_every_read() -> None:
+    history = history_payload([{
+        "number": "50168", "status": "Closed as not planned", "date": "2026-11-16T15:00:00Z",
+        "secondary": True, "closed_with_proposed_tag": True,
+    }], "2026-11-16T14:00:00Z")
+    entry = _entry("old", history)
+    entry["tags"] = ["state=proposed"]
+    detail = _format_knowledge_entry(entry["fqn"], entry)
+    listing = _format_knowledge_list({"entries": [entry], "total": 1})
+    for surface in (listing, detail, _brief(entry)):
+        assert "Closed as not planned" in surface and "ticket updated after note" in surface
+        assert "not the primary note" in surface
+        assert "closed ticket still tagged proposed" in surface
+    assert detail.index("Closed as not planned") < detail.index("BODY-old")
+    assert listing.index("Closed as not planned") < listing.index("state=proposed")
+
+
+@pytest.mark.parametrize(("state", "label"), [
+    ("pending", "note refresh pending"),
+    ("stale", "ticket unavailable"),
+])
+def test_tracker_text_is_escaped_and_older_updates_are_not_marked_newer(state: str, label: str) -> None:
+    history = history_payload([{
+        "number": "5", "date": "2026-12-15T12:30:00+03:00", "status": "A < B & C",
+        "distill_state": state,
+    }], "2026-12-15T10:00:00Z")
+    entry = _entry("past", history)
+    for surface in (_brief(entry), _format_knowledge_entry(entry["fqn"], entry),
+                    _format_knowledge_list({"entries": [entry], "total": 1})):
+        assert "A &lt; B &amp; C" in surface and label in surface
+        assert "ticket updated after note" not in surface
+
+
 class TestGetKnowledge:
     def test_the_history_is_said_above_the_whole_body(self) -> None:
         out = _format_knowledge_entry(_fqn("fix"), _entry("fix", ONE))

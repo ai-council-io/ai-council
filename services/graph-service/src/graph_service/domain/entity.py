@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
 from ai_council_shared.graph_labels import project_scope_match
 
+from graph_service.domain import visibility
 from graph_service.domain.conventions import (
     AUTHORING_DELIVERY_AUDIENCES,
     ENTITY_CONVENTIONS_CYPHER,
@@ -174,13 +176,25 @@ def _place_a_file(entity: dict[str, Any], full_fqn: str) -> None:
     entity["start_line"] = 1
 
 
+@dataclass(frozen=True)
+class EntityContextScope:
+    """Repository roots for path rules and the reader's line for linked knowledge."""
+
+    repo_roots: Sequence[str] = ()
+    line: visibility.ReaderLine = visibility.NO_LINE
+    apply_branch_scope: bool = False
+
+
+_UNSCOPED_CONTEXT = EntityContextScope()
+
+
 async def get_entity_context(
     repo: Neo4jRepository,
     project_id: str,
     fqn: str,
     *,
     caller_user_id: str = "",
-    repo_roots: Sequence[str] = (),
+    scope: EntityContextScope = _UNSCOPED_CONTEXT,
 ) -> dict[str, Any]:
     """Get entity context: breadcrumb chain, smells, patterns, arch group.
 
@@ -193,23 +207,8 @@ async def get_entity_context(
     since graph-service does not have filesystem access.
     """
     full_fqn = await resolve_fqn(fqn, project_id, repo)
-    params = {
-        "fqn": full_fqn,
-        "pid": project_id,
-        "uid": caller_user_id,
-        # `pids` is the reader's project SCOPES (ADR-061 §9): the base project plus any branch
-        # overlay it should see. This RPC carries no branch, so the scope is the base project
-        # alone — which is exactly what the cypher did before the parameter existed.
-        #
-        # It was missing until 2026-08-14, and the cost was out of all proportion to the fix:
-        # the branch commit added `$pids` to `ENTITY_CONVENTIONS_CYPHER` and updated the
-        # conventions-delivery call site but not this one, so every entity-context call failed
-        # with `ParameterMissing`, the repeated INTERNAL errors opened the api-gateway's breaker
-        # on the graph channel, and unrelated graph traffic — `store_knowledge` included — began
-        # failing with 503. `test_entity_context_params.py` now derives this requirement from
-        # the cyphers themselves rather than trusting the next author to notice.
-        "pids": [project_id],
-    }
+    # Only linked knowledge uses the reader's line. Entity and rule queries read the base graph.
+    params = {"fqn": full_fqn, "pid": project_id, "uid": caller_user_id, "pids": [project_id]}
 
     # A file speaks for its modules and what they define (ADR-186): a rule bound to a class in it
     # reaches `explore_entity` of the file, as it reaches the file's brief and its hook. Code inside a
@@ -240,6 +239,7 @@ async def get_entity_context(
         ),
         get_knowledge_for_entity(
             repo, project_id, full_fqn, caller_user_id=caller_user_id,
+            line=scope.line, apply_branch_scope=scope.apply_branch_scope,
         ),
     )
 
@@ -346,7 +346,7 @@ async def get_entity_context(
     # The path rules of the entity's place join its bindings (ADR-148): `explore_entity` is read
     # before any path road, and a rule written for a place reached it only through the hook.
     path_rows = await path_rules_for_entity(
-        repo, project_id, full_fqn, caller_user_id=caller_user_id, repo_roots=repo_roots,
+        repo, project_id, full_fqn, caller_user_id=caller_user_id, repo_roots=scope.repo_roots,
     )
     bound = {str(r.get("fqn") or "") for r in cv_rows}
     conventions = [

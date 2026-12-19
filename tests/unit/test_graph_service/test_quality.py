@@ -121,6 +121,15 @@ class TestParseFitnessRows:
         assert functions[0]["status"] == "pass"
         assert summary == {"pass": 1, "warning": 0, "fail": 0, "not_measured": 0}
 
+    def test_existing_cycle_check_names_what_its_zero_counts(self) -> None:
+        functions, _ = _parse_fitness_rows([
+            {"name": "No cyclic dependencies", "current_value": "0", "ff_status": "pass"},
+        ])
+
+        assert functions[0]["name"] == "Cyclic dependency findings (L8)"
+        assert functions[0]["current_value"] == "0"
+        assert functions[0]["status"] == "pass"
+
     def test_multiple_statuses(self) -> None:
         rows: list[dict[str, Any]] = [
             {"ff_status": "pass", "name": "a"},

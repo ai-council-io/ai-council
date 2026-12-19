@@ -4,8 +4,8 @@ import { cn } from '@/lib/utils'
 
 const ScrollArea = React.forwardRef<
   React.ComponentRef<typeof ScrollAreaPrimitive.Root>,
-  React.ComponentPropsWithoutRef<typeof ScrollAreaPrimitive.Root>
->(({ className, children, ...props }, ref) => (
+  React.ComponentPropsWithoutRef<typeof ScrollAreaPrimitive.Root> & { viewportRef?: React.Ref<HTMLDivElement> }
+>(({ className, children, viewportRef, ...props }, ref) => (
   <ScrollAreaPrimitive.Root ref={ref} className={cn('relative overflow-hidden', className)} {...props}>
     {/* ``max-h-[inherit]`` lets the viewport inherit a ``max-h-*`` set on the
         Root. Without it, a Root with ONLY a max-height (no definite height)
@@ -21,7 +21,7 @@ const ScrollArea = React.forwardRef<
         component never draws. The table grew to its widest row, so every row
         of a list came out that wide, ``truncate`` never fired, and counts and
         tags at a row's right edge sat past the visible box. */}
-    <ScrollAreaPrimitive.Viewport className="h-full max-h-[inherit] w-full rounded-[inherit] [&>div]:block!">
+    <ScrollAreaPrimitive.Viewport ref={viewportRef} className="h-full max-h-[inherit] w-full rounded-[inherit] [&>div]:block!">
       {children}
     </ScrollAreaPrimitive.Viewport>
     <ScrollBar />

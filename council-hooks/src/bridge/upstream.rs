@@ -33,6 +33,7 @@ use super::workplace::Workplace;
 pub const SESSION_ID_HEADER: &str = "X-AI-Council-Session-ID";
 pub const SESSION_SOURCE_HEADER: &str = "X-AI-Council-Session-Source";
 pub const TREE_HEADER: &str = "X-AI-Council-Tree";
+pub const BRANCH_HEADER: &str = "X-AI-Council-Branch";
 pub const RUN_KIND_HEADER: &str = "X-AI-Council-Run-Kind";
 /// The bridge is what the installer registers for a person's interactive client.
 pub const RUN_KIND: &str = "interactive";
@@ -81,6 +82,7 @@ struct Held {
     protocol_version: String,
     session_id: String,
     client_initialize: Vec<u8>,
+    codex: bool,
     /// The bridge answered the client's `initialize` itself (`stand_in.rs`), so the server has not
     /// shaken hands with this client: the first request that reaches it goes after a handshake.
     handshake_owed: bool,
@@ -152,16 +154,18 @@ impl Upstream {
     }
 
     /// Remember the protocol revision the CLIENT negotiated, and its `initialize` frame verbatim.
-    pub fn note_client_initialize(&self, version: &str, raw: &[u8]) {
+    pub fn note_client_initialize(&self, version: &str, raw: &[u8], codex: bool) {
         let mut held = self.held();
         if !version.is_empty() {
             held.protocol_version = version.to_owned();
         }
         held.client_initialize = raw.to_vec();
+        held.codex = codex;
     }
 
-    fn headers(&self) -> Vec<(&'static str, String)> {
-        let (session, source) = self.namer.current();
+    fn headers(&self, branch: &str, codex_thread: Option<&str>) -> Vec<(&'static str, String)> {
+        let (session, source) =
+            codex_thread.map_or_else(|| self.namer.current(), |id| (id.to_owned(), "spawner"));
         let mut headers = vec![
             ("Content-Type", "application/json".to_owned()),
             ("Accept", "application/json, text/event-stream".to_owned()),
@@ -177,6 +181,11 @@ impl Upstream {
         let tree = self.workplace.place().tree;
         if !tree.is_empty() {
             headers.push((TREE_HEADER, tree));
+            // Beside the tree it was measured in, and only there: a branch with no tree names a line
+            // the server cannot say where belongs. Measured for THIS call by `mod.rs` (defect 09173aad).
+            if !branch.is_empty() {
+                headers.push((BRANCH_HEADER, branch.to_owned()));
+            }
         }
         let held = self.held();
         if !held.protocol_version.is_empty() {
@@ -194,17 +203,26 @@ impl Upstream {
     }
 
     /// POST one JSON-RPC message — `long` for a tool call — and return the messages that came back.
-    /// See the module for the one retry.
-    pub fn send(&self, raw: &[u8], long: bool) -> Result<Vec<String>, SendError> {
+    /// `branch` is the line the caller's checkout was on when the call was made, or "" — it rides
+    /// beside the tree header and only for a request that can write (`mod.rs`). See the module for
+    /// the one retry.
+    pub fn send(
+        &self,
+        raw: &[u8],
+        long: bool,
+        branch: &str,
+        codex_thread: Option<&str>,
+    ) -> Result<Vec<String>, SendError> {
+        let codex_thread = codex_thread.filter(|_| long && self.held().codex);
         self.pay_owed_handshake()?;
-        match self.send_once(raw, long) {
+        match self.send_once(raw, long, branch, codex_thread) {
             Err(SendError::Status(404)) => {
                 let stale = std::mem::take(&mut self.held().session_id);
                 if stale.is_empty() || !self.reinitialise() {
                     return Err(SendError::Status(404));
                 }
                 self.repaired.store(true, Ordering::SeqCst);
-                self.send_once(raw, long)
+                self.send_once(raw, long, branch, codex_thread)
             }
             answer => answer,
         }
@@ -242,14 +260,20 @@ impl Upstream {
     /// The client's own `initialize`, replayed verbatim, then `notifications/initialized`.
     fn handshake(&self) -> Result<(), SendError> {
         let initialize = self.held().client_initialize.clone();
-        self.send_once(&initialize, false)?;
-        self.send_once(INITIALIZED_NOTIFICATION, false)?;
+        self.send_once(&initialize, false, "", None)?;
+        self.send_once(INITIALIZED_NOTIFICATION, false, "", None)?;
         Ok(())
     }
 
-    fn send_once(&self, raw: &[u8], long: bool) -> Result<Vec<String>, SendError> {
+    fn send_once(
+        &self,
+        raw: &[u8],
+        long: bool,
+        branch: &str,
+        codex_thread: Option<&str>,
+    ) -> Result<Vec<String>, SendError> {
         let mut request = self.agent.post(&self.url);
-        for (name, value) in self.headers() {
+        for (name, value) in self.headers(branch, codex_thread) {
             request = request.header(name, value);
         }
         if !long {
@@ -428,10 +452,10 @@ mod tests {
     fn a_handshake_the_bridge_answered_is_made_before_the_first_request_that_reaches_council() {
         let (url, bodies) = recording_server();
         let upstream = upstream(url);
-        upstream.note_client_initialize("2025-06-18", INITIALIZE.as_bytes());
+        upstream.note_client_initialize("2025-06-18", INITIALIZE.as_bytes(), false);
         upstream.owe_handshake();
-        upstream.send(LIST.as_bytes(), false).unwrap();
-        upstream.send(LIST.as_bytes(), false).unwrap();
+        upstream.send(LIST.as_bytes(), false, "", None).unwrap();
+        upstream.send(LIST.as_bytes(), false, "", None).unwrap();
         let methods: Vec<String> = bodies
             .lock()
             .unwrap()
@@ -455,8 +479,8 @@ mod tests {
     fn nothing_is_owed_when_the_server_answered_the_handshake_itself() {
         let (url, bodies) = recording_server();
         let upstream = upstream(url);
-        upstream.note_client_initialize("2025-06-18", INITIALIZE.as_bytes());
-        upstream.send(LIST.as_bytes(), false).unwrap();
+        upstream.note_client_initialize("2025-06-18", INITIALIZE.as_bytes(), false);
+        upstream.send(LIST.as_bytes(), false, "", None).unwrap();
         assert_eq!(bodies.lock().unwrap().len(), 1);
     }
 }

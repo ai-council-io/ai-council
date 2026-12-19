@@ -244,6 +244,11 @@ async def resolve_anchors(
     and the reading counts only as a trace that this person codes (`coding_lines`). An edit or a move of an
     existing entry keeps the bucket, as it had it (HK-D25 rule 5).
 
+    One more measurement stands between the gateway's answer and "not measured": the caller's own bridge names the
+    branch it reads in the tree it names (``X-AI-Council-Branch``, ``_from_the_bridge``). It is used only where the
+    gateway answered with nothing — the hooks' reading of the session's tree is finer — and it is what makes a write
+    from a session that has not opened a file yet land on its line instead of on the project (defect 09173aad).
+
     With no ``repo``, the branch binds to **every repository that has one by that name** —
     the right default rather than a guess: in a multi-repo project one task branch is
     created with the same name in each repository it touches (B1.5.a).
@@ -340,6 +345,40 @@ class _Observation:
         return tuple(dict.fromkeys(name for name in named if name))
 
 
+#: `AnchorResolution.derived_source` of a line the caller's own BRIDGE measured in the tree it names.
+#: Not the hooks' reading: those fire on a file operation and describe the session's working tree,
+#: while the bridge measures the checkout it was started in, on every tool call.
+BRIDGE = "bridge"
+
+
+def _from_the_bridge(seen: _Observation, branch: str) -> _Observation:
+    """The line the caller's bridge measured in its own checkout, where nothing else measured one.
+
+    Applied only where the gateway answered with NOTHING: a reading it did send is about the
+    session's tree as its hooks saw it, which is finer than the tree a stdio server was started in
+    (it is spawned once). What this fills is the window between a session's start and the first file
+    it opens — the `context` hook is the only other producer, and until it fires no reading exists
+    anywhere, so a write landed as knowledge of the project with "the branch was not measured"
+    although `git rev-parse` in that very checkout answered (defect 09173aad, 2026-12-14).
+
+    No base travels with it: the bridge measures the branch, not the fork point (ADR-233), and an
+    empty base is the shape every placement without a measurement already sends.
+    """
+    return replace(seen, branch=branch, base="", age_seconds=0, source=BRIDGE)
+
+
+def _with_the_bridge(seen: _Observation, caller: CallerIdentity) -> _Observation:
+    """The gateway's answer, or — where it measured nothing — the line the caller's own bridge read.
+
+    ONE place, because every consumer below asks `_observed_branch`: a write, a read, and the line an
+    edit or a delete goes out from. A measurement used by some of them and not the others is what
+    makes "my branch was measured" true in one receipt and false in the next.
+    """
+    if seen.treeless or seen.branch or not caller.branch:
+        return seen
+    return _from_the_bridge(seen, caller.branch)
+
+
 def _for_new_entry(seen: _Observation) -> _Observation:
     """The observation a NEW entry is placed by: the per-person bucket's reading is another session's (HK-D25 rule 3).
 
@@ -368,7 +407,21 @@ async def _observed_branch(
 
     An empty branch with a NON-empty candidate list is an ambiguity rather than a miss, and
     the two must stay distinguishable: their remedies are opposite.
+
+    The caller's own bridge is the LAST measurement, applied to every consumer of this reading
+    (writes, reads, the line an edit or a delete goes out from): it runs git in the checkout it
+    names, on this call, and it is the only evidence that exists until the session's first file
+    operation reports one (`_from_the_bridge`, defect 09173aad).
     """
+    return _with_the_bridge(await _answered_branch(client, project_id, caller), caller)
+
+
+async def _answered_branch(
+    client: Any,  # noqa: ANN401 — the gateway client, typed structurally
+    project_id: str,
+    caller: CallerIdentity,
+) -> _Observation:
+    """What the GATEWAY answered about this caller's tree — the bridge's own measurement is not here."""
     try:
         payload = await client.get_session_branch(
             project_id, session_id=caller.session_id, tree=caller.tree_id,
@@ -380,14 +433,18 @@ async def _observed_branch(
         )
         return _Observation(lookup=BranchLookup.from_answer(caller, None))
     payload = payload or {}
-    # A gateway that cannot answer, and one answering about a caller with no
-    # tree, must not collapse into each other: the first is a miss that refuses,
-    # the second is a caller for whom refusing is meaningless. So this is read
-    # only from a payload that actually arrived — the failure path above returns
-    # a plain miss.
+    return _answered(payload, BranchLookup.from_answer(caller, payload))
+
+
+def _answered(payload: dict[str, Any], lookup: BranchLookup) -> _Observation:
+    """The gateway's payload as an observation.
+
+    `treeless` is read only from a payload that actually ARRIVED: a gateway that cannot answer
+    and one answering about a caller with no tree must not collapse into each other — the first
+    is a miss that refuses, the second is a caller for whom refusing is meaningless.
+    """
     if bool(payload.get("treeless")):
         return _Observation(treeless=True)
-    lookup = BranchLookup.from_answer(caller, payload)
     branch = str(payload.get("branch") or "")
     raw = payload.get("candidates")
     candidates = [str(c) for c in raw] if isinstance(raw, list) else []

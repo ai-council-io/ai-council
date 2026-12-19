@@ -7,17 +7,7 @@ dispatched, and this module is what the caller polls instead. The registry itsel
 re-attach, finish, retention, the four states — is `ai_council_shared.run_registry`, shared with
 rag-service's knowledge import since ADR-215; what lives here is what only a REVIEW run carries.
 
-## What a restart costs a review
-
-The registry does not survive the process (see the shared module). What a restart costs is
-bounded by the writer, not by anything here: a caller that reads UNKNOWN re-posts, lands on the
-same content-derived id, and the reconciliation reuses every unit whose fingerprint still matches.
-That is usually the units the dead run had already stored — but it is not guaranteed, and the
-exception is named rather than assumed away. The overlay watermark is part of a unit's fingerprint
-and the branch sweep can move it at any moment, serialised with nothing
-(`knowledge/decision/a951e358a36c41a6abd60b08fc70f038`). A sweep landing between the dead run and
-the repost therefore changes every fingerprint, and the repost pays for the whole review rather
-than for the tail. Raised by the peer session `ai-council-4f`.
+Branch review receipts survive in the journal. Only the live registry can report RUNNING.
 
 ## One replica, held by a gate
 
@@ -33,22 +23,20 @@ or not it can see one.
     3  it is in a NON-base file too              the sweep REACHES the overlays
     4  no compose file gives it a count          the property
 
-## Why the id is derived from the request
-
-A caller whose read timed out retries. Were the id minted fresh each time, that retry would start
-a SECOND paid pass over the same diff while the first was still running, and the graph would end
-up holding both. So the id is a digest of the request's own bytes — derived from ``bytes(request)``
-rather than from a hand-listed field set, so a field added to the request later changes the id
-without anybody remembering to add it here.
+The request digest coalesces simultaneous equivalent asks. A journaled attempt has its own ID.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import logging
+import sqlite3
 import time
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, ParamSpec, TypeVar
+from uuid import uuid4
 
 from ai_council_shared import run_registry as shared
 from ai_council_shared.run_registry import (
@@ -56,13 +44,18 @@ from ai_council_shared.run_registry import (
     RunState,
     RunUndeterminedError,
 )
+from grpclib import GRPCError, Status
 
+from review_service.run_journal import BranchRunJournal, BranchRunOutcome
 from review_service.run_progress import RunProgress, context_for
 
 if TYPE_CHECKING:
     from review_service.domain.review_settings import ReviewSettings
 
 _Result = TypeVar("_Result")
+_T = TypeVar("_T")
+_P = ParamSpec("_P")
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -74,12 +67,12 @@ class RunRecord(shared.RunRecord[_Result]):
     progress: RunProgress = field(default_factory=RunProgress)
     #: The line a BRANCH-road run reviews, as (repo_id, branch); `None` for a road with no line
     #: (a supplied diff). What lets a page that reloaded find the run going for its line (ADR-184)
-    #: — the id is a digest nobody can recompute in a browser.
+    #: The server supplies the ID to the browser.
     line: tuple[str, str] | None = None
 
 
 def review_run_id(road: str, request: object, *, settings: ReviewSettings) -> str:
-    """The id of the run this request asks for.
+    """The key for coalescing equivalent review requests.
 
     `road` separates the two roads that review one line: they differ in who measures the
     material, so folding them onto one id would answer a branch review with a run over somebody's
@@ -109,8 +102,13 @@ class ReviewRunRegistry(shared.RunRegistry[RunRecord[_Result]], Generic[_Result]
         *,
         retain_seconds: float = DEFAULT_RETAIN_SECONDS,
         clock: Callable[[], float] = time.monotonic,
+        journal: BranchRunJournal[_Result] | None = None,
     ) -> None:
         super().__init__(noun="review run", retain_seconds=retain_seconds, clock=clock)
+        self._journal = journal
+        self._branch_dispatch = asyncio.Lock()
+        self._active_branches: dict[tuple[str, str], RunRecord[_Result]] = {}
+        self._writes: dict[str, asyncio.Task[None]] = {}
 
     def dispatch(
         self,
@@ -130,6 +128,77 @@ class ReviewRunRegistry(shared.RunRegistry[RunRecord[_Result]], Generic[_Result]
         )
         return self.start(record, work, context=context_for(record.progress))
 
+    async def dispatch_branch(
+        self, *, run_id: str, project_id: str, work: Callable[[], Coroutine[Any, Any, _Result]],
+        line: tuple[str, str],
+    ) -> RunRecord[_Result]:
+        if self._journal is None:
+            return self.dispatch(run_id=run_id, project_id=project_id, work=work, line=line)
+        return await asyncio.shield(self._start_branch((project_id, run_id), work, line))
+
+    async def _start_branch(
+        self, key: tuple[str, str], work: Callable[[], Coroutine[Any, Any, _Result]],
+        line: tuple[str, str],
+    ) -> RunRecord[_Result]:
+        journal = self._journal
+        assert journal is not None
+        async with self._branch_dispatch:
+            active = self._active_branches.get(key)
+            if active is not None and active.state is RunState.RUNNING:
+                return active
+            project_id, _ = key
+            run_id = uuid4().hex
+            await _journal_call(journal.begin, project_id, run_id, line)
+            record = self.dispatch(run_id=run_id, project_id=project_id, work=work, line=line)
+            self._active_branches[key] = record
+            assert record.task is not None
+            record.task.add_done_callback(lambda _: self._save_branch(key, record, journal))
+            return record
+
+    def _save_branch(
+        self, key: tuple[str, str], record: RunRecord[_Result], journal: BranchRunJournal[_Result],
+    ) -> None:
+        if self._active_branches.get(key) is record:
+            self._active_branches.pop(key)
+        outcome = BranchRunOutcome(
+            state=record.state, reason=record.failure_reason, result=record.result,
+            calls_done=record.progress.calls_done, calls_total=record.progress.calls_total,
+        )
+        task = asyncio.create_task(self._finish_branch(journal, record, outcome))
+        self._writes[record.run_id] = task
+        task.add_done_callback(lambda _: self._writes.pop(record.run_id))
+
+    async def _finish_branch(
+        self, journal: BranchRunJournal[_Result], record: RunRecord[_Result],
+        outcome: BranchRunOutcome[_Result],
+    ) -> None:
+        try:
+            await asyncio.to_thread(journal.finish, record.project_id, record.run_id, outcome)
+        except Exception:
+            logger.exception("Could not save terminal outcome of branch review %s", record.run_id)
+
+    async def lookup(self, run_id: str, *, project_id: str) -> RunRecord[_Result] | None:
+        record = self.get(run_id, project_id=project_id)
+        if record is not None:
+            write = self._writes.get(run_id)
+            if write is not None:
+                await asyncio.shield(write)
+            return record
+        if self._journal is None:
+            return None
+        outcome = await _journal_call(self._journal.read, project_id, run_id)
+        if outcome is None:
+            return None
+        return RunRecord(
+            run_id=run_id, project_id=project_id, state=outcome.state, result=outcome.result,
+            failure_reason=outcome.reason, progress=RunProgress(outcome.calls_done, outcome.calls_total),
+        )
+
+    async def incomplete_branch_run_id(self, project_id: str, line: tuple[str, str]) -> str | None:
+        if self._journal is None:
+            return None
+        return await _journal_call(self._journal.incomplete_run_id, project_id, line)
+
     def running_for_line(
         self, *, project_id: str, repo_id: str, branch: str,
     ) -> RunRecord[_Result] | None:
@@ -146,6 +215,14 @@ class ReviewRunRegistry(shared.RunRegistry[RunRecord[_Result]], Generic[_Result]
     def running_in_project(self, project_id: str) -> list[RunRecord[_Result]]:
         """Every run of this project going now that reviews a line — what the list marks."""
         return [record for record in self.running(project_id) if record.line is not None]
+
+
+async def _journal_call(call: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwargs) -> _T:
+    try:
+        return await asyncio.to_thread(call, *args, **kwargs)
+    except (OSError, sqlite3.Error) as exc:
+        logger.exception("Could not access the branch review journal")
+        raise GRPCError(Status.UNAVAILABLE, f"Could not access the branch review journal: {exc}") from exc
 
 
 __all__ = [

@@ -278,6 +278,7 @@ test.describe('Mobile tests', () => {
   // its window again).
   test('Knowledge — the phone opens an entry from the list and returns', async ({ page, request, context }) => {
     test.skip(!projectId, 'No projects available');
+    await page.setViewportSize({ width: 375, height: 667 });
     const token = readTokenFromStorageState();
     const headers = token ? { Authorization: `Bearer ${token}` } : {};
     const stamp = Date.now();
@@ -332,12 +333,16 @@ test.describe('Mobile tests', () => {
       const longPath = await seed(longTitle);
 
       await page.goto(listPath);
-      await page.getByText(title, { exact: true }).click();
+      const entryButton = page.getByRole('button', { name: title, exact: true });
+      await entryButton.press('Enter');
       await expect.poll(() => new URL(page.url()).pathname).toBe(entryPath);
       await expectReadable(page);
+      await expect(page.getByRole('button', { name: 'Back to entries' })).toBeFocused();
 
       await page.getByRole('button', { name: 'Back to entries' }).click();
       await expectList(page);
+      await expect(entryButton).toBeFocused();
+      await expect(entryButton).toBeInViewport();
 
       // A link opened cold, in a tab with no history behind it: "back" must lead to the list
       // itself, not to wherever the browser came from.
@@ -560,6 +565,80 @@ test.describe('Mobile tests', () => {
     }
   });
 
+  for (const width of [1024, 1280]) {
+    test(`Knowledge — delayed Most-read leaves the open entry in place at ${width}px`, async ({ page, request }) => {
+      test.skip(!projectId, 'No projects available');
+      const headers = { Authorization: `Bearer ${readTokenFromStorageState()}` };
+      const title = `Most-read layout probe ${Date.now()}`;
+      const paragraphs = Array.from({ length: 60 }, (_, i) => `Reading position paragraph ${i + 1}.`);
+      const endpoint = `${API_BASE}/projects/${projectId}/knowledge`;
+      const created = await request.post(endpoint, {
+        headers,
+        data: { type: 'note', title, format: 'markdown', content: paragraphs.join('\n\n') },
+      });
+      expect(created.ok()).toBe(true);
+      const { fqn } = await created.json();
+      const entryPath = String(fqn).slice(String(fqn).lastIndexOf('knowledge/'));
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+
+      try {
+        await serveMostRead(page, projectId!, gate);
+        await page.setViewportSize({ width, height: 900 });
+        const coverage = page.waitForResponse(`**/projects/${projectId}/requirements/coverage`);
+        await page.goto(`/projects/${projectId}/${entryPath}`);
+        await coverage;
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        });
+        const detail = page.getByTestId('knowledge-detail');
+        const paragraph = detail.getByText(paragraphs[24], { exact: true });
+        await paragraph.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+        const reading = () => paragraph.evaluate((el) => {
+          const box = el.closest('[data-testid="knowledge-detail"]')!.getBoundingClientRect();
+          return { top: box.top, height: box.height, paragraph: el.getBoundingClientRect().top };
+        });
+        const before = await reading();
+        const mostRead = page.getByRole('button', { name: /^Most-read knowledge/ });
+        await expect(mostRead).toHaveCount(0);
+        release();
+        await expect(mostRead).toBeVisible();
+        expect(await reading()).toEqual(before);
+        const list = page.getByTestId('knowledge-list');
+        await expect(list.getByRole('heading', { name: title, exact: true })).toBeVisible();
+        const bounds = await mostRead.evaluate((trigger) => {
+          const summary = trigger.closest('.bg-card')!.getBoundingClientRect();
+          const list = document.querySelector('[data-testid="knowledge-list"]')!;
+          const row = list.querySelector('h3')!.closest('.bg-card')!.getBoundingClientRect();
+          const detail = document.querySelector('[data-testid="knowledge-detail"] .bg-card')!.getBoundingClientRect();
+          const tools = document.querySelector('[data-testid="knowledge-header"]')!.getBoundingClientRect();
+          return {
+            gap: detail.left - row.right,
+            top: [summary.top - tools.bottom, detail.top - tools.bottom],
+            summaryOffset: [summary.left - row.left, summary.right - row.right],
+          };
+        });
+        expect(bounds).toEqual({ gap: 16, top: [16, 16], summaryOffset: [0, 0] });
+
+        await mostRead.click();
+        await expect(page.getByRole('listitem').filter({ hasText: MOST_READ_TITLES[5] }).getByText('checked on other code', { exact: true })).toBeVisible();
+        expect(await reading()).toEqual(before);
+        const titleWidth = await page.getByText(MOST_READ_TITLES[5], { exact: true })
+          .evaluate((el) => el.getBoundingClientRect().width);
+        expect(titleWidth).toBeGreaterThan(180);
+        await expect(list.getByText(MOST_READ_TITLES.at(-1)!, { exact: true })).toBeVisible();
+        await list.getByText(title, { exact: true }).scrollIntoViewIfNeeded();
+        await expect(list.getByText(title, { exact: true })).toBeInViewport();
+        await mostRead.click();
+        expect(await reading()).toEqual(before);
+      } finally {
+        release();
+        await request.delete(`${endpoint}/${fqn}`, { headers });
+      }
+    });
+  }
+
   // KR-47, defect knowledge/note/352afbc0758a4059a738ad7b816f73b1: below lg a "Most-read knowledge" row was
   // one line — count, title, type, depth bar, time — and the title got 44–76 px of a 272–287 px row
   // (2026-11-17, oraios/serena): "Serena …" on every row. The panel's answer is served in the browser
@@ -576,8 +655,8 @@ test.describe('Mobile tests', () => {
       await page.getByRole('button', { name: /^Filters/ }).click();
       await page.getByRole('button', { name: /^Most-read knowledge/ }).click();
       // The marks change the row; measure once they are drawn.
-      await expect(page.getByText('outdated', { exact: true })).toBeVisible();
-      await expect(page.getByText('checked on other code', { exact: true })).toBeVisible();
+      await expect(page.getByRole('listitem').filter({ hasText: MOST_READ_TITLES[3] }).getByText('outdated', { exact: true })).toBeVisible();
+      await expect(page.getByRole('listitem').filter({ hasText: MOST_READ_TITLES[5] }).getByText('checked on other code', { exact: true })).toBeVisible();
 
       for (const title of MOST_READ_TITLES) {
         const measured = await page.getByText(title, { exact: true }).evaluate((cell) => {

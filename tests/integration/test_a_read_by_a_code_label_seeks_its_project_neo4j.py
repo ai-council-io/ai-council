@@ -205,6 +205,30 @@ async def test_a_label_search_answers_its_project_s_nodes_of_that_label(
     assert sorted(row["node_type"] for row in unlabelled["results"]) == ["Class", "Function"]
 
 
+async def test_search_total_counts_the_same_matches_before_the_page_limit(
+    graph_repo: Neo4jRepository,  # noqa: F811 — imported fixture
+) -> None:
+    await graph_repo.query(
+        "UNWIND $nodes AS node CREATE (n:Entity:Endpoint) SET n = node",
+        nodes=[
+            {"project_id": pid, "fqn": f"{pid}::endpoint/service.{name}",
+             "name": name, "endpoint_type": kind}
+            for pid, name, kind in (
+                (PID, "stock", "grpc_rpc"), (PID, "stock_more", "grpc_rpc"),
+                (PID, "service", "grpc_rpc"), (PID, "stock_http", "rest"),
+                ("other", "stock", "grpc_rpc"),
+            )
+        ],
+    )
+    filters = {"endpoint_type": "grpc_rpc"}
+    for query, expected in (("", ["service", "stock", "stock_more"]),
+                            ("stock", ["stock", "stock_more"]), ("absent", [])):
+        for limit in (1, 50):
+            page = await search.search_entities(graph_repo, PID, query, limit, "Endpoint", filters)
+            assert page["total"] == len(expected), (query, limit, page)
+            assert [row["name"] for row in page["results"]] == expected[:limit]
+
+
 async def test_the_project_graph_answers_its_project_s_edges_only(
     graph_repo: Neo4jRepository,  # noqa: F811 — the imported fixture, requested by name
 ) -> None:

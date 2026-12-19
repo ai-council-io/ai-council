@@ -25,10 +25,7 @@ Three operations per flow:
 * ``disconnect`` — revoke at the forge (best-effort, where it has an endpoint)
   then delete the ``user_oauth_token`` row.
 
-The handler is a thin coordinator over already-tested primitives
-(:class:`~forge_service.crypto.TokenCipher`, state-service RPCs,
-``httpx.AsyncClient``).  It writes **no persistent state of its own** —
-all durability goes through state-service.
+The handlers keep all persistent state in state-service.
 
 ``next_url`` is **not persisted yet** (T1.5.f will decide whether to
 carry it via api-gateway cookie, extend the oauth_state table with a
@@ -38,6 +35,7 @@ on :meth:`start_flow` is accepted but ignored at this layer for now;
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import logging
@@ -47,6 +45,7 @@ from dataclasses import dataclass
 from typing import Protocol
 from urllib.parse import urlencode
 
+import grpclib
 import httpx
 from ai_council_proto.ai_council.common.v1 import Timestamp
 from ai_council_proto.ai_council.state.v1 import (
@@ -64,18 +63,22 @@ from ai_council_proto.ai_council.state.v1 import (
     UpsertUserOAuthTokenRequest,
     UpsertUserOAuthTokenResponse,
 )
+from ai_council_shared.forge_errors import ForgeFailure
 from ai_council_shared.forge_providers import forge_provider
+from ai_council_shared.outbound_url import OutboundUrlRefusedError
 
+from forge_service.connection_diagnostics import ForgeConnectionError, oauth_token_refusal, private_forge_request
 from forge_service.credential_resolver import ForgeCredentialResolver
 from forge_service.crypto import TokenCipher
-from forge_service.errors import not_set_up
+from forge_service.forge_http import Endpoint, ForgeHTTP, binding, check_bases, check_connection, connection_client
 from forge_service.oauth_dialect import (
     AppCredentials,
     OAuthDialect,
     TokenExchange,
-    parse_token_response,
     post_token_request,
+    token_exchange,
 )
+from forge_service.user_scoped import ForgeInstance
 
 logger = logging.getLogger(__name__)
 
@@ -139,14 +142,11 @@ class CompleteFlowResult:
 class FlowDeps:
     """What a flow handler writes through and talks over — shared by every forge's flow.
 
-    ``credential_resolver`` is set only on the OAuth *callback* path, where the consumer's
-    ``user_id`` is unknown until the one-time state is consumed (see
-    :meth:`AuthorizationCodeFlow.complete_flow`).
     """
 
     cipher: TokenCipher
     state_client: _StateFlowClient
-    http_client: httpx.AsyncClient
+    http_client: ForgeHTTP | httpx.AsyncClient
     credential_resolver: ForgeCredentialResolver | None = None
 
 
@@ -158,7 +158,7 @@ class AuthorizationCodeFlow:
     path. What differs between forges — endpoints, PKCE, ``scope``, how the client
     authenticates at the token endpoint — is the :class:`OAuthDialect`'s.
 
-    The dialect is chosen per INSTANCE (``dialect_at``), not per flow: one forge may speak
+    The dialect is chosen per INSTANCE (``instance_at``), not per flow: one forge may speak
     another dialect on another instance (Bitbucket Cloud and Data Center), and on the
     callback the instance is known only once the state names the user and their
     application is read.
@@ -172,7 +172,7 @@ class AuthorizationCodeFlow:
         self,
         *,
         provider: str,
-        dialect_at: Callable[[str], OAuthDialect],
+        instance_at: Callable[[str], ForgeInstance],
         app: AppCredentials | None,
         deps: FlowDeps,
     ) -> None:
@@ -195,7 +195,7 @@ class AuthorizationCodeFlow:
             )
         self._provider = provider
         self._name = forge_provider(provider).display_name
-        self._dialect_at = dialect_at
+        self._instance_at = instance_at
         self._app = app
         self._deps = deps
 
@@ -213,8 +213,13 @@ class AuthorizationCodeFlow:
         if not redirect_uri:
             raise ValueError("redirect_uri is required")
         app = self._require_app()
-        dialect = self._dialect_at(app.instance_url)
-        state = secrets.token_urlsafe(_STATE_ENTROPY_BYTES)
+        if not app.revision:
+            raise RuntimeError("Missing forge application revision — check the state service")
+        at = self._instance_at(app.instance_url)
+        await check_connection(at)
+        dialect = at.dialect
+        nonce = secrets.token_urlsafe(_STATE_ENTROPY_BYTES)
+        state = _bound_state(nonce, app.revision, binding(at, user_id, app.client_id))
         verifier = secrets.token_urlsafe(_PKCE_VERIFIER_ENTROPY_BYTES) if dialect.pkce else ""
         await self._deps.state_client.create_o_auth_state(
             CreateOAuthStateRequest(
@@ -252,18 +257,31 @@ class AuthorizationCodeFlow:
                 raise ValueError(f"{name} is required")
         row = await self._consume(state)
         app = await self._exchange_app(row.user_id)
-        exchange = await self._exchange_code(code, row.pkce_verifier, app, redirect_uri)
-        await self._deps.state_client.upsert_user_o_auth_token(
-            UpsertUserOAuthTokenRequest(
-                user_id=row.user_id,
-                provider=self._provider,
-                access_token_enc=self._deps.cipher.encrypt(exchange.access_token),
-                refresh_token_enc=self._deps.cipher.encrypt(exchange.refresh_token),
-                expires_at=Timestamp(seconds=int(exchange.expires_at.timestamp())),
-                scopes=exchange.scopes,
-            ),
-        )
+        at = self._instance_at(app.instance_url)
+        identity = binding(at, row.user_id, app.client_id)
+        if not app.revision or state != _bound_state(state.partition(".")[0], app.revision, identity):
+            raise ForgeConnectionError(ForgeFailure.REAUTH)
+        await check_connection(at)
+        exchange = await self._exchange_code(code, row.pkce_verifier, app, redirect_uri, at.dialect)
+        await self._store_exchange(row, app, identity, exchange)
         return CompleteFlowResult(user_id=row.user_id, next_url="")
+
+    async def _store_exchange(
+        self, row: OAuthState, app: AppCredentials, identity: str, exchange: TokenExchange,
+    ) -> None:
+        request = UpsertUserOAuthTokenRequest(
+            user_id=row.user_id, provider=self._provider,
+            access_token_enc=self._deps.cipher.encrypt(exchange.access_token),
+            refresh_token_enc=self._deps.cipher.encrypt(exchange.refresh_token),
+            expires_at=Timestamp(seconds=int(exchange.expires_at.timestamp())),
+            scopes=exchange.scopes, expected_forge_revision=app.revision, forge_binding=identity,
+        )
+        try:
+            await self._deps.state_client.upsert_user_o_auth_token(request)
+        except grpclib.GRPCError as error:
+            if error.status is grpclib.Status.FAILED_PRECONDITION:
+                raise ForgeConnectionError(ForgeFailure.REAUTH) from None
+            raise
 
     async def disconnect(self, user_id: str) -> bool:
         """Best-effort revoke at the forge, then delete the stored row.
@@ -276,6 +294,8 @@ class AuthorizationCodeFlow:
         resp = await self._deps.state_client.delete_user_o_auth_token(
             DeleteUserOAuthTokenRequest(user_id=user_id, provider=self._provider),
         )
+        if self._deps.credential_resolver:
+            self._deps.credential_resolver.invalidate(user_id, self._provider)
         return resp.deleted
 
     # ------------------------------------------------------------------
@@ -292,14 +312,9 @@ class AuthorizationCodeFlow:
         consume_resp = await self._deps.state_client.consume_o_auth_state(
             ConsumeOAuthStateRequest(state=state),
         )
-        if not consume_resp.found:
-            # Unknown state OR already consumed — same opaque error.
-            raise RuntimeError("OAuth state is unknown or already consumed")
         row = consume_resp.state_row
-        if row.provider != self._provider:
-            raise RuntimeError(
-                f"OAuth state belongs to provider {row.provider!r}, not {self._provider!r}",
-            )
+        if not consume_resp.found or row.provider != self._provider:
+            raise ForgeConnectionError(ForgeFailure.STATE_INVALID)
         return row
 
     async def _exchange_app(self, user_id: str) -> AppCredentials:
@@ -307,25 +322,21 @@ class AuthorizationCodeFlow:
         resolver = self._deps.credential_resolver
         if resolver is None:
             return self._require_app()
-        creds = await resolver.get_credential(user_id, self._provider)
+        creds = await resolver.fresh(user_id, self._provider)
         if creds is None:
-            raise RuntimeError(not_set_up(self._provider))
+            raise ForgeConnectionError(ForgeFailure.REAUTH)
         return creds.app
 
     async def _exchange_code(
-        self, code: str, verifier: str, app: AppCredentials, redirect_uri: str,
+        self, code: str, verifier: str, app: AppCredentials, redirect_uri: str, dialect: OAuthDialect,
     ) -> TokenExchange:
         form = {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri}
         if verifier:
             form["code_verifier"] = verifier
-        dialect = self._dialect_at(app.instance_url)
         response = await post_token_request(self._deps.http_client, dialect, app, form)
-        if response.status_code >= 400:  # noqa: PLR2004
-            raise RuntimeError(
-                f"{self._name} {dialect.token_path} authorization_code "
-                f"exchange failed (HTTP {response.status_code}): {response.text[:200]}",
-            )
-        return parse_token_response(response.json())
+        if not response.is_success:
+            raise oauth_token_refusal(response)
+        return token_exchange(response)
 
     async def _best_effort_revoke(self, user_id: str) -> None:
         """POST the forge's revocation endpoint, if it has one — failure is logged, not raised.
@@ -334,24 +345,32 @@ class AuthorizationCodeFlow:
         first, and the guarantee disconnect makes is the local delete.
         """
         app = self._app
-        url = self._dialect_at(app.instance_url).revoke_url(app.instance_url) if app else ""
-        if not url or app is None:
+        if app is None:
             return
         try:
-            response = await self._deps.http_client.post(
-                url,
-                data={"client_id": app.client_id, "client_secret": app.client_secret},
-            )
-            if response.status_code >= 400:  # noqa: PLR2004
-                logger.warning(
-                    "%s revoke returned HTTP %d for user %s",
-                    self._name, response.status_code, user_id,
-                )
-        except httpx.HTTPError as exc:
-            logger.warning(
-                "%s revoke network error for user %s: %s",
-                self._name, user_id, exc,
-            )
+            # Leave time for the local delete even on a stalled DNS lookup or TLS handshake.
+            async with asyncio.timeout(5):
+                at = self._instance_at(app.instance_url)
+                if not at.dialect.revoke_path:
+                    return
+                check_bases(at)
+                target = Endpoint(at.instance_url, "POST", (at.dialect.revoke_path,))
+                with private_forge_request():
+                    async with connection_client(self._deps.http_client, target) as http:
+                        response = await http.post(
+                            at.dialect.revoke_url(at.instance_url),
+                            data={"client_id": app.client_id, "client_secret": app.client_secret},
+                        )
+                if not response.is_success:
+                    logger.warning("%s revoke returned HTTP %d for user %s", self._name, response.status_code, user_id)
+        except (OutboundUrlRefusedError, httpx.HTTPError, OSError, ValueError, RuntimeError) as exc:
+            logger.warning("%s revoke failed for user %s (%s)", self._name, user_id, type(exc).__name__)
+
+
+def _bound_state(nonce: str, revision: str, identity: str) -> str:
+    """The entire value is the stored single-use key. A changed suffix cannot consume it."""
+    digest = hashlib.sha256(f"{nonce}:{revision}:{identity}".encode()).hexdigest()
+    return f"{nonce}.{digest}"
 
 
 def _authorize_url(
@@ -523,16 +542,9 @@ class GitHubAppInstallFlow:
         consume_resp = await self._state.consume_o_auth_state(
             ConsumeOAuthStateRequest(state=state),
         )
-        if not consume_resp.found:
-            raise RuntimeError(
-                "OAuth state is unknown or already consumed",
-            )
         row = consume_resp.state_row
-        if row.provider != self._PROVIDER:
-            raise RuntimeError(
-                f"OAuth state belongs to provider {row.provider!r}, "
-                f"not {self._PROVIDER!r}",
-            )
+        if not consume_resp.found or row.provider != self._PROVIDER:
+            raise ForgeConnectionError(ForgeFailure.STATE_INVALID)
 
         # Fetch repos BEFORE upserting — if the repos endpoint is down
         # we don't want a ``forge_installation`` row with empty

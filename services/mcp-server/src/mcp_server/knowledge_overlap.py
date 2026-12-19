@@ -1,15 +1,14 @@
-"""Do two knowledge entries say the same thing? — the body measure behind a "likely duplicate".
+"""Measure shared wording in two knowledge entry bodies for the store receipt.
 
 ## What it does not do
 
 - It reads words, not meaning. Two entries saying the same thing in different words share no
-  five-word run and score low; a paraphrase is called distinct.
+  five-word run and score low.
 - It cannot tell two records of one DATA series apart. Runs of one benchmark stored as JSON share
   their keys and often half their values (the same side B, the same task), and short numbers are
   not words here. Measured 2026-11-13 on 108 raw-data entries of the keycloak benchmark: 284 of
   5 778 pairs at or above the floor, distinct runs at 0.60–0.80. The store receipt decides such
-  entries by the files they record (`mcp_server.knowledge_files.listed_file_digests`) before it
-  asks this measure.
+  entries by the files they record (`mcp_server.knowledge_files.listed_file_digests`).
 - A short body that is mostly a shared template reads as its template: the measure sees what the
   text holds, and there the text holds little else.
 - Its floor was measured on prose: the 44 merges the knowledge curator performed, four projects,
@@ -27,10 +26,9 @@ pairs that defect names: 0.000–0.060.
 
 ## The measure
 
-Word 5-grams, normalised by the SMALLER side (containment, not Jaccard). Shingles rather than a bag of
-words, because shared vocabulary is what a project's entries always have; containment rather than
-Jaccard, because a short entry wholly inside a longer one IS a duplicate. Bodies shorter than one
-shingle are compared as canonical word sequences: identical or not.
+Word 5-grams preserve word order. The denominator is the smaller set of 5-grams, so a short
+excerpt wholly inside a longer text scores as full overlap. Bodies shorter than one shingle
+are compared as canonical word sequences.
 """
 
 from __future__ import annotations
@@ -44,8 +42,7 @@ __all__ = ["MEASURED_BODY_AGREEMENT_FLOOR", "SHINGLE_SIZE", "body_containment"]
 #: short enough to survive the paraphrase a rewritten note goes through.
 SHINGLE_SIZE: Final = 5
 
-#: The containment at which two bodies hold one piece of knowledge — measured, see the module
-#: docstring and `tests/reference/corpora/merge_body_gate.json`. Re-measure, do not move it.
+#: The measured floor for substantial shared wording. See `tests/reference/corpora/merge_body_gate.json`.
 MEASURED_BODY_AGREEMENT_FLOOR: Final = 0.25
 
 #: Runs of word characters — letters of any script, digits, `_` — of at least three characters,

@@ -26,7 +26,7 @@ from ai_council_shared.call_coverage import CALL_COVERAGE_PROPERTY
 from graph_service.domain.call_coverage import LANGUAGES_OF_CYPHER, PROJECT_WRITTEN_CYPHER, WRITTEN_CYPHER
 from graph_service.domain.graph_view import get_project_graph
 from graph_service.domain.paths import find_path
-from graph_service.domain.search import find_usages
+from graph_service.domain.search import USAGES_CYPHER, find_usages
 
 _JAVA = "p1::java_function/app.A.a"
 _JAVA_B = "p1::java_function/app.A.b"
@@ -58,6 +58,8 @@ class _Repo:
                     for lang, stamp, n in self._written if lang in params["languages"]]
         if cypher == PROJECT_WRITTEN_CYPHER:
             return [{"language": lang, "stamp": stamp, "functions": n} for lang, stamp, n in self._written]
+        if cypher == USAGES_CYPHER:
+            return [{"usages": [], "total": 0, "hidden_test_usages": 0}]
         if "shortestPath" in cypher:
             src, dst = params["src"], params["dst"]
             return [{"nodes": [{"fqn": src, "labels": ["Function"]}, {"fqn": dst, "labels": ["Function"]}],

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
@@ -52,14 +52,14 @@ class AuditStorage:
     async def _delete_audited(
         self,
         *,
-        stmt: Select[Any],
+        stmt: Select[Any] | Callable[[AsyncSession], Awaitable[Any]],
         entity_type: str,
         entity_id: str,
         actor_id: str | None,
         project_id: str | None = None,
         redact: Callable[[Any], dict[str, object]],
     ) -> bool:
-        """Delete the one row `stmt` selects, recording an audit row when it existed.
+        """Delete the one row `stmt` selects or locks in this transaction, recording an audit row when it existed.
 
         Every credential and secret store shares this, rather than each delete growing
         its own copy, because the defect being fixed was an OMISSION: forge credentials
@@ -80,7 +80,7 @@ class AuditStorage:
         confident wrong actor is worse for an investigation than an admitted blank.
         """
         async with self._session_factory() as session:
-            row = (await session.execute(stmt)).scalar_one_or_none()
+            row = await stmt(session) if callable(stmt) else (await session.execute(stmt)).scalar_one_or_none()
             if row is None:
                 # A delete that removed nothing is not an event. Recording it would
                 # bury the real ones under a stream of no-ops.

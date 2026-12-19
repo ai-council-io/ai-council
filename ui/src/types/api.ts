@@ -589,33 +589,7 @@ export interface SmellsResponse {
   by_severity: Record<string, number>
 }
 
-/** One external finding (source-first, ADR-040) — a `:Finding` reported by an
- *  external analyzer (SonarQube, …). Distinct from native `:ArchSmell`. */
-export interface FindingItem {
-  source: string
-  rule_id: string | null
-  rule_name: string | null
-  severity: string
-  category: string | null
-  message: string | null
-  file_path: string | null
-  line: number | null
-  /** The reviewer's name for a model finding (ADR-160); empty for every other source. */
-  title?: string
-  /**
-   * Where the row came from on a branch read (ADR-162): `branch` is the branch's
-   * overlay — where review findings live; `base` means the branch was not asked
-   * about it, never "still true on the branch". Absent means the base.
-   */
-  origin?: 'base' | 'branch'
-}
-
-export interface FindingsResponse {
-  findings: FindingItem[]
-  total: number
-  by_source: Record<string, number>
-  by_severity: Record<string, number>
-}
+export type { FindingItem, FindingsResponse } from './findings'
 
 /** One project-level external measure (source-first, ADR-040) — a `:Measure`
  *  aggregate reported by an external analyzer (coverage, ncloc, ratings, …). */
@@ -908,7 +882,16 @@ export interface AuthorInfo {
  * was reached; `written_at` is when the entry was written.
  */
 export interface TicketHistory {
-  tickets: { number: string; url: string; date: string }[]
+  tickets: {
+    number: string
+    url: string
+    date: string
+    status?: string
+    ticket_newer?: boolean
+    closed_with_proposed_tag?: boolean
+    secondary?: boolean
+    distill_state?: 'pending' | 'stale'
+  }[]
   written_at: string
 }
 
@@ -1236,10 +1219,7 @@ export interface KnowledgeListResponse {
    * invisible here rather than missing.
    */
   out_of_scope?: { total?: number; branches?: string[]; branches_total?: number }
-  /**
-   * Why part of this view is read whole rather than as of the branch's fork (ADR-233) — the server's
-   * reason, `""` when every line was cut or none needed to be. Rendered by BranchScopeNotice.
-   */
+  /** The server's reason when branch history is incomplete (ADR-233). */
   cutoff_unknown?: string
   /**
    * Everything below is the server's own account of what a `name_match` filter
@@ -1438,6 +1418,7 @@ export type ForgeHealthStatus = 'ok' | 'reauth_required' | 'unreachable'
 export interface ForgeConnectionHealth {
   status: ForgeHealthStatus
   provider: string
+  message?: string
 }
 
 // Aggregate of everything the "New Project → From Forge" modal emits on

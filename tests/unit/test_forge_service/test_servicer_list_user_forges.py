@@ -45,6 +45,8 @@ _INSTALLED = [k for k, spec in FORGE_PROVIDERS.items() if spec.connect_style is 
 # --------------------------------------------------------------------------- #
 
 
+_USER_ID = "00000000-0000-0000-0000-00000000044a"
+
 class _FakeConnectionsReader:
     """Structural fake for ``ForgeConnectionsReader`` Protocol.
 
@@ -143,7 +145,7 @@ _GITHUB_INSTALL_2_CREATED = 1_700_002_000
 
 def _gitlab_token_row() -> UserOAuthToken:
     return UserOAuthToken(
-        user_id="u-1",
+        user_id=_USER_ID,
         provider="gitlab",
         access_token_enc=b"enc-access",
         refresh_token_enc=b"enc-refresh",
@@ -161,7 +163,7 @@ def _github_install(
     import json as _json
     return ForgeInstallation(
         id=f"uuid-{installation_id}",
-        user_id="u-1",
+        user_id=_USER_ID,
         provider="github",
         installation_id=installation_id,
         repos_json=_json.dumps(repos),
@@ -181,13 +183,13 @@ class TestListUserForges:
         servicer = _servicer(reader)
 
         resp = await servicer.list_user_forges(
-            ListUserForgesRequest(user_id="u-1"),
+            ListUserForgesRequest(user_id=_USER_ID),
         )
 
         assert list(resp.connections) == []
         # Each forge is asked the way it is connected, every one of the shared list.
-        assert reader.get_token_calls == [("u-1", key) for key in _OWN_CREDENTIAL]
-        assert reader.list_install_calls == [("u-1", key) for key in _INSTALLED]
+        assert reader.get_token_calls == [(_USER_ID, key) for key in _OWN_CREDENTIAL]
+        assert reader.list_install_calls == [(_USER_ID, key) for key in _INSTALLED]
 
     async def test_gitlab_only_connection(self) -> None:
         reader = _FakeConnectionsReader()
@@ -198,7 +200,7 @@ class TestListUserForges:
         servicer = _servicer(reader)
 
         resp = await servicer.list_user_forges(
-            ListUserForgesRequest(user_id="u-1"),
+            ListUserForgesRequest(user_id=_USER_ID),
         )
 
         assert len(resp.connections) == 1
@@ -228,7 +230,7 @@ class TestListUserForges:
         servicer = _servicer(reader)
 
         resp = await servicer.list_user_forges(
-            ListUserForgesRequest(user_id="u-1"),
+            ListUserForgesRequest(user_id=_USER_ID),
         )
 
         assert len(resp.connections) == 2
@@ -258,7 +260,7 @@ class TestListUserForges:
         servicer = _servicer(reader)
 
         resp = await servicer.list_user_forges(
-            ListUserForgesRequest(user_id="u-1"),
+            ListUserForgesRequest(user_id=_USER_ID),
         )
 
         # Deterministic order: the shared list's, each forge's connections in the order
@@ -272,7 +274,7 @@ class TestListUserForges:
         reader.installations_response = ListForgeInstallationsResponse(
             installations=[_github_install(installation_id="111", repos=[])],
         )
-        resp = await _servicer(reader).list_user_forges(ListUserForgesRequest(user_id="u-1"))
+        resp = await _servicer(reader).list_user_forges(ListUserForgesRequest(user_id=_USER_ID))
         listed = [c.provider for c in resp.connections]
         assert listed == [key for key in FORGE_PROVIDERS if key in listed]
         assert set(listed) == set(FORGE_PROVIDERS)
@@ -291,7 +293,7 @@ class TestReposCountParsing:
             installations=[
                 ForgeInstallation(
                     id="uuid-bad",
-                    user_id="u-1",
+                    user_id=_USER_ID,
                     provider="github",
                     installation_id="999",
                     repos_json="this is not JSON",
@@ -302,7 +304,7 @@ class TestReposCountParsing:
         servicer = _servicer(reader)
 
         resp = await servicer.list_user_forges(
-            ListUserForgesRequest(user_id="u-1"),
+            ListUserForgesRequest(user_id=_USER_ID),
         )
 
         assert len(resp.connections) == 1
@@ -317,7 +319,7 @@ class TestReposCountParsing:
             installations=[
                 ForgeInstallation(
                     id="uuid-empty",
-                    user_id="u-1",
+                    user_id=_USER_ID,
                     provider="github",
                     installation_id="888",
                     repos_json="",
@@ -328,7 +330,7 @@ class TestReposCountParsing:
         servicer = _servicer(reader)
 
         resp = await servicer.list_user_forges(
-            ListUserForgesRequest(user_id="u-1"),
+            ListUserForgesRequest(user_id=_USER_ID),
         )
         assert resp.connections[0].repos_count == 0
 
@@ -338,7 +340,7 @@ class TestReposCountParsing:
             installations=[
                 ForgeInstallation(
                     id="uuid-obj",
-                    user_id="u-1",
+                    user_id=_USER_ID,
                     provider="github",
                     installation_id="777",
                     repos_json='{"not": "a list"}',
@@ -349,7 +351,7 @@ class TestReposCountParsing:
         servicer = _servicer(reader)
 
         resp = await servicer.list_user_forges(
-            ListUserForgesRequest(user_id="u-1"),
+            ListUserForgesRequest(user_id=_USER_ID),
         )
         assert resp.connections[0].repos_count == 0
 
@@ -361,14 +363,19 @@ class TestReposCountParsing:
 
 @pytest.mark.asyncio
 class TestGuards:
-    async def test_missing_user_id_is_invalid_argument(self) -> None:
+    @pytest.mark.parametrize(
+        ("user_id", "message"),
+        [("", "user_id is required"), ("oc44-probe", "user_id must be a UUID")],
+    )
+    async def test_invalid_user_id(self, user_id: str, message: str) -> None:
         reader = _FakeConnectionsReader()
         servicer = _servicer(reader)
 
         with pytest.raises(grpclib.GRPCError) as exc:
-            await servicer.list_user_forges(ListUserForgesRequest(user_id=""))
+            await servicer.list_user_forges(ListUserForgesRequest(user_id=user_id))
 
         assert exc.value.status is grpclib.const.Status.INVALID_ARGUMENT
+        assert exc.value.message == message
         # Nothing hits state-service when input is rejected at the seam.
         assert reader.get_token_calls == []
         assert reader.list_install_calls == []
@@ -395,7 +402,7 @@ class TestGuards:
         servicer = _servicer(reader)
 
         resp = await servicer.list_user_forges(
-            ListUserForgesRequest(user_id="u-1"),
+            ListUserForgesRequest(user_id=_USER_ID),
         )
 
         assert [c.provider for c in resp.connections] == ["github"]
@@ -412,7 +419,7 @@ class TestGuards:
         servicer = _servicer(reader)
 
         resp = await servicer.list_user_forges(
-            ListUserForgesRequest(user_id="u-1"),
+            ListUserForgesRequest(user_id=_USER_ID),
         )
 
         assert [c.provider for c in resp.connections] == ["gitlab"]
@@ -429,7 +436,7 @@ class TestGuards:
         )
         with pytest.raises(grpclib.GRPCError) as exc:
             await servicer.list_user_forges(
-                ListUserForgesRequest(user_id="u-1"),
+                ListUserForgesRequest(user_id=_USER_ID),
             )
         assert exc.value.status is grpclib.const.Status.UNAVAILABLE
 
@@ -460,7 +467,7 @@ class TestOrdering:
         servicer = _servicer(reader)
 
         resp = await servicer.list_user_forges(
-            ListUserForgesRequest(user_id="u-1"),
+            ListUserForgesRequest(user_id=_USER_ID),
         )
         # The servicer does NOT re-sort — state-service is the source
         # of truth for ordering (current impl is created_at asc, but

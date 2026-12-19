@@ -131,7 +131,7 @@ MATCH (r:ClaimReviewRequest)
 USING INDEX SEEK r:ClaimReviewRequest(project_id, status)
 WHERE r.project_id = $pid AND r.status = $pending AND r.line_fqn IN $lines AND $reason IN coalesce(r.reasons, [])
   AND NOT r.fqn IN $standing
-SET r.status = $obsolete, r.cause = $cause, r.obsoleted_at = $now
+SET r.status = $obsolete, r.waiting_for = null, r.cause = $cause, r.obsoleted_at = $now
 RETURN count(r) AS closed
 """
 

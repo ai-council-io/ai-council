@@ -6,6 +6,7 @@ import { useSystemHealth } from '../api/use-system-health'
 import { watchdogVerdict, type WatchdogVerdict } from '../lib/section-verdicts'
 import { AgentImpedimentsSection } from './AgentImpedimentsSection'
 import { AlertsBlindSpots, ClaudeCliBlindSpots, JobsBlindSpots, MachinesBlindSpots } from './BlindSpots'
+import { ForgePreflightPanel } from './ForgePreflightPanel'
 import { HealthTabs } from './HealthTabs'
 import { HostProcessesSection } from './HostProcessesSection'
 import { KnowledgeReviewSection } from './KnowledgeReviewSection'
@@ -147,6 +148,9 @@ function JobsPanel() {
 function DataPanel() {
   return (
     <>
+      <Section label="Forge destinations" source="forge-service">
+        <ForgePreflightPanel />
+      </Section>
       <Section label="Project data left behind" source="state-service">
         <OrphanDataSection />
       </Section>

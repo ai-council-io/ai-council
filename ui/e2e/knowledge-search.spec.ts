@@ -285,8 +285,9 @@ test.describe('The knowledge page: the server answers the search, and an entry i
 
     // The control, and it is not decoration: without it a green run cannot tell
     // "the search narrowed correctly" from "the page never loaded any rows".
-    const before = await page.getByRole('heading', { level: 3 }).count()
-    expect(before, 'the unfiltered page shows no entries at all').toBeGreaterThan(0)
+    const entries = page.getByTestId('knowledge-list')
+    const vanishes = entries.getByText(subject!.vanishes, { exact: false })
+    await expect(vanishes, 'the unfiltered list must show the control entry').toBeVisible({ timeout: 15_000 })
 
     await search(page, subject!.term)
 
@@ -300,7 +301,7 @@ test.describe('The knowledge page: the server answers the search, and an entry i
     // Now the row whose title does NOT contain what was typed. A client-side
     // substring filter on this term returns the empty page it used to return,
     // so the pair discriminates in both directions.
-    await expect(page.getByText(subject!.beyondSubstring, { exact: false })).toBeVisible()
+    await expect(entries.getByText(subject!.beyondSubstring, { exact: false })).toBeVisible()
     await page.screenshot({ path: 'test-results/knowledge-search-expanded.png', fullPage: false })
     console.log(
       `examined: '${subject!.term}' reached "${subject!.beyondSubstring.slice(0, 80)}" — ` +

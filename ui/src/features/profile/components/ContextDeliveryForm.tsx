@@ -101,7 +101,7 @@ function ChannelRow({
   const titleId = useId()
   const error = entry.mode === 'limit' ? limitError(entry.text) : null
   return (
-    <div className="grid gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-6">
+    <div className="grid grid-cols-1 gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-6">
       <div className="min-w-0 space-y-1">
         <p id={titleId} className="text-sm font-medium">{spec.title}</p>
         <p className="text-sm text-muted-foreground">{spec.what}</p>
@@ -115,7 +115,7 @@ function ChannelRow({
         <div
           role="radiogroup"
           aria-labelledby={titleId}
-          className="inline-flex w-fit rounded-md border bg-muted/40 p-0.5"
+          className="inline-flex w-fit max-w-full flex-wrap rounded-md border bg-muted/40 p-0.5"
         >
           {MODES.map(({ mode, label }) => (
             <button
@@ -209,7 +209,7 @@ function WindowRow({
   const titleId = useId()
   const error = entry.mode === 'minutes' ? windowError(entry.text) : null
   return (
-    <div className="grid gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-6">
+    <div className="grid grid-cols-1 gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-6">
       <div className="min-w-0 space-y-1">
         <p id={titleId} className="text-sm font-medium">{WINDOW.title}</p>
         <p className="text-sm text-muted-foreground">{WINDOW.what}</p>
@@ -223,7 +223,7 @@ function WindowRow({
         <div
           role="radiogroup"
           aria-labelledby={titleId}
-          className="inline-flex w-fit rounded-md border bg-muted/40 p-0.5"
+          className="inline-flex w-fit max-w-full flex-wrap rounded-md border bg-muted/40 p-0.5"
         >
           {WINDOW_MODES.map(({ mode, label }) => (
             <button

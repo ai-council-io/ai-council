@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -38,6 +39,7 @@ from ai_council_proto.ai_council.vector.v1 import SearchResponse
 from ai_council_shared.agent_job_contract import provenance_source_for_job
 from ai_council_shared.embedding_model import model_that_answered
 from ai_council_shared.knowledge_visibility import NO_LINE, ReaderLine, point_revision
+from ai_council_shared.pattern_matching import PROJECT_FQN_SEPARATOR
 from ai_council_shared.retrieval_floors import (
     duplicate_warning_floor_for_model,
     relevance_floor_for_model,
@@ -270,6 +272,17 @@ async def list_knowledge(
     return result
 
 
+def _create_affected_patterns(body: KnowledgeCreate) -> str:
+    """Encode explicit file bindings and preserve omitted patterns for server-side inference."""
+    paths = [
+        rf"^[^:]+{PROJECT_FQN_SEPARATOR}file/{re.escape(anchor.path)}$"
+        for anchor in body.anchors if anchor.path is not None
+    ]
+    if paths:
+        return json.dumps(list(dict.fromkeys([*(body.affected_patterns or []), *paths])))
+    return "" if body.affected_patterns is None else json.dumps(body.affected_patterns)
+
+
 @router.post(
     "/{project_id}/knowledge",
     status_code=status.HTTP_201_CREATED,
@@ -293,15 +306,7 @@ async def create_knowledge(
                 content=body.content,
                 format=body.format,
                 tags=json.dumps(body.tags),
-                # "" and "[]" are DIFFERENT requests downstream: the first asks graph-service
-                # to guess anchors, the second says bind to nothing. `json.dumps([])` is "[]",
-                # so sending it unconditionally made every REST create ask for a guess it may
-                # not have wanted — the update route below already got this right.
-                affected_patterns=(
-                    json.dumps(body.affected_patterns)
-                    if body.affected_patterns is not None
-                    else ""
-                ),
+                affected_patterns=_create_affected_patterns(body),
                 # AM-10.1: graph-service tolerates malformed JSON here and defaults
                 # `provenance_source` to "session", so only the file list travels.
                 cited_files=json.dumps(body.cited_files) if body.cited_files else "",
@@ -337,10 +342,7 @@ async def create_knowledge(
     return result
 
 
-@router.put(
-    "/{project_id}/knowledge/{knowledge_fqn:path}",
-    dependencies=[_edit, _writer],
-)
+@router.put("/{project_id}/knowledge/{knowledge_fqn:path}", dependencies=[_edit, _writer])
 async def update_knowledge(
     request: Request,
     project_id: str,
@@ -393,10 +395,7 @@ async def update_knowledge(
     return result
 
 
-@router.delete(
-    "/{project_id}/knowledge/{knowledge_fqn:path}",
-    dependencies=[_edit, _writer],
-)
+@router.delete("/{project_id}/knowledge/{knowledge_fqn:path}", dependencies=[_edit, _writer])
 async def delete_knowledge(
     request: Request,
     project_id: str,

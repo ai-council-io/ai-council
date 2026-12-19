@@ -44,6 +44,7 @@ fn stand() -> Stand {
         fs::create_dir_all(checkout.join(file).parent().unwrap()).unwrap();
         fs::write(checkout.join(file), "x\n").unwrap();
     }
+    fs::create_dir(checkout.join(".git")).unwrap();
     fs::create_dir_all(sandbox.path().join("elsewhere")).unwrap();
     fs::write(sandbox.path().join("elsewhere/notes.txt"), "x\n").unwrap();
     let root = PathBuf::from(sandbox.var("AI_COUNCIL_STATE_ROOT"));
@@ -273,4 +274,83 @@ fn a_question_naming_the_place_by_its_absolute_path_opens_it() {
         why.contains("none of those questions named engine"),
         "{why}"
     );
+}
+
+const GIT_READS: &[(&str, &str)] = &[
+    (
+        "git -C engine show :scripts/run-tests.sh",
+        "scripts/run-tests.sh",
+    ),
+    ("git -C engine show HEAD:./src/lib.rs", "engine/src/lib.rs"),
+    (
+        "git -c core.pager=cat show HEAD:scripts/run-tests.sh",
+        "scripts/run-tests.sh",
+    ),
+    (
+        "git --git-dir .git show HEAD:scripts/run-tests.sh",
+        "scripts/run-tests.sh",
+    ),
+    (
+        "git --git-dir=.git --work-tree . show HEAD:scripts/run-tests.sh",
+        "scripts/run-tests.sh",
+    ),
+    (
+        "git cat-file -p HEAD:scripts/run-tests.sh",
+        "scripts/run-tests.sh",
+    ),
+    ("git -C engine annotate src/lib.rs", "engine/src/lib.rs"),
+    ("git -C engine log -L 1,1:src/lib.rs", "engine/src/lib.rs"),
+    (
+        "git -C engine grep -n needle -- src/lib.rs",
+        "engine/src/lib.rs",
+    ),
+    ("git -C engine grep -n needle", "engine"),
+    (
+        "git -C engine -C .. blame scripts/run-tests.sh",
+        "scripts/run-tests.sh",
+    ),
+    ("git -C engine log -p -- src/lib.rs", "engine/src/lib.rs"),
+];
+
+#[test]
+fn git_reads_name_the_worktree_path_to_the_gate() {
+    let unrelated = asked_about("other/thing.rs");
+    for (command, path) in GIT_READS {
+        let stand = stand();
+        let answer = shell(&stand, &unrelated, &stand.checkout, command);
+        let why = reason(&answer);
+        assert!(
+            why.contains(&format!("brief_me_on(target=\"{path}\")")),
+            "{command}: {why}"
+        );
+    }
+}
+
+#[test]
+fn an_explicit_worktree_supplies_relative_paths_from_outside() {
+    let stand = stand();
+    let cwd = stand.sandbox.path();
+    let command = "git --git-dir proj/.git --work-tree proj grep needle -- engine/src/lib.rs";
+    let why = reason(&shell(&stand, ASKED_ABOUT_SCRIPTS, cwd, command));
+    assert!(
+        why.contains("brief_me_on(target=\"engine/src/lib.rs\")"),
+        "{why}"
+    );
+}
+
+#[test]
+fn git_reads_respect_the_asked_territory_and_repository_boundary() {
+    let stand = stand();
+    let outside = stand.sandbox.path().join("elsewhere");
+    fs::create_dir(outside.join(".git")).unwrap();
+    for command in [
+        "git -C engine show HEAD:scripts/run-tests.sh",
+        "git -C engine status",
+        "git show HEAD",
+        "git -C ../elsewhere show HEAD:notes.txt",
+        "git --git-dir ../elsewhere/.git show HEAD:notes.txt",
+    ] {
+        let answer = shell(&stand, ASKED_ABOUT_SCRIPTS, &stand.checkout, command);
+        assert!(answer.is_empty(), "{command}: {answer}");
+    }
 }

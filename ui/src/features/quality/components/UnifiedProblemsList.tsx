@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { Link, useSearchParams } from 'react-router'
+import { AnalysisDatingLine } from '@/components/common/AnalysisDatingLine'
 import { Badge } from '@/components/ui/badge'
 import { Markdown } from '@/components/common/Markdown'
 import { Code2, Cpu, FileQuestion, FileSearch, GitBranch, Plug, type LucideIcon } from 'lucide-react'
@@ -112,6 +113,24 @@ function ProblemLocation({
  * A row read on the chosen branch says so; a base row says nothing, and that
  * absence means only that the branch was not asked about it.
  */
+function ProblemMessage({ problem }: Readonly<{ problem: UnifiedProblem }>) {
+  if (!problem.title) {
+    return problem.message ? <p className="text-sm">{problem.message}</p> : null
+  }
+  return (
+    <>
+      <p className="text-sm font-medium leading-snug">{problem.title}</p>
+      {problem.message && (
+        <Markdown
+          content={problem.message}
+          disableMermaid
+          className="line-clamp-2 text-muted-foreground prose-p:my-0"
+        />
+      )}
+    </>
+  )
+}
+
 function ProblemRow({
   problem,
   projectId,
@@ -146,21 +165,9 @@ function ProblemRow({
           </span>
         )}
       </div>
-      {problem.title ? (
-        <>
-          <p className="text-sm font-medium leading-snug">{problem.title}</p>
-          {problem.message && (
-            // The reviewer writes Markdown, and the shared renderer is the one that
-            // draws it — raw backticks here would read as noise the review page never shows.
-            <Markdown
-              content={problem.message}
-              disableMermaid
-              className="line-clamp-2 text-muted-foreground prose-p:my-0"
-            />
-          )}
-        </>
-      ) : (
-        problem.message && <p className="text-sm">{problem.message}</p>
+      <ProblemMessage problem={problem} />
+      {problem.scan?.current === false && (
+        <AnalysisDatingLine source={problem.sourceLabel} dating={problem.scan} className="text-xs" />
       )}
       <ProblemLocation problem={problem} projectId={projectId} />
     </div>

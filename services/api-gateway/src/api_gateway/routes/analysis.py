@@ -143,6 +143,19 @@ async def start_analysis(
             "message": "auto-reanalysis disabled",
         }
 
+    job_id = await queue_analysis(request, body.project_id, body.layers or [], changed_files)
+    return {
+        "job_id": job_id,
+        "project_id": body.project_id,
+        "status": "pending",
+        "message": "Analysis started",
+    }
+
+
+async def queue_analysis(
+    request: Request, project_id: str, layers: list[str], changed_files: list[str],
+) -> str:
+    """Submit analysis after the caller has checked project access and its trigger policy."""
     # The gateway extension may refuse the company an analysis (ADR-230); the kill-switch no-op
     # above is never refused.
     await admit_company_work(request)
@@ -157,19 +170,14 @@ async def start_analysis(
         # Start workflow via orchestrator (it creates the job internally)
         resp = await grpc_pool.orchestrator.start_analysis(
             ProtoStartAnalysis(
-                project_id=body.project_id,
-                layers=body.layers if hasattr(body, "layers") and body.layers else [],
+                project_id=project_id,
+                layers=layers,
                 changed_files=changed_files,
                 user_id=user_id,
             )
         )
 
-        return {
-            "job_id": resp.job_id,
-            "project_id": body.project_id,
-            "status": "pending",
-            "message": "Analysis started",
-        }
+        return resp.job_id
     except RuntimeError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

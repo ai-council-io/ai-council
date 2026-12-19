@@ -2162,11 +2162,17 @@ class UserOAuthToken(betterproto.Message):
      Empty for a token presented alone.
     """
 
+    forge_binding: str = betterproto.string_field(11)
+
 
 @dataclass(eq=False, repr=False)
 class GetUserOAuthTokenRequest(betterproto.Message):
     user_id: str = betterproto.string_field(1)
     provider: str = betterproto.string_field(2)
+    expected_forge_revision: str = betterproto.string_field(3)
+    """
+    A token provider must still own this credential revision. Empty for inventory.
+    """
 
 
 @dataclass(eq=False, repr=False)
@@ -2197,6 +2203,11 @@ class UpsertUserOAuthTokenRequest(betterproto.Message):
     The forge account the token belongs to. EMPTY KEEPS what the row already says: a
      refresh rotates the token, not its owner, and must not erase the name.
     """
+
+    expected_forge_revision: str = betterproto.string_field(8)
+    forge_binding: str = betterproto.string_field(9)
+    expected_access_token_enc: bytes = betterproto.bytes_field(10)
+    """Refresh only. The row being rotated must still be the one read."""
 
 
 @dataclass(eq=False, repr=False)
@@ -3750,6 +3761,8 @@ class ForgeCredentialEntry(betterproto.Message):
      Empty from a state-service older than migration 078, which means "oauth_app".
     """
 
+    forge_revision: str = betterproto.string_field(8)
+
 
 @dataclass(eq=False, repr=False)
 class GetForgeCredentialRequest(betterproto.Message):
@@ -3832,6 +3845,8 @@ class UpsertForgeTokenConnectionRequest(betterproto.Message):
     The login the token is presented with, when the forge wants one (Bitbucket Cloud: the
      Atlassian account email); empty otherwise.
     """
+
+    forge_binding: str = betterproto.string_field(9)
 
 
 @dataclass(eq=False, repr=False)
@@ -5725,7 +5740,45 @@ class DeleteProjectDeploymentSecretResponse(betterproto.Message):
     deleted: bool = betterproto.bool_field(1)
 
 
+@dataclass(eq=False, repr=False)
+class ListForgeDestinationsRequest(betterproto.Message):
+    pass
+
+
+@dataclass(eq=False, repr=False)
+class ForgeDestination(betterproto.Message):
+    provider: str = betterproto.string_field(1)
+    origin: str = betterproto.string_field(2)
+    path_digest: str = betterproto.string_field(3)
+
+
+@dataclass(eq=False, repr=False)
+class ListForgeDestinationsResponse(betterproto.Message):
+    sequence: int = betterproto.uint32_field(1)
+    destinations: List["ForgeDestination"] = betterproto.message_field(2)
+    last: bool = betterproto.bool_field(3)
+    issues: List[str] = betterproto.string_field(4)
+
+
 class StateServiceStub(betterproto.ServiceStub):
+    async def list_forge_destinations(
+        self,
+        list_forge_destinations_request: "ListForgeDestinationsRequest",
+        *,
+        timeout: Optional[float] = None,
+        deadline: Optional["Deadline"] = None,
+        metadata: Optional["MetadataLike"] = None
+    ) -> AsyncIterator[ListForgeDestinationsResponse]:
+        async for response in self._unary_stream(
+            "/ai_council.state.v1.StateService/ListForgeDestinations",
+            list_forge_destinations_request,
+            ListForgeDestinationsResponse,
+            timeout=timeout,
+            deadline=deadline,
+            metadata=metadata,
+        ):
+            yield response
+
     async def create_project(
         self,
         create_project_request: "CreateProjectRequest",
@@ -8792,6 +8845,12 @@ class StateServiceStub(betterproto.ServiceStub):
 
 class StateServiceBase(ServiceBase):
 
+    async def list_forge_destinations(
+        self, list_forge_destinations_request: "ListForgeDestinationsRequest", /
+    ) -> AsyncIterator[ListForgeDestinationsResponse]:
+        raise grpclib.GRPCError(grpclib.const.Status.UNIMPLEMENTED)
+        yield ListForgeDestinationsResponse()
+
     async def create_project(
         self, create_project_request: "CreateProjectRequest", /
     ) -> "CreateProjectResponse":
@@ -9701,6 +9760,17 @@ class StateServiceBase(ServiceBase):
         self, list_branch_sync_runs_request: "ListBranchSyncRunsRequest", /
     ) -> "ListBranchSyncRunsResponse":
         raise grpclib.GRPCError(grpclib.const.Status.UNIMPLEMENTED)
+
+    async def __rpc_list_forge_destinations(
+        self,
+        stream: "grpclib.server.Stream[ListForgeDestinationsRequest, ListForgeDestinationsResponse]",
+    ) -> None:
+        request = await stream.recv_message()
+        await self._call_rpc_handler_server_stream(
+            self.list_forge_destinations,
+            stream,
+            request,
+        )
 
     async def __rpc_create_project(
         self,
@@ -11117,6 +11187,12 @@ class StateServiceBase(ServiceBase):
 
     def __mapping__(self) -> Dict[str, grpclib.const.Handler]:
         return {
+            "/ai_council.state.v1.StateService/ListForgeDestinations": grpclib.const.Handler(
+                self.__rpc_list_forge_destinations,
+                grpclib.const.Cardinality.UNARY_STREAM,
+                ListForgeDestinationsRequest,
+                ListForgeDestinationsResponse,
+            ),
             "/ai_council.state.v1.StateService/CreateProject": grpclib.const.Handler(
                 self.__rpc_create_project,
                 grpclib.const.Cardinality.UNARY_UNARY,
@@ -12392,3 +12468,4 @@ rebuild_dataclass(ListConversationArtifactsResponse)  # type: ignore
 rebuild_dataclass(ListProjectDeploymentSecretsResponse)  # type: ignore
 rebuild_dataclass(GetProjectDeploymentBundleResponse)  # type: ignore
 rebuild_dataclass(UpsertProjectDeploymentSecretResponse)  # type: ignore
+rebuild_dataclass(ListForgeDestinationsResponse)  # type: ignore

@@ -430,6 +430,9 @@ case "$MODE" in
         echo "Running contract tests..."
         uv run pytest tests/contract/ -v
         ;;
+    ui-browser-quick|ui-browser-full)
+        bash "$(dirname "$0")/internal/ui-browser-checks.sh" "$MODE"
+        ;;
     e2e)
         # The only tests that talk to a RUNNING stack. Everything else in this
         # runner proves the code was right against fixtures the author wrote;
@@ -474,7 +477,7 @@ case "$MODE" in
         run_diagram_validator_tests
         ;;
     *)
-        echo "Usage: $0 {unit|alerts|hooks-bash32|hooks-program|integration|contract|all|e2e}"
+        echo "Usage: $0 {unit|alerts|hooks-bash32|hooks-program|integration|contract|all|e2e|ui-browser-quick|ui-browser-full}"
         exit 1
         ;;
 esac

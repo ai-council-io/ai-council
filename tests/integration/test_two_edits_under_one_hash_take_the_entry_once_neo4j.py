@@ -18,9 +18,11 @@ from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
+from graph_service.domain.held import EntryLayer
 from graph_service.domain.knowledge import entries
 from graph_service.domain.knowledge.entries import create_knowledge, update_knowledge
 from graph_service.domain.knowledge.reads import get_knowledge
+from graph_service.domain.knowledge.title_road import TitleRoad
 from graph_service.repository import Neo4jRepository
 from neo4j import AsyncGraphDatabase
 
@@ -118,3 +120,64 @@ class TestOneHashOneWinner:
         results = await _all_at_once(graph_repo, fqn, "", [{"content": "Two.\n"}, {"content": "Three.\n"}])
 
         assert all("error" not in r for r in results), results
+
+    @pytest.mark.parametrize("by_title", [False, True], ids=["by-fqn", "by-title"])
+    async def test_losing_edit_leaves_the_winning_body_provisional(
+        self, graph_repo: Neo4jRepository, by_title: bool,
+    ) -> None:
+        title = "A draft under review"
+        made = await create_knowledge(
+            graph_repo, PID, "note", title, "Machine draft.", layer=EntryLayer(provisional=True),
+        )
+        fqn, held = str(made["fqn"]), str(made["content_hash"])
+        real_write = entries._write_edit
+
+        async def write_the_competing_edit_first(*args: Any, **kwargs: Any) -> Any:
+            with patch.object(entries, "_write_edit", real_write):
+                won = await update_knowledge(graph_repo, PID, fqn, content="Concurrent unreviewed body.")
+                assert "error" not in won, won
+            return await real_write(*args, **kwargs)
+
+        with patch.object(entries, "_write_edit", write_the_competing_edit_first):
+            if by_title:
+                refused = await create_knowledge(
+                    graph_repo, PID, "note", title, "Reviewed body.",
+                    upsert_by_title=TitleRoad(search=True, expected=held),
+                )
+            else:
+                refused = await update_knowledge(
+                    graph_repo, PID, fqn, content="Reviewed body.", expected_content_hash=held,
+                )
+
+        [stored] = await graph_repo.query(
+            "MATCH (k:KnowledgeEntry {fqn: $fqn}) "
+            "RETURN k.content AS body, k.content_hash AS hash, k.provisional_until AS provisional_until, "
+            "k.promoted_at AS promoted_at, k.promoted_from_hash AS promoted_from_hash, "
+            "EXISTS { MATCH (k)-[:PROMOTED_FROM]->(:KnowledgeDraft) } AS captured",
+            fqn=fqn,
+        )
+        assert refused.get("conflict") == "content_hash_mismatch", refused
+        assert refused["current_content_hash"] == stored["hash"]
+        assert stored["body"] == "Concurrent unreviewed body."
+        assert stored["provisional_until"]
+        assert stored["promoted_at"] is None
+        assert stored["promoted_from_hash"] is None
+        assert not stored["captured"]
+        [drafts] = await graph_repo.query(
+            "MATCH (d:KnowledgeDraft {project_id: $pid}) RETURN count(d) AS total", pid=PID,
+        )
+        assert drafts["total"] == 0
+
+        reviewed = await update_knowledge(
+            graph_repo, PID, fqn, content="Reviewed body.", expected_content_hash=str(stored["hash"]),
+        )
+        assert reviewed.get("promoted_from_provisional") is True
+        [origin] = await graph_repo.query(
+            "MATCH (k:KnowledgeEntry {fqn: $fqn})-[:PROMOTED_FROM]->(d:KnowledgeDraft) "
+            "RETURN k.content AS reviewed, k.promoted_from_hash AS source, d.content AS draft, d.content_hash AS hash",
+            fqn=fqn,
+        )
+        assert origin == {
+            "reviewed": "Reviewed body.", "source": stored["hash"],
+            "draft": "Concurrent unreviewed body.", "hash": stored["hash"],
+        }

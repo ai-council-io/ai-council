@@ -24,6 +24,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from api_gateway.config import settings
 from api_gateway.dependencies import require_project_permission
 from api_gateway.extension import GatewayExtension
+from api_gateway.forge_access_log import gateway_log_config
 from api_gateway.grpc_clients import GRPCClientPool, UpstreamUnavailableError
 from api_gateway.grpc_errors import grpc_error_response
 from api_gateway.middleware.auth import AuthMiddleware
@@ -493,6 +494,7 @@ if __name__ == "__main__":
         host="0.0.0.0",  # noqa: S104 — container-internal; published selectively by compose
         port=settings.http_port,
         reload=False,
+        log_config=gateway_log_config(),
         # WS protocol-level keepalive is DISABLED on purpose: Safari over LAN
         # does not reliably answer protocol PONGs, so an enabled keepalive
         # tears the socket down on ``ws_ping_timeout`` every ~15-20s. The

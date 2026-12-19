@@ -1,7 +1,6 @@
 """Repo-prefix normalization for incremental analysis paths (ADR-046, M2.6).
 
-Hook-driven incremental triggers (per-file reanalyze, session-batch
-``changed_files``) originate in a developer's working copy of ONE repository,
+Session-batch ``changed_files`` originate in a developer's working copy of one repository,
 so their relative paths are repo-blind (``src/main.py``). Under the ADR-046
 multi-repo layout the project root is a container directory and every stored
 graph path carries the repository-name prefix (``repo_a/src/main.py``).
@@ -15,8 +14,7 @@ adapts to the project's migration state with no hook changes:
   (sorted) with a warning — re-analysing an existing file of the wrong repo
   stores correct content for THAT file, which is a far smaller failure than
   dropping the trigger;
-* nowhere on disk (deleted file): returned unchanged — the caller may probe
-  the graph for prefixed variants (see ``reanalyze_file``).
+* nowhere on disk (deleted file): returned unchanged.
 """
 
 from __future__ import annotations

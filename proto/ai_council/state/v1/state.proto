@@ -6,6 +6,9 @@ import "ai_council/common/v1/types.proto";
 
 // Application state service (PostgreSQL).
 service StateService {
+  // Internal, platform-wide. The terminal page is required even for an empty snapshot.
+  rpc ListForgeDestinations(ListForgeDestinationsRequest) returns (stream ListForgeDestinationsResponse);
+
   // Create a project.
   rpc CreateProject(CreateProjectRequest) returns (CreateProjectResponse);
 
@@ -2491,11 +2494,14 @@ message UserOAuthToken {
   // (migration 080): Bitbucket Cloud signs an API token with the Atlassian account email.
   // Empty for a token presented alone.
   string token_login = 10;
+  string forge_binding = 11;
 }
 
 message GetUserOAuthTokenRequest {
   string user_id = 1;
   string provider = 2;
+  // A token provider must still own this credential revision. Empty for inventory.
+  string expected_forge_revision = 3;
 }
 
 message GetUserOAuthTokenResponse {
@@ -2517,6 +2523,10 @@ message UpsertUserOAuthTokenRequest {
   // The forge account the token belongs to. EMPTY KEEPS what the row already says: a
   // refresh rotates the token, not its owner, and must not erase the name.
   string account_username = 7;
+  string expected_forge_revision = 8;
+  string forge_binding = 9;
+  // Refresh only. The row being rotated must still be the one read.
+  bytes expected_access_token_enc = 10;
 }
 
 message UpsertUserOAuthTokenResponse {
@@ -3628,6 +3638,7 @@ message ForgeCredentialEntry {
   // "personal_token" — the row names only the instance; the token is in user_oauth_token.
   // Empty from a state-service older than migration 078, which means "oauth_app".
   string auth_method = 7;
+  string forge_revision = 8;
 }
 
 message GetForgeCredentialRequest {
@@ -3685,6 +3696,7 @@ message UpsertForgeTokenConnectionRequest {
   // The login the token is presented with, when the forge wants one (Bitbucket Cloud: the
   // Atlassian account email); empty otherwise.
   string token_login = 8;
+  string forge_binding = 9;
 }
 
 message UpsertForgeTokenConnectionResponse {
@@ -5083,4 +5095,19 @@ message DeleteProjectDeploymentSecretRequest {
 }
 message DeleteProjectDeploymentSecretResponse {
   bool deleted = 1;
+}
+
+message ListForgeDestinationsRequest {}
+
+message ForgeDestination {
+  string provider = 1;
+  string origin = 2;
+  string path_digest = 3;
+}
+
+message ListForgeDestinationsResponse {
+  uint32 sequence = 1;
+  repeated ForgeDestination destinations = 2;
+  bool last = 3;
+  repeated string issues = 4;
 }

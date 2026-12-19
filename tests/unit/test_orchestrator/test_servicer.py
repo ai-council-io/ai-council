@@ -197,6 +197,19 @@ class TestStartAnalysis:
         assert spec.layers == ["L1"]
         assert spec.changed_files == ["a.py"]
 
+    @pytest.mark.asyncio
+    async def test_hot_selector_queues_project_scope_without_external_scanners(
+        self, mock_temporal_client: AsyncMock, mock_state_stub: AsyncMock,
+    ) -> None:
+        servicer = OrchestratorServiceImpl(mock_temporal_client)
+        with _patch_state_stub(mock_state_stub)[0]:
+            await servicer.start_analysis(StartAnalysisRequest(project_id="p1", layers=["hot"], user_id="u-1"))
+
+        spec = mock_temporal_client.start_workflow.call_args.kwargs["start_signal_args"][0]
+        assert spec.mode == "hot"
+        assert spec.layers is None and spec.changed_files is None and spec.commit_sha is None
+        assert spec.requester_user_id == "u-1"
+
 
 class TestGetProgress:
     @pytest.mark.asyncio

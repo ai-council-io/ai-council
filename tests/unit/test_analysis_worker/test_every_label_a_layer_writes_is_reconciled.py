@@ -15,8 +15,7 @@ a relationship only another project produces is not seen. A label's owner is the
 run that emits it (`File` belongs to L0_filesystem though L3 writes properties on it). A relationship is
 checked against the list of the layer that WRITES it: the sweep reads the writer off the edge's stamp, so
 two layers writing one kind from one label (`CONTAINS` from `Directory`: L0 and L1) each name it
-(`tests/integration/test_a_layer_sweeps_only_the_edges_it_wrote_neo4j.py`). What stays open below has its
-reason, and the test fails when one stops occurring so the list cannot outlive its cause.
+(`tests/integration/test_a_layer_sweeps_only_the_edges_it_wrote_neo4j.py`).
 """
 
 from __future__ import annotations
@@ -27,14 +26,6 @@ from ai_council_plugins.runner import run_analysis
 from analysis_worker.storage import LAYER_CLEANUP_LABELS, LAYER_EDGE_SPECS
 
 from tests.unit.test_plugins.test_every_node_a_layer_writes_names_one_entity import _CORPUS, _REFERENCE
-
-#: Relationships a layer writes that its store does not sweep, open and named: each is written from a
-#: node no layer writes, so the edge cannot be created (knowledge/note/f42ef0e049d5400ba0cd0ee9a11d1fc8).
-_OPEN: dict[tuple[str, str, str], str] = {
-    ("L0_stack", "USES_TECHNOLOGY", "?"): "source `project/<pid>` is no node (knowledge/note/7421b5bf…)",
-    ("L3_metrics", "EXPOSES", "?"): "source is no node of any layer",
-    ("data_layer", "MAPS_TO", "?"): "the ORM parser names a class the L3 plugin does not write",
-}
 
 
 def _written(tmp_path: Path) -> tuple[list[str], dict[str, set[str]], dict[str, set[tuple[str, str]]]]:
@@ -75,5 +66,9 @@ def test_every_label_and_relationship_a_layer_owns_is_reconciled(tmp_path: Path)
         (layer, rel, source) for layer in order for rel, source in edges[layer]
         if not any(r == rel and source in sources for r, sources in LAYER_EDGE_SPECS.get(layer, []))
     }
-    assert sorted(unswept - set(_OPEN)) == [], "relationships no store sweeps — add them to LAYER_EDGE_SPECS"
-    assert sorted(set(_OPEN) - unswept) == [], "these are swept now, or no longer written: drop them from _OPEN"
+    assert {
+        ("USES_TECHNOLOGY", "Project"),
+        ("EXPOSES", "Function"),
+        ("MAPS_TO", "PrismaModel"),
+    } <= set().union(*edges.values()), f"the corpus lost one of the relationship sources: {edges}"
+    assert not unswept, f"relationships with missing sources or sweep rules: {sorted(unswept)}"

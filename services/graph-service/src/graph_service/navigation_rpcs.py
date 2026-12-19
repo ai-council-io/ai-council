@@ -85,7 +85,7 @@ class NavigationRpcs:
     async def find_usages(self, request: FindUsagesRequest) -> DomainJsonResponse:
         return _json_resp(await search.find_usages(
             self._repo, request.project_id, request.fqn,
-            limit=request.limit or 50,
+            limit=request.limit or 50, exclude_tests=request.exclude_tests,
         ))
 
     async def find_path(self, request: FindPathRequest) -> DomainJsonResponse:

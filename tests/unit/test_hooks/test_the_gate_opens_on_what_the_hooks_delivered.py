@@ -28,12 +28,15 @@ from __future__ import annotations
 import collections
 import importlib.util
 import json
+import os
 import sys
+import time
 import uuid
 from pathlib import Path
 
 import pytest
 
+from tests.hook_invocation_gate import hook_place
 from tests.unit.test_hooks.bash_3_2 import install_bash_3_2
 from tests.unit.test_hooks.gate_stand import gate_refused
 from tests.unit.test_hooks.test_a_denied_read_carries_the_file_s_knowledge import (
@@ -87,14 +90,14 @@ class _World(_Stand):
         with self.transcript.open("a", encoding="utf-8") as out:
             out.write(json.dumps(COMPACTION) + "\n")
 
-    def client_records_refusal(self, call: str, reason: object) -> None:
+    def client_records_refusal(self, call: str, reason: object, *, tool: str = "Read") -> None:
         """What Claude Code writes for a refused call — the record the refusal witness reads."""
         with self.transcript.open("a", encoding="utf-8") as out:
             out.write(json.dumps({"type": "assistant", "message": {"content": [
-                {"type": "tool_use", "id": call, "name": "Read"}]}}) + "\n")
+                {"type": "tool_use", "id": call, "name": tool}]}}) + "\n")
             out.write(json.dumps({"type": "user", "message": {"content": [{
                 "type": "tool_result", "tool_use_id": call, "is_error": True,
-                "content": f"PreToolUse:Read hook error: {reason}"}]}}) + "\n")
+                "content": f"PreToolUse:{tool} hook error: {reason}"}]}}) + "\n")
 
 
 #: One input per tool `context.sh` rides on — the place is FILE's, a new file beside it for a write.
@@ -249,6 +252,76 @@ def test_a_queued_answer_costs_the_queue_s_refusal_and_no_question(tmp_path: Pat
     assert not any(a.get("permissionDecision") == "deny" for a in third.values()), (
         f"the answer arrived and the Read was still refused: {third}"
     )
+
+
+def _unrelated_drain(world: _World, call: str = "") -> dict[str, dict[str, object]]:
+    return world.round(
+        "PreToolUse", "Bash", {"command": "pwd"}, only=frozenset({DELIVERY}),
+        tool_use_id=call or "toolu_" + uuid.uuid4().hex[:20],
+    )
+
+
+def _queue_for_unrelated_call(world: _World) -> tuple[str, str]:
+    first = world.touch("Read", only=frozenset({GATE, CONTEXT}))
+    assert _refused_by_gate(first) and "queued" in _reason(first)
+    call = "toolu_" + uuid.uuid4().hex[:20]
+    handed = _reason(_unrelated_drain(world, call), DELIVERY)
+    assert BODY in handed
+    return call, handed
+
+
+@pytest.mark.parametrize("compact", [False, True])
+def test_a_receipt_on_an_unrelated_call_opens_the_file_s_own_place(
+    tmp_path: Path, compact: bool,
+) -> None:
+    world = _World(tmp_path, queue_all=True)
+    call, handed = _queue_for_unrelated_call(world)
+    assert _refused_by_gate(world.touch("Grep", only=frozenset({GATE})))
+    state = hook_place("session", world.session)
+    (seen,) = state.glob("window-*/seen/*")
+    old = time.time() - 90
+    os.utime(seen, (old, old))
+    world.client_records_refusal(call, handed, tool="Bash")
+    if compact:
+        world.compact()
+    _unrelated_drain(world)
+    assert _refused_by_gate(world.touch("Grep", only=frozenset({GATE}))) == compact
+    if not compact:
+        other = world.proj / "other" / "unread.py"
+        other.parent.mkdir()
+        other.write_text("x = 1\n")
+        assert _refused_by_gate(world.round(
+            "PreToolUse", "Grep", {"pattern": "x", "path": str(other)}, only=frozenset({GATE}),
+        ))
+        before = world.asked.read_text()
+        world.touch("Read", only=frozenset({CONTEXT}))
+        assert world.asked.read_text() == before, "the receipt did not refresh the file's delivery"
+
+
+def test_a_batch_of_calls_cannot_exhaust_the_wait_before_the_client_records_the_result(
+    tmp_path: Path,
+) -> None:
+    world = _World(tmp_path, queue_all=True)
+    call, handed = _queue_for_unrelated_call(world)
+    # This is the order a parallel batch can take: every hook checks before the client writes.
+    for _ in range(11):
+        assert BODY not in _reason(_unrelated_drain(world), DELIVERY), "the same item was sent again"
+    world.client_records_refusal(call, handed, tool="Bash")
+    _unrelated_drain(world)
+    assert not _refused_by_gate(world.touch("Grep", only=frozenset({GATE})))
+
+
+def test_a_lost_handover_keeps_the_place_for_its_retry(tmp_path: Path) -> None:
+    world = _World(tmp_path, queue_all=True)
+    first, _ = _queue_for_unrelated_call(world)
+    world.client_records_refusal(first, "Only the other hook's refusal reached the client.", tool="Bash")
+    retry = "toolu_" + uuid.uuid4().hex[:20]
+    handed = _reason(_unrelated_drain(world, retry), DELIVERY)
+    assert BODY in handed, "the recorded loss must send the answer again immediately"
+    assert _refused_by_gate(world.touch("Grep", only=frozenset({GATE})))
+    world.client_records_refusal(retry, handed, tool="Bash")
+    _unrelated_drain(world)
+    assert not _refused_by_gate(world.touch("Grep", only=frozenset({GATE})))
 
 
 def test_another_call_s_answer_does_not_open_this_one(tmp_path: Path) -> None:

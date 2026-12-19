@@ -51,7 +51,7 @@ class _RefusedError(Exception):
 
 
 async def answer_project_rules(request: Request) -> Response:
-    """Render the project's rules for the channel and window the hook's body names."""
+    """Report the prompt's project to the gateway and render the rules its channel can carry."""
     try:
         auth, body = await _hook_body(request)
         project, rules_request = _parsed(project_rules.request_from_wire, body)
@@ -59,9 +59,12 @@ async def answer_project_rules(request: Request) -> Response:
         with override_authorization(auth):
             limited = project_rules.under_limits(rules_request, await _person_limits(auth, account), account.spent)
             conventions: object = None
-            if limited.needs_rules:
+            if limited.needs_rules or rules_request.session_id:
+                query = {"session_id": rules_request.session_id} if rules_request.session_id else {}
+                if not limited.needs_rules:
+                    query["include_rules"] = "false"
                 _, conventions = await _from_gateway(
-                    "project rules", project, lambda pid: get_client().project_scope_conventions(pid),
+                    "project rules", project, lambda pid: get_client().project_scope_conventions(pid, query),
                 )
     except _RefusedError as refused:
         return PlainTextResponse(refused.text, status_code=refused.status)
@@ -142,8 +145,18 @@ async def answer_project_lookup(request: Request) -> Response:
         logger.warning("project lookup: the gateway's listing carries no list of projects")
         return PlainTextResponse("project lookup unavailable: the listing is not one", status_code=503)
     found = project_lookup.lookup(projects, name, (request.query_params.get("remote") or "").strip())
+    return _project_lookup_response(found, name)
+
+
+def _project_lookup_response(found: project_lookup.Found | None, name: str) -> JSONResponse:
     if found is None:
-        return PlainTextResponse(f"no project visible to this caller matches the directory {name!r}", status_code=404)
+        return JSONResponse(
+            {
+                "code": "no_visible_project_match",
+                "detail": f"no project visible to this caller matches the directory {name!r}",
+            },
+            status_code=404,
+        )
     return JSONResponse(
         {"project_id": found.project_id, "repository": found.repository, "matched_by": found.matched_by},
     )

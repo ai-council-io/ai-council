@@ -259,12 +259,17 @@ def test_the_kb_gate_reaches_the_same_verdict_without_jq(
     gate = [str(program()), "--agent", "claude-code", "kb-gate"]
     steps: list[list[str]] = []
     for index, path in enumerate((None, no_jq_path)):
+        # Each run starts on a pristine HOME: a resolution cached by the first run would send the
+        # second down the cache branch, and that is not the property under test.
+        home = tmp_path / f"council-home-{index}"
+        shutil.copytree(council_home, home)
         log = _hook_log(tmp_path, f"gate-{index}")
         result = _run(
             gate,
             stdin=json.dumps(payload),
             path=path,
-            HOME=str(council_home),
+            HOME=str(home),
+            AI_COUNCIL_STATE_ROOT=str(tmp_path / f"state-{index}"),
             CLAUDE_PROJECT_DIR=str(project),
             AI_COUNCIL_HOOK_LOG="1",
             AI_COUNCIL_HOOK_LOG_FILE=str(log),

@@ -14,13 +14,8 @@ import { OverridesDefaultBadge } from './OverridesDefaultNotice'
 import { BindsNothingBadge } from './BindsNothingNotice'
 import { ContractIssueBadge } from './ContractIssueNotice'
 import { AudienceBadge } from './AudienceNotice'
+import { ConventionSeverityBadge } from './ConventionSeverityBadge'
 import type { ConventionItem } from '../api/use-conventions'
-
-const SEVERITY_COLORS: Record<string, string> = {
-  must: 'bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/30',
-  should: 'bg-yellow-500/10 text-yellow-600 dark:text-yellow-400 border-yellow-500/30',
-  note: 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30',
-}
 
 interface ConventionCardProps {
   convention: ConventionItem
@@ -79,9 +74,7 @@ export function ConventionCard({
                 label={`Select ${c.name}`}
               />
             )}
-            <Badge className={SEVERITY_COLORS[c.severity] ?? SEVERITY_COLORS.note}>
-              {c.severity}
-            </Badge>
+            <ConventionSeverityBadge severity={c.severity} />
             {c.is_draft && (
               <Badge className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30">
                 draft
@@ -149,7 +142,7 @@ export function ConventionCard({
             </Button>
           </div>
         </div>
-        <h3 className="font-semibold text-sm mt-1">{c.name}</h3>
+        <ConventionTitle convention={c} selected={selected} onSelect={selectable ? undefined : onSelect} />
       </CardHeader>
       <CardContent className="px-4 pb-3 pt-0 space-y-2">
         {!compact && (
@@ -159,16 +152,40 @@ export function ConventionCard({
           />
         )}
 
-        <div className="flex items-center gap-3 text-xs text-muted-foreground">
-          {c.authors && c.authors.length > 0 && <AuthorBadges authors={c.authors} />}
-          {c.scope === 'entity' && c.bound_count > 0 && (
-            <span className="flex items-center gap-1">
-              <Link2 className="h-3 w-3" />
-              {c.bound_count} bound
-            </span>
-          )}
-        </div>
+        <ConventionMetadata convention={c} />
       </CardContent>
     </Card>
+  )
+}
+
+
+function ConventionTitle({ convention, selected, onSelect }: Pick<ConventionCardProps, 'convention' | 'selected' | 'onSelect'>) {
+  return (
+    <h3 className="mt-1 text-sm font-semibold [overflow-wrap:anywhere]">
+      {onSelect ? (
+        <button type="button" data-list-entry={convention.fqn} aria-current={selected || undefined}
+          className="rounded-sm text-left hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+          onClick={(event) => {
+            event.stopPropagation()
+            onSelect(convention.fqn)
+          }}>
+          {convention.name}
+        </button>
+      ) : convention.name}
+    </h3>
+  )
+}
+
+function ConventionMetadata({ convention: c }: Pick<ConventionCardProps, 'convention'>) {
+  return (
+    <div className="flex items-center gap-3 text-xs text-muted-foreground">
+      {c.authors && c.authors.length > 0 && <AuthorBadges authors={c.authors} />}
+      {c.scope === 'entity' && c.bound_count > 0 && (
+        <span className="flex items-center gap-1">
+          <Link2 className="h-3 w-3" />
+          {c.bound_count} bound
+        </span>
+      )}
+    </div>
   )
 }

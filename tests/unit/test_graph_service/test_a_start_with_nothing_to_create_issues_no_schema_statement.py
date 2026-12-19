@@ -28,7 +28,7 @@ from graph_service import repository
 from graph_service.repository import Neo4jRepository
 
 #: Any statement that creates an index, read by this file's own rule — not by the product's.
-_CREATES = re.compile(r"^CREATE\s+(?:\w+\s+)*?INDEX\s+(\w+)")
+_CREATES = re.compile(r"^CREATE\s+(?:(?:\w+\s+)*?INDEX|CONSTRAINT)\s+(\w+)")
 _SUMMARY = re.compile(r"Neo4j indexes ensured \((\d+)/(\d+)\); index statements issued: (\d+)")
 
 

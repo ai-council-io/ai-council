@@ -44,8 +44,16 @@ def test_each_ticket_keeps_its_own_entry_and_links_its_near_twin() -> None:
     prompt = _prompt()
     assert "Each ticket keeps its OWN entry" in prompt
     rule = prompt[prompt.index("Each ticket keeps its OWN entry"):][:600]
-    assert "[[Ticket #" in rule, rule
+    assert "[Ticket #<id>](<ticket URL>)" in rule, rule
+    assert "get_ticket" in rule, rule
+    assert "[[Ticket #" not in prompt
     assert "merging" in rule, rule
+
+
+def test_knowledge_paragraphs_use_real_line_breaks() -> None:
+    prompt = _prompt()
+    assert "Separate Markdown paragraphs with actual line breaks" in prompt
+    assert r"literal \n\n" in prompt
 
 
 def test_the_agent_is_told_it_has_no_copy_of_the_code() -> None:

@@ -14,10 +14,13 @@ from ai_council_proto.ai_council.forge.v1 import GetProvidersStatusRequest
 from ai_council_shared.forge_providers import FORGE_PROVIDERS, ConnectStyle
 from forge_service.provider_table import OPEN_TABLE, ForgeTable, table_with
 from forge_service.servicer import ForgeServicer
+from grpclib import GRPCError
+from grpclib.const import Status
 
 from tests.unit.test_forge_service.token_connector_doubles import NoTokenConnector
 from tests.unit.test_forge_service.user_scoped_stand_in import STAND_IN_TABLE, stand_in_forge
 
+_USER_ID = "00000000-0000-0000-0000-00000000044a"
 
 class _FakeGitLabFlow:
     """Stand-in satisfying ``CodeFlowLike`` for the type checker; the
@@ -128,16 +131,27 @@ def _expected(*, own: bool, app: bool, forges: ForgeTable = OPEN_TABLE) -> dict[
 
 @pytest.mark.asyncio
 class TestGetProvidersStatus:
+    @pytest.mark.parametrize(
+        ("user_id", "message"),
+        [("", "user_id is required"), ("oc44-probe", "user_id must be a UUID")],
+    )
+    async def test_invalid_user_id(self, user_id: str, message: str) -> None:
+        servicer = _servicer(gitlab=True, github=True)
+        with pytest.raises(GRPCError) as exc:
+            await servicer.get_providers_status(GetProvidersStatusRequest(user_id=user_id))
+        assert exc.value.status is Status.INVALID_ARGUMENT
+        assert exc.value.message == message
+
     @pytest.mark.parametrize(("own", "app"), [(True, True), (False, False), (True, False), (False, True)])
     async def test_each_forge_answers_through_its_own_road(self, own: bool, app: bool) -> None:  # noqa: FBT001
         servicer = _servicer(gitlab=own, github=app)
-        resp = await servicer.get_providers_status(GetProvidersStatusRequest())
+        resp = await servicer.get_providers_status(GetProvidersStatusRequest(user_id=_USER_ID))
         assert {p.provider: p.configured for p in resp.providers} == _expected(own=own, app=app)
 
     async def test_response_shape_stable(self) -> None:
         """One entry per forge of the build, in the shared list's order — a client may iterate it."""
         servicer = _servicer(gitlab=True, github=True)
-        resp = await servicer.get_providers_status(GetProvidersStatusRequest())
+        resp = await servicer.get_providers_status(GetProvidersStatusRequest(user_id=_USER_ID))
         assert [p.provider for p in resp.providers] == [
             key for key in FORGE_PROVIDERS if key in OPEN_TABLE.provider_keys
         ]
@@ -145,13 +159,15 @@ class TestGetProvidersStatus:
     async def test_a_listed_forge_the_build_does_not_carry_is_not_named(self) -> None:
         assert "bitbucket" in FORGE_PROVIDERS, "the case needs a listed forge outside the open table"
         assert "bitbucket" not in OPEN_TABLE.provider_keys, "the open table carries Bitbucket again"
-        resp = await _servicer(gitlab=True, github=True).get_providers_status(GetProvidersStatusRequest())
+        resp = await _servicer(gitlab=True, github=True).get_providers_status(
+            GetProvidersStatusRequest(user_id=_USER_ID),
+        )
         assert "bitbucket" not in [p.provider for p in resp.providers]
 
     async def test_a_forge_the_extension_registers_is_named(self) -> None:
         forges = table_with((_LISTED_ELSEWHERE,), base=OPEN_TABLE)
         resp = await _servicer(gitlab=True, github=False, forges=forges).get_providers_status(
-            GetProvidersStatusRequest(),
+            GetProvidersStatusRequest(user_id=_USER_ID),
         )
         assert {p.provider: p.configured for p in resp.providers} == _expected(
             own=True, app=False, forges=forges,
@@ -163,14 +179,14 @@ class TestGetProvidersStatus:
         WITHOUT sees it unconfigured — from the same servicer."""
         servicer = ForgeServicer(
             adapter_resolver=_FakeResolver(),
-            flow_provider=_PerUserFlowProvider(configured_user="u-with"),
+            flow_provider=_PerUserFlowProvider(configured_user=_USER_ID),
             forges=STAND_IN_TABLE,
         )
         yes = await servicer.get_providers_status(
-            GetProvidersStatusRequest(user_id="u-with"),
+            GetProvidersStatusRequest(user_id=_USER_ID.upper()),
         )
         no = await servicer.get_providers_status(
-            GetProvidersStatusRequest(user_id="u-without"),
+            GetProvidersStatusRequest(user_id="00000000-0000-0000-0000-00000000044b"),
         )
         assert {p.provider: p.configured for p in yes.providers}["gitlab"] is True
         assert {p.provider: p.configured for p in no.providers}["gitlab"] is False

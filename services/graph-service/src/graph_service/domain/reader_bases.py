@@ -87,11 +87,12 @@ MATCH (b:Branch {project_id: $project_id, repo_id: $repo_id})
 USING INDEX SEEK b:Branch(project_id, name)
 WHERE b.name IS NOT NULL AND b.tip_seq IS NOT NULL
 MATCH (b)-[:ASKED_BASE]->(q:LineBase)
-WHERE (q.seq IS NULL AND coalesce(q.asked_seq, -1) <> b.tip_seq)
+WHERE q.seq IS NULL
    OR (q.seq IS NOT NULL AND q.epoch <> b.tip_epoch)
-WITH b.name AS line, q.sha AS sha, b.tip_seq AS line_seq, max(q.asked_at) AS asked_at
+WITH b.name AS line, q.sha AS sha, b.tip_seq AS line_seq, max(q.asked_at) AS asked_at,
+     max(q.answered_at) AS answered_at
 RETURN line, sha, line_seq
-ORDER BY asked_at DESC, line, sha
+ORDER BY coalesce(answered_at, datetime({epochSeconds: 0})), asked_at DESC, line, sha
 LIMIT $limit
 """
 
@@ -109,7 +110,7 @@ SET q.seq = CASE WHEN row.seq = 0 THEN null ELSE t.seq END,
     q.is_tip = CASE WHEN row.seq = 0 THEN null ELSE t.sha = q.sha END,
     q.epoch = CASE WHEN row.seq = 0 THEN null ELSE t.epoch END,
     q.unknown = CASE WHEN row.seq = 0 THEN row.unknown ELSE null END,
-    q.asked_seq = row.line_seq
+    q.asked_seq = row.line_seq, q.answered_at = datetime()
 RETURN count(DISTINCT row.line_fqn + '#' + row.base_sha) AS recorded
 """
 

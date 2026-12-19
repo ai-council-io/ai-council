@@ -168,27 +168,54 @@ fi
 mkdir -p "${STATE_DIR}/dev" "${STATE_DIR}/update" "${STATE_DIR}/health"
 mkdir -p "$(dirname "${LOCAL_MCP_PATH}")" "$(dirname "${TOKEN_FILE}")"
 
-# --- 4. Write the MCP config the orchestrator points workspace sessions at ----
+# --- 4. Browser tool and the MCP config the orchestrator points sessions at ----
 # Mirrors install-council-agent.sh's template, retargeted at the local stack.
 #
-# Playwright MCP server (headless browser e2e for the worker) is ALWAYS added —
-# parity with the VM provisioner (browser testing is standard, not opt-in). The
-# host launcher self-heals the browser as the SAME user (no root, ~/.cache): if the
-# chromium @playwright/mcp wants is missing, install it best-effort. A failure warns
-# and leaves the entry in place (worker reports "browser missing", re-run fixes it).
+# Playwright MCP (headless browser for workspace tasks) runs from a directory of its own under the
+# state dir, installed once with the person's npm — no root, no global npm (OC-7.16). The agent
+# reconciles its `playwright` entry to the `playwright-mcp` launcher; the exported PATH and
+# PLAYWRIGHT_BROWSERS_PATH reach the agent and the vendor CLI it starts.
+# A unit that ships the browser (host-runtime) names it in AI_COUNCIL_AGENT_BROWSER_MCP_COMMAND:
+# nothing is installed here and the agent owns the entry (reconcile_shipped_browser).
 PLAYWRIGHT_MCP_VERSION="${PLAYWRIGHT_MCP_VERSION:-0.0.76}"
-if ! npx --yes "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" install-browser chromium --dry-run >/dev/null 2>&1; then
-  log "chromium for Playwright MCP is missing — installing once (matching the MCP server's revision)"
-  npx --yes "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" install-browser chromium >/dev/null 2>&1 \
-    || log "WARNING: chromium install failed (network?) — re-run 'npx @playwright/mcp@${PLAYWRIGHT_MCP_VERSION} install-browser chromium' or browser e2e will fail"
-fi
-# --browser chromium: @playwright/mcp defaults to the `chrome` CHANNEL (branded
-# Google Chrome), which isn't installed on a server — force the bundled chromium.
-PLAYWRIGHT_MCP_ENTRY=",
+BROWSER_DIR="${COUNCIL_AGENT_BROWSER_DIR:-${STATE_DIR}/browser}"
+BROWSER_OUTPUT_DIR="${COUNCIL_AGENT_BROWSER_OUTPUT_DIR:-${STATE_DIR}/browser-output}"
+BROWSER_MCP="${BROWSER_DIR}/node_modules/.bin/playwright-mcp"
+PLAYWRIGHT_MCP_ENTRY=""
+if [[ -n "${AI_COUNCIL_AGENT_BROWSER_MCP_COMMAND:-}" ]]; then
+  log "browser tool: the shipped runtime names it (${AI_COUNCIL_AGENT_BROWSER_MCP_COMMAND})"
+elif ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
+  warn "Node.js and npm not found on PATH — the workspace browser tool (Playwright MCP) is not installed;
+       install Node.js and re-run this script (browser e2e will fail)"
+else
+  if [[ "$(cat "${BROWSER_DIR}/VERSION" 2>/dev/null || true)" != "${PLAYWRIGHT_MCP_VERSION}" ]] \
+     || [[ ! -x "${BROWSER_MCP}" ]]; then
+    log "installing Playwright MCP ${PLAYWRIGHT_MCP_VERSION} -> ${BROWSER_DIR}"
+    if npm install --prefix "${BROWSER_DIR}" --no-audit --no-fund --no-save \
+         "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" >/dev/null 2>&1 && [[ -x "${BROWSER_MCP}" ]]; then
+      printf '%s\n' "${PLAYWRIGHT_MCP_VERSION}" > "${BROWSER_DIR}/VERSION"
+    else
+      warn "Playwright MCP could not be installed (network?) — browser tasks will fail; re-run this script once it is reachable"
+    fi
+  fi
+  if [[ -x "${BROWSER_MCP}" ]]; then
+    export PATH="${BROWSER_DIR}/node_modules/.bin:${PATH}"
+    export PLAYWRIGHT_BROWSERS_PATH="${BROWSER_DIR}/ms-playwright"
+    if ! compgen -G "${PLAYWRIGHT_BROWSERS_PATH}/chromium-*" >/dev/null; then
+      log "chromium for Playwright MCP is missing — downloading once (matching the MCP server's revision)"
+      "${BROWSER_MCP}" install-browser chromium >/dev/null 2>&1 \
+        || warn "chromium download failed (network?) — re-run '${BROWSER_MCP} install-browser chromium' or browser e2e will fail"
+    fi
+    mkdir -p "${BROWSER_OUTPUT_DIR}"
+    # --browser chromium: @playwright/mcp defaults to the `chrome` CHANNEL (branded Google Chrome),
+    # which isn't installed on a server — force chromium.
+    PLAYWRIGHT_MCP_ENTRY=",
     \"playwright\": {
-      \"command\": \"npx\",
-      \"args\": [\"@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}\", \"--headless\", \"--no-sandbox\", \"--isolated\", \"--browser\", \"chromium\"]
+      \"command\": \"playwright-mcp\",
+      \"args\": [\"--headless\", \"--no-sandbox\", \"--isolated\", \"--browser\", \"chromium\", \"--output-dir\", \"${BROWSER_OUTPUT_DIR}\"]
     }"
+  fi
+fi
 # The mcp-server forwards the caller's Authorization header to api-gateway
 # (per-user auth — no shared server token), so embed the vm_agent JWT here; the
 # gateway scopes every MCP call to the VM owner. Inlined by the shell (unquoted

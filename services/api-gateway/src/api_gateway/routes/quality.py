@@ -16,7 +16,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 from grpclib import GRPCError
 
 from api_gateway.grpc_errors import grpc_error_to_http
-from api_gateway.schemas.quality import ProblemsByKindQuery, SmellsResponse
+from api_gateway.schemas.quality import ProblemFeedQuery, ProblemsByKindQuery, RiskiestProblemsQuery, SmellsResponse
 
 logger = logging.getLogger(__name__)
 
@@ -169,23 +169,16 @@ async def get_project_measures(
 async def get_project_problem_kinds(
     request: Request,
     project_id: str,
-    branch: str = Query(
-        "",
-        description=(
-            "The reader's line of development. Empty = the base. A named branch "
-            "widens the answer to the base PLUS that branch's overlay, and every row "
-            "says which of the two it came from in `origin`: the overlay is partial by "
-            "construction, so a `base` row means the branch was not asked about it, "
-            "never that it is still true there."
-        ),
-    ),
-    repo: str = Query("", description="Repository id, when the project has several"),
+    query: Annotated[ProblemFeedQuery, Query()],
 ) -> dict[str, Any]:
     """Unified list of problem kinds (native + external, source-first ADR-040)."""
     grpc_pool = request.app.state.grpc_pool
     try:
         resp = await grpc_pool.graph.get_problem_kinds(
-            ProblemKindsRequest(project_id=project_id, branch=branch, repo_id=repo)
+            ProblemKindsRequest(
+                project_id=project_id, branch=query.branch, repo_id=query.repo,
+                branch_unmeasured=query.branch_unmeasured,
+            )
         )
         return json.loads(resp.json_payload)
     except RuntimeError as exc:
@@ -215,7 +208,7 @@ async def get_project_problems_by_kind(
         resp = await grpc_pool.graph.get_problems_by_kind(
             ProblemsByKindRequest(
                 project_id=project_id, kind=query.kind, branch=query.branch,
-                repo_id=query.repo, offset=query.offset, limit=query.limit,
+                repo_id=query.repo, offset=query.offset, limit=query.limit, branch_unmeasured=query.branch_unmeasured,
             )
         )
         return json.loads(resp.json_payload)
@@ -238,25 +231,15 @@ async def get_project_problems_by_kind(
 async def get_project_riskiest_problems(
     request: Request,
     project_id: str,
-    limit: int = Query(15, ge=1, le=100, description="Max problems to return"),
-    branch: str = Query(
-        "",
-        description=(
-            "The reader's line of development. Empty = the base. A named branch "
-            "widens the answer to the base PLUS that branch's overlay, and every row "
-            "says which of the two it came from in `origin`: the overlay is partial by "
-            "construction, so a `base` row means the branch was not asked about it, "
-            "never that it is still true there."
-        ),
-    ),
-    repo: str = Query("", description="Repository id, when the project has several"),
+    query: Annotated[RiskiestProblemsQuery, Query()],
 ) -> dict[str, Any]:
     """Problems ranked by refactor-danger (severity x blast-radius, source-first)."""
     grpc_pool = request.app.state.grpc_pool
     try:
         resp = await grpc_pool.graph.get_riskiest_problems(
             RiskiestProblemsRequest(
-                project_id=project_id, limit=limit, branch=branch, repo_id=repo,
+                project_id=project_id, limit=query.limit, branch=query.branch, repo_id=query.repo,
+                branch_unmeasured=query.branch_unmeasured,
             )
         )
         return json.loads(resp.json_payload)

@@ -1,33 +1,17 @@
-"""Is the entry just written a second copy of one already in the base? — the check behind the store
-receipt's `<likely_duplicates>` and its ready `merge_knowledge`.
+"""Check which neighbours of a newly written entry support a merge suggestion.
 
 ## What it does not do
 
-- It does not find a copy whose TITLE does not resemble this one's. Its candidates are the knowledge
-  vector's neighbours, and that vector encodes the title and the type (ADR-077); only a neighbour at
-  or above the answering model's likely-duplicate bar (ADR-199) is judged at all.
-- It does not read meaning. The body test is lexical (`mcp_server.knowledge_overlap`): two entries
-  saying one thing in different words share no five-word run and are called distinct.
-- It judges a DATA body by the files it records, and only when both entries carry the raw-data header
-  (`knowledge_files.listed_file_digests`). A data body typed in another shape falls to the body
-  measure, which reads distinct runs of one series as 0.60–0.80 alike (measured 2026-11-13).
-- It never merges. It names a pair with its evidence; the merge is the author's call.
-
-## Why the vector alone is not a verdict
-
-Defect 7a99f9e4 (`knowledge/note/7a99f9e44e3d44da8169d74038b69cfe`): four articles of one benchmark
-series were "likely duplicates" of a fifth at 0.901–0.911, and raw-data records of the series at
-0.914–0.969, each answered with a `merge_knowledge` that would retire different entries. Their bodies
-score 0.000–0.060, and the raw-data records share no file. The vector answers "do the titles look
-alike"; whether two entries are one piece of knowledge only the bodies answer — the lesson ADR-079
-drew for the curator's merges, which left the code with the curator (KC-2.21).
+- The search reaches only neighbours returned above the answering model's candidate threshold.
+- The check recognizes verbatim text and structured file lists. Paraphrases can appear as similar.
 
 ## The order of the questions
 
 1. Different `ticket_id=` tags: two tickets, decided without reading anything.
 2. The neighbour's body, read through the gateway. Unread: no verdict, declared in the receipt.
-3. Both entries list their files by sha256 and share none: two records.
-4. Containment of word 5-grams at or above the measured floor: likely duplicate; below it: distinct.
+3. If both entries list files by sha256, a merge suggestion requires one list to contain the other.
+4. Otherwise, a merge suggestion requires one body to appear verbatim on complete lines in the other.
+   Shared five-word sequences describe similarity in the receipt (acc68caf).
 """
 
 from __future__ import annotations
@@ -117,15 +101,20 @@ def _different_tickets(mine: list[str], theirs: list[str]) -> Verdict | None:
 def judge_bodies(new_body: str, other_body: str) -> Verdict:
     """Steps 3 and 4 of the module docstring, on two bodies in hand."""
     new_files, other_files = listed_file_digests(new_body), listed_file_digests(other_body)
-    if new_files is not None and other_files is not None and not new_files & other_files:
-        return Verdict(False, "not a duplicate: the two entries record different files — no file in "
-                              "common by sha256")
     overlap = body_containment(new_body, other_body)
-    said = (f"{overlap:.2f} of the smaller body's 5-word runs stand in the other "
-            f"(a duplicate needs {MEASURED_BODY_AGREEMENT_FLOOR:.2f})")
+    if new_files is not None and other_files is not None:
+        if not new_files & other_files:
+            return Verdict(False, "not a duplicate: no file in common by sha256")
+        if new_files <= other_files or other_files <= new_files:
+            return Verdict(True, "one entry records all files of the other by sha256", overlap)
+        return Verdict(False, "both entries list files unique to that entry", overlap)
+
+    new_text, other_text = f"\n{new_body.strip()}\n", f"\n{other_body.strip()}\n"
+    if overlap and (new_text in other_text or other_text in new_text):
+        return Verdict(True, "one body appears verbatim in the other", overlap)
     if overlap >= MEASURED_BODY_AGREEMENT_FLOOR:
-        return Verdict(True, f"bodies agree: {said}", overlap)
-    return Verdict(False, f"not a duplicate: bodies differ — {said}", overlap)
+        return Verdict(False, "shared wording without a complete verbatim body match", overlap)
+    return Verdict(False, "bodies differ", overlap)
 
 
 async def _read_body(client: AsyncHTTPClient, project_id: str, fqn: str) -> str | dict[str, str]:

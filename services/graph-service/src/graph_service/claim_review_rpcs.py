@@ -64,7 +64,9 @@ from ai_council_proto.ai_council.graph.v1 import (
 from ai_council_shared.knowledge_review import ENTRY_MAX_CHARS, reviewer_model
 from grpclib import GRPCError
 from grpclib.const import Status as GRPCStatus
+from neo4j.exceptions import DriverError, Neo4jError
 
+from graph_service.claim_review_diagnostics_wire import diagnostics_message
 from graph_service.config import settings
 from graph_service.domain import (
     branches,
@@ -74,9 +76,11 @@ from graph_service.domain import (
     claim_journal,
     claim_pairs,
     claim_review_calibration,
+    claim_review_diagnostics,
     claim_review_queue,
     claim_reviews,
     claim_revision_conflicts,
+    ticket_links,
     visibility,
 )
 from graph_service.domain import repo_roots as repository_roots
@@ -89,6 +93,18 @@ logger = logging.getLogger(__name__)
 #: What the record of a run's answers may spend applying them (KC-2.7). The record's caller waits
 #: `RECORD_TIMEOUT_S` (60 s) for the whole call; what does not fit, the hourly sweep applies.
 RECORD_APPLY_BUDGET_S = 20
+
+
+async def _finish_sweep(
+    repo: Neo4jRepository, project_id: str,
+) -> tuple[claim_application.ApplicationReport, int]:
+    applied = await claim_application.apply_answered_reviews(repo, project_id=project_id)
+    reopened = await claim_review_queue.reopen_instrument_failures(repo, project_id=project_id)
+    try:
+        await claim_review_diagnostics.observe_review_queue(repo, project_id=project_id)
+    except (DriverError, Neo4jError):
+        logger.warning("Could not observe knowledge-review stock for project %s", project_id, exc_info=True)
+    return applied, reopened
 
 
 def _sweep_answer(
@@ -320,6 +336,14 @@ def _leased_review(item: claim_review_queue.LeasedReview) -> LeasedClaimReview:
 
 
 
+def _sweep_windows(req: SweepClaimReviewsRequest) -> tuple[timedelta, timedelta]:
+    quiet = _window("quiet_window_seconds", req.quiet_window_seconds, claim_reviews.DEFAULT_QUIET_WINDOW)
+    code_quiet = _window(
+        "code_quiet_window_seconds", req.code_quiet_window_seconds, claim_reviews.DEFAULT_CODE_QUIET_WINDOW,
+    )
+    return quiet, code_quiet
+
+
 class ClaimReviewRpcs:
     """A project's knowledge review, from the sweep that raises it to the health it reports."""
 
@@ -332,14 +356,10 @@ class ClaimReviewRpcs:
         req = sweep_claim_reviews_request
         if not req.project_id:
             raise GRPCError(GRPCStatus.INVALID_ARGUMENT, "project_id is required")
-        quiet = _window("quiet_window_seconds", req.quiet_window_seconds, claim_reviews.DEFAULT_QUIET_WINDOW)
-        # 0 is a caller that named none, read as the service's default — exactly as the edit window
-        # above. A caller that wants no code wait at all says so in its own setting, which ships as
-        # 21 600 s; this field carries whatever that setting holds.
-        code_quiet = _window(
-            "code_quiet_window_seconds", req.code_quiet_window_seconds, claim_reviews.DEFAULT_CODE_QUIET_WINDOW,
-        )
+        quiet, code_quiet = _sweep_windows(req)
         reading = _reading(req.deliveries)
+        # A copied project can have ticket history without a source poll to restore its provenance.
+        await ticket_links.stamp_ticket_history(self._repo, req.project_id)
         report = await claim_reviews.sweep_claim_reviews(
             self._repo, project_id=req.project_id, quiet_window=quiet, code_quiet_window=code_quiet,
             serving=claim_reviews.Serving(paused=req.paused, active_days=settings.branch_overlay_active_days),
@@ -362,11 +382,7 @@ class ClaimReviewRpcs:
             self._repo, project_ids={req.project_id},
         )
         closed = await claim_review_calibration.settle_calibrations(self._repo)
-        # What waited to be applied — verdicts a record could not apply in its budget, and the
-        # open review's leftovers, closed with their cause (KC-2.7, KC-2.19).
-        applied = await claim_application.apply_answered_reviews(self._repo, project_id=req.project_id)
-        # A request Council's own instrument failed is asked again once that code has changed.
-        reopened = await claim_review_queue.reopen_instrument_failures(self._repo, project_id=req.project_id)
+        applied, reopened = await _finish_sweep(self._repo, req.project_id)
         return _sweep_answer(report, drawn, applied, closed, reopened)
 
     async def list_entries_to_pair(
@@ -683,9 +699,15 @@ class ClaimReviewRpcs:
         req = get_knowledge_review_queue_request
         if not req.project_id:
             raise GRPCError(GRPCStatus.INVALID_ARGUMENT, "project_id is required")
-        queue = await claim_review_queue.knowledge_review_queue(self._repo, project_id=req.project_id)
+        now = datetime.now(UTC)
+        queue = await claim_review_queue.knowledge_review_queue(self._repo, project_id=req.project_id, now=now)
         # Field for field: a field the queue gains and the message lacks fails here, not in silence.
-        return KnowledgeReviewQueue(**asdict(queue))
+        answer = KnowledgeReviewQueue(**asdict(queue))
+        if req.include_diagnostics:
+            answer.diagnostics = diagnostics_message(
+                await claim_review_diagnostics.review_queue_diagnostics(self._repo, project_id=req.project_id, now=now)
+            )
+        return answer
 
     async def request_claim_reviews(
         self, request_claim_reviews_request: RequestClaimReviewsRequest,
@@ -753,13 +775,19 @@ class ClaimReviewRpcs:
         Thin: the states and their reasons are `claim_review_queue.review_health`'s, and every field
         it decided travels as decided — the agreement stays unset when nothing was compared.
         """
-        del get_knowledge_review_health_request
         now = datetime.now(UTC)
         healths = await claim_review_calibration.attach_calibrations(
             self._repo, await claim_review_queue.knowledge_review_health(self._repo, now=now), now=now,
         )
+        projects = [_project_health_message(h) for h in healths]
+        if get_knowledge_review_health_request.include_diagnostics:
+            observations = await claim_review_diagnostics.review_queue_diagnostics_by_project(
+                self._repo, [p.project_id for p in projects], now=now,
+            )
+            for project in projects:
+                project.diagnostics = diagnostics_message(observations[project.project_id])
         return KnowledgeReviewHealthResponse(
-            projects=[_project_health_message(h) for h in healths],
+            projects=projects,
             window_seconds=int(claim_review_queue.HEALTH_WINDOW.total_seconds()),
             as_of=now.isoformat(),
             precision_confidence=claim_review_queue.PRECISION_CONFIDENCE,

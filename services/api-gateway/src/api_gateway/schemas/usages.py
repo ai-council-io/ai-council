@@ -27,7 +27,8 @@ class UsagesResponse(BaseModel):
 
     target_fqn: str
     usages: list[UsageItem] = Field(default_factory=list)
-    total: int = 0
+    total: int = Field(0, description="Usage rows matching the filter before the limit")
+    hidden_test_usages: int = Field(0, description="Usage rows excluded by the test filter")
     #: What a missing CALLS edge means in the target's language (ADR-158): "no caller listed" is not
     #: "nothing calls it" where call edges are not built. Empty when the target is not code.
     call_coverage: list[CallCoverageItem] = Field(default_factory=list)

@@ -252,7 +252,7 @@ const OPEN_SHELL_ROUTES: RouteObject[] = [
     ),
   },
   {
-    path: '/projects/:id/conventions',
+    path: '/projects/:id/conventions/:conventionSlug?',
     element: (
       <SuspenseWrapper>
         <ConventionsPage />

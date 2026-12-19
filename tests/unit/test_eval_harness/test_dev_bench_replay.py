@@ -563,11 +563,37 @@ class TestTheHooksThatPutSomethingIntoCouncil:
             "PostToolUse": [{"matcher": WRITES_MATCHER, "hooks": _on_program(hooks_dir, "knowledge-tree")}]})
         _place_program(hooks_dir, DETACHING_HOOK)
 
-        await replay_host.HookRunner(home, tmp_path / "keycloak").run(
+        failed = await replay_host.HookRunner(home, tmp_path / "keycloak").run(
             "PostToolUse", {"tool_name": "mcp__ai-council__store_knowledge", "session_id": "s1"})
 
+        assert failed == []
         assert "detached work done" in (home.home / "hooks.log").read_text(), (
             "the knowledge-tree hook reads the tree in a process it leaves behind; the tree must not move before it")
+
+    async def test_an_event_without_hooks_skips_the_process_scan(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        hooks = replay_host.HookRunner(_hooks_home(tmp_path, {}, {}), tmp_path / "keycloak")
+        monkeypatch.setattr(replay_host, "_carrying", lambda _: pytest.fail("no hook could have left a child"))
+
+        assert await hooks.run("PostToolUse", {"tool_name": "Read", "session_id": "s1"}) == []
+
+    async def test_one_empty_scan_during_exec_does_not_end_the_wait(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        scans = iter([[], [42], [], [42], [], []])
+        monkeypatch.setattr(replay_host, "_carrying", lambda _: next(scans, []))
+
+        await replay_host._left_behind_done("run")
+
+        assert list(scans) == [], "each sighting of the child invalidates the previous empty scan"
+
+    async def test_a_child_seen_on_recheck_is_subject_to_the_same_deadline(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        scans = iter([[], [42]])
+        monkeypatch.setattr(replay_host, "_carrying", lambda _: next(scans))
+
+        with pytest.raises(replay.ReplayStoppedError, match=r"processes \[42\]"):
+            await replay_host._left_behind_done("run", wait_s=0)
 
     async def test_a_hook_that_refuses_or_fails_is_reported(self, tmp_path: Path) -> None:
         hooks_dir = tmp_path / "home" / ".claude" / "hooks"

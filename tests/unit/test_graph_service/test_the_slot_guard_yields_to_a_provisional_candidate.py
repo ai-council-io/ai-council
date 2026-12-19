@@ -261,7 +261,7 @@ class TestPromotionItselfIsSound:
             self.writes: list[dict[str, Any]] = []
 
         async def query(self, cypher: str, **params: Any) -> list[dict[str, Any]]:
-            if "REMOVE" in cypher:
+            if "REMOVE k.provisional_until" in cypher:
                 self.writes.append(params)
                 return []
             return self.rows

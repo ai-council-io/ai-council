@@ -31,6 +31,7 @@ from tests.unit.test_claude_bridge.test_chat_turn_e2e import (
     _server,
     _session,
 )
+from tests.unit.test_claude_bridge.test_chat_turn_e2e import _allow_region as _allow_region
 
 _SECRET = "test-secret-at-least-32-bytes-long-xxxxx"
 _ME = AuthInfo(user_id="u1", email="u@e.test", role="user", company_id="co-1")

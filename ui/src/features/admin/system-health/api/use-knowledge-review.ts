@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { ReviewQueueControls, ReviewQueueDiagnostics } from '@/features/knowledge-review/lib/queue-diagnostics'
 import { apiClient } from '@/lib/api-client'
 import type { ProjectListResponse } from '@/types/api'
 
@@ -153,6 +154,8 @@ export interface RequestedCalibration {
 }
 
 export interface KnowledgeReviewProjectHealth {
+  diagnostics?: ReviewQueueDiagnostics | null
+  queue_controls?: ReviewQueueControls | null
   project_id: string
   /** One of `KnowledgeReviewState`; kept as a string so a state added later still renders. */
   state: string

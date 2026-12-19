@@ -25,7 +25,7 @@ from temporalio import activity, workflow
 from temporalio.client import WorkflowHandle
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Worker
+from temporalio.worker import Replayer, Worker
 
 # This module DEFINES a workflow (the fake child below), so the sandbox re-imports the whole
 # module to validate it — including these imports. Passed through exactly as the production
@@ -342,7 +342,6 @@ class TestSignalWithStart:
         assert "start:job-2" not in _events
 
 
-@pytest.mark.asyncio
 class TestTheQueueAnswersToItsWireNames:
     """Activities start, signal and query the queue by name, without importing the workflow (RF-3.1).
 
@@ -355,6 +354,7 @@ class TestTheQueueAnswersToItsWireNames:
             "AnalysisQueueWorkflow", "enqueue", "active_job_ids",
         ), "a renamed type or signal no longer matches the histories of running queues"
 
+    @pytest.mark.asyncio
     async def test_a_queue_started_and_asked_by_name_runs_the_request_and_answers(self) -> None:
         async with await WorkflowEnvironment.start_time_skipping() as env:
             worker = Worker(
@@ -845,6 +845,53 @@ class TestCoalescing:
                 await _teardown(handle, worker_task)
 
         assert not [w for w in _job_writes if w[1] == "cancelled"], _job_writes
+
+    async def test_only_waiting_main_polls_cover_later_polls(self) -> None:
+        async with await WorkflowEnvironment.start_time_skipping() as env:
+            handle, worker_task = await _start(env)
+            try:
+                _stall_running_mark[0] = True
+                for job, sha in (("running", "a" * 40), ("waiting", "b" * 40), ("later", "c" * 40)):
+                    await handle.signal(AnalysisQueueWorkflow.enqueue, AnalysisRequestSpec(
+                        project_id=PROJECT, job_id=job, request_key=f"poll-{sha[:8]}",
+                        mode="hot", commit_sha=sha,
+                    ))
+                    if job == "running":
+                        await _wait_for(lambda: ("running", "running", "") in _job_writes)
+                await handle.signal(AnalysisQueueWorkflow.enqueue, AnalysisRequestSpec(
+                    project_id=PROJECT, job_id="explicit", request_key="manual",
+                    mode="hot", commit_sha="d" * 40,
+                ))
+                await _wait_for(lambda: "end:explicit" in _events)
+                await _wait_for_key_release(handle, "explicit")
+                history = await handle.fetch_history()
+            finally:
+                await _teardown(handle, worker_task)
+
+        await Replayer(workflows=[AnalysisQueueWorkflow]).replay_workflow(history)
+        assert ("later", "cancelled", "covered by queued job waiting") in _job_writes
+        assert [e for e in _events if e.startswith("start:")] == [
+            "start:running", "start:waiting", "start:explicit",
+        ]
+
+    async def test_edit_notifications_coalesce_behind_a_running_hot_refresh(self) -> None:
+        async with await WorkflowEnvironment.start_time_skipping() as env:
+            handle, worker_task = await _start(env)
+            try:
+                _stall_running_mark[0] = True
+                for job_id in ("running", "waiting", "covered"):
+                    await handle.signal(AnalysisQueueWorkflow.enqueue, AnalysisRequestSpec(
+                        project_id=PROJECT, job_id=job_id, request_key=job_id, mode="hot",
+                        requester_user_id="editor",
+                    ))
+                    if job_id == "running":
+                        await _wait_for(lambda: ("running", "running", "") in _job_writes)
+                await _wait_for(lambda: "end:waiting" in _events)
+            finally:
+                await _teardown(handle, worker_task)
+
+        assert ("covered", "cancelled", "covered by queued job waiting") in _job_writes
+        assert [e for e in _events if e.startswith("start:")] == ["start:running", "start:waiting"]
 
     async def test_an_incremental_request_is_neither_covered_nor_covering(self) -> None:
         """`changed_files` names work the whole-project run does not do in the same way — the

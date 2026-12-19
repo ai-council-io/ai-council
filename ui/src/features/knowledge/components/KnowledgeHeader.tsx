@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode, type Ref } from 'react'
 import {
   ArrowUpDown,
   BookOpen,
@@ -22,9 +22,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { DebouncedSearchBox } from '@/components/common/DebouncedSearchBox'
+import { WorkPageHeader } from '@/components/common/WorkPage'
 import { BranchPicker } from '@/features/branches/components/BranchPicker'
-import { MostReadKnowledgePanel } from '@/features/telemetry/components/MostReadKnowledgePanel'
-import { useMediaQuery } from '@/lib/use-media-query'
 import { cn } from '@/lib/utils'
 import type { SendResult } from '@/lib/send-result'
 import type { KnowledgeCreateInput, KnowledgeListResponse } from '@/types/api'
@@ -37,17 +36,18 @@ import { RequirementCoveragePanel } from './RequirementCoveragePanel'
 import { SearchNotice } from './SearchNotice'
 import { SeedPanel } from './SeedPanel'
 
-/** Tailwind's `lg`, which is also where the page puts the list beside an open entry. */
-const WIDE = '(min-width: 64rem)'
 const EMPTY_COUNTS: Record<string, number> = {}
 
 export interface KnowledgeHeaderProps {
-  /** Where the header stands while an entry is open (`paneClasses` of the page). */
-  className: string
+  detailOpen: boolean
+  focusRef: Ref<HTMLHeadingElement>
+  wide: boolean
+  mostRead: ReactNode
   projectId: string | undefined
   filters: KnowledgeFilters
   /** The listing's first page: counts, facets and the branch scope it was read in. */
   first: KnowledgeListResponse | undefined
+  isRefreshing: boolean
   query: string
   onCommitQuery: (query: string) => void
   searchNotes: SearchNote[]
@@ -58,6 +58,7 @@ export interface KnowledgeHeaderProps {
 }
 
 export interface HeaderActions {
+  canEdit: boolean
   selecting: boolean
   onToggleSelect: () => void
   checking: boolean
@@ -66,77 +67,70 @@ export interface HeaderActions {
   onCreate: (input: KnowledgeCreateInput) => Promise<SendResult>
 }
 
-/**
- * The Knowledge page's pinned header (KR-48).
- *
- * What it does not do: it does not move the search box or Create between breakpoints — CSS lays them
- * out — and it never unmounts Most-read, Requirements or Seed: folding the filters hides them by
- * class. What DOES move is the six controls that carry no state of their own (branch, Select, Check
- * diagrams, sort, types, view toggles): from `lg` they stand in the title row and the toolbar as
- * they always have; below it, in the one block behind "Filters". One element cannot stand in two
- * parents, and drawing them twice was rejected, so the width is read in JS (`useMediaQuery`) for
- * them alone. Where `matchMedia` is missing (jsdom) the desktop layout is drawn.
- */
 export function KnowledgeHeader(props: Readonly<KnowledgeHeaderProps>) {
-  const wide = useMediaQuery(WIDE, true)
+  const { wide } = props
   const [open, setOpen] = useState(false)
   const blockId = useId()
   const toggle = (
-    <FiltersToggle open={open} onToggle={() => setOpen((o) => !o)} controls={blockId} count={narrowingCount(props.filters)} />
+    <FiltersToggle open={open} onToggle={() => setOpen((o) => !o)} controls={blockId} count={narrowingCount(props.filters, !wide)} />
   )
   return (
-    <div
-      className={cn('flex shrink-0 flex-col gap-3 px-4 pt-4 pb-3 lg:gap-4 lg:px-6 lg:pt-6 lg:pb-4', props.className)}
-      data-testid="knowledge-header"
+    <WorkPageHeader
+      title="Knowledge"
+      icon={<BookOpen aria-hidden="true" className="h-5 w-5 shrink-0" />}
+      summary={<EntryCount {...props} />}
+      tools={<HeaderTools actions={props.actions} wide={wide} />}
+      testId="knowledge-header"
+      detailOpen={props.detailOpen}
+      focusRef={props.focusRef}
     >
-      <TitleRow {...props} wide={wide} filtersToggle={toggle} />
-      {/* Adjacent to the count it qualifies: an empty page is a fact about the view, not the project. */}
+      <div className="flex flex-wrap items-center gap-2">
+        <ListingTools {...props} filtersToggle={toggle} />
+        <RequirementCoveragePanel projectId={props.projectId ?? ''} branch={listingBranch(props.filters)} />
+      </div>
+      <ListingNotices {...props} />
+      {props.selectionBar}
+      <FiltersBlock {...props} id={blockId} open={open} wide={wide} />
+    </WorkPageHeader>
+  )
+}
+
+type Placed = Readonly<KnowledgeHeaderProps>
+
+function ListingNotices(props: Placed) {
+  return (
+    <>
       <BranchScopeNotice
-        scope={props.first?.out_of_scope}
+        branch={listingBranch(props.filters)}
+        scope={props.isRefreshing ? undefined : props.first?.out_of_scope}
         cutoffUnknown={props.first?.cutoff_unknown}
         onPick={props.filters.setBranch}
       />
       <SearchNotice notes={props.searchNotes} onPickTag={props.onCommitQuery} />
-      <Toolbar {...props} wide={wide} />
-      {props.selectionBar}
-      <FiltersBlock {...props} id={blockId} open={open} wide={wide} />
-    </div>
+    </>
   )
 }
 
-type Placed = Readonly<KnowledgeHeaderProps> & { wide: boolean }
-
-/**
- * "Knowledge" and the page's actions. The group WRAPS and its children may shrink: an unbounded
- * child once drew "Create" off a 1600 px window (2026-09-07). Below `lg` the group dissolves into the
- * row, so Create shares the title's line and the search box takes the next one with "Filters".
- */
-function TitleRow(props: Placed & { filtersToggle: ReactNode }) {
+function HeaderTools({ actions, wide }: Pick<Placed, 'actions' | 'wide'>) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="flex items-center gap-2">
-        <BookOpen className="h-5 w-5" />
-        <h1 className="text-2xl font-bold">Knowledge</h1>
-      </div>
-      <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 max-lg:contents">
-        {props.wide && <BranchChoice {...props} />}
-        <div className="flex w-full items-center gap-2 max-lg:order-last lg:contents">
-          <DebouncedSearchBox
-            query={props.query}
-            onCommit={props.onCommitQuery}
-            placeholder="Search titles or tags..."
-            className="max-lg:min-w-0 max-lg:flex-1 lg:w-52"
-          />
-          {props.filtersToggle}
-        </div>
-        {props.wide && <PageTools actions={props.actions} />}
-        <CreateKnowledgeDialog onSubmit={props.actions.onCreate} isPending={props.actions.creating} />
-      </div>
+    <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+      {wide && <PageTools actions={actions} />}
+      {actions.canEdit && <CreateKnowledgeDialog onSubmit={actions.onCreate} isPending={actions.creating} />}
     </div>
   )
 }
 
-/** Below `lg` only: opens the block of filters, and says how many of them narrow the list. */
+function ListingTools(props: Placed & { filtersToggle: ReactNode }) {
+  return (
+    <>
+      <DebouncedSearchBox query={props.query} onCommit={props.onCommitQuery}
+        placeholder="Search titles or tags..." className="min-w-32 flex-1" />
+      {props.wide && <BranchChoice {...props} />}
+      {props.wide && <SortMenu filters={props.filters} />}
+      {props.filtersToggle}
+    </>
+  )
+}
 function FiltersToggle({ open, onToggle, controls, count }: {
   open: boolean
   onToggle: () => void
@@ -148,7 +142,7 @@ function FiltersToggle({ open, onToggle, controls, count }: {
       type="button"
       variant={open ? 'secondary' : 'outline'}
       size="sm"
-      className="shrink-0 gap-1.5 lg:hidden"
+      className="shrink-0 gap-1.5"
       aria-expanded={open}
       aria-controls={controls}
       onClick={onToggle}
@@ -189,35 +183,23 @@ function PageTools({ actions }: { actions: HeaderActions }) {
         <CheckSquare className="h-3.5 w-3.5" />
         {actions.selecting ? 'Cancel' : 'Select'}
       </Button>
-      <Button variant="outline" size="sm" onClick={actions.onCheckDiagrams} disabled={actions.checking} className="gap-1">
+      {actions.canEdit && <Button variant="outline" size="sm" onClick={actions.onCheckDiagrams} disabled={actions.checking} className="gap-1">
         <ShieldCheck className="h-3.5 w-3.5" />
         {actions.checking ? 'Checking...' : 'Check diagrams'}
-      </Button>
+      </Button>}
     </>
   )
 }
 
-/** The count — always on the screen — and, from `lg`, the listing's controls beside it. */
-function Toolbar(props: Placed) {
+function EntryCount(props: Placed) {
   const total = props.first?.total ?? 0
   const base = props.first?.base_total ?? total
   if (base <= 0) return null
   const filtered = Boolean(props.query || props.filters.typeFilter)
   return (
-    <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-      <span data-testid="knowledge-entry-count">{filtered ? `${total} of ${base} entries` : `${base} entries`}</span>
-      {props.wide && <ListControls {...props} />}
-    </div>
-  )
-}
-
-function ListControls(props: Placed) {
-  return (
-    <>
-      <SortMenu filters={props.filters} />
-      <TypeBadges filters={props.filters} byType={props.first?.by_type ?? EMPTY_COUNTS} />
-      <ViewToggles filters={props.filters} myDraftCount={props.myDraftCount} />
-    </>
+    <span className="text-xs text-muted-foreground" data-testid="knowledge-entry-count">
+      {filtered ? `${total} of ${base} entries` : `${base} entries`}
+    </span>
   )
 }
 
@@ -247,27 +229,34 @@ function SortMenu({ filters }: { filters: KnowledgeFilters }) {
 }
 
 /** Every type the base holds, with the count the search leaves — zero included (base/scope by the server). */
-function TypeBadges({ filters, byType }: { filters: KnowledgeFilters; byType: Record<string, number> }) {
-  const pick = (type: string | null) => filters.setTypeFilter(filters.typeFilter === type ? null : type)
+function TypeFilters({ filters, byType }: { filters: KnowledgeFilters; byType: Record<string, number> }) {
   return (
-    <>
-      <Badge variant={filters.typeFilter === null ? 'default' : 'outline'} className="cursor-pointer text-xs" onClick={() => filters.setTypeFilter(null)}>
-        All
-      </Badge>
+    <div role="group" aria-label="Entry type" className="flex flex-wrap items-center gap-1.5">
+      <TypeFilter active={filters.typeFilter === null} onClick={() => filters.setTypeFilter(null)}>All</TypeFilter>
       {Object.entries(byType).map(([type, count]) => (
-        <Badge key={type} variant={filters.typeFilter === type ? 'default' : 'outline'} className="cursor-pointer text-xs" onClick={() => pick(type)}>
+        <TypeFilter key={type} active={filters.typeFilter === type}
+          onClick={() => filters.setTypeFilter(filters.typeFilter === type ? null : type)}>
           {count} {type}
-        </Badge>
+        </TypeFilter>
       ))}
-    </>
+    </div>
   )
 }
 
-function ViewToggles({ filters, myDraftCount }: { filters: KnowledgeFilters; myDraftCount: number | undefined }) {
+function TypeFilter({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
   return (
-    <div className="ml-auto flex flex-wrap items-center gap-1">
-      {/* The viewer's own drafts, from every branch. Silent until there are some. */}
-      <MyDraftsToggle count={myDraftCount} active={filters.showMyDrafts} onToggle={filters.toggleMyDrafts} />
+    <Button size="sm" variant={active ? 'secondary' : 'outline'} className="h-7 px-2 text-xs"
+      aria-pressed={active} onClick={onClick}>
+      {children}
+    </Button>
+  )
+}
+
+function ViewToggles({ filters, first, myDraftCount }: Placed) {
+  const base = first?.base_total ?? first?.total ?? 0
+  return (
+    <div role="group" aria-label="Entry visibility" className="flex flex-wrap items-center gap-1">
+      {base > 0 && <MyDraftsToggle count={myDraftCount} active={filters.showMyDrafts} onToggle={filters.toggleMyDrafts} />}
       <Button variant={filters.showDrafts ? 'secondary' : 'ghost'} size="sm" className="h-7 gap-1 text-xs" onClick={filters.toggleDrafts}>
         <FlaskConical className="h-3 w-3" />
         {filters.showDrafts ? 'Hide unreviewed' : 'Show unreviewed'}
@@ -291,12 +280,6 @@ function ViewToggles({ filters, myDraftCount }: { filters: KnowledgeFilters; myD
   )
 }
 
-/**
- * Behind "Filters" below `lg`: folded by default, bounded to the screen and scrolled on its own, so
- * the pinned part, the block and the list's margins fit 375×667 (KR-48). From `lg` it is no box at
- * all (`contents`): its panels stand in the header as they always have. The panels keep one DOM
- * place at every width, so folding never re-reads them or loses what a person expanded in them.
- */
 function FiltersBlock(props: Placed & { id: string; open: boolean }) {
   return (
     <div
@@ -304,37 +287,26 @@ function FiltersBlock(props: Placed & { id: string; open: boolean }) {
       data-testid="knowledge-filters"
       className={cn(
         props.open ? 'flex' : 'hidden',
-        'max-h-[40dvh] flex-col gap-3 overflow-y-auto rounded-md border bg-muted/30 p-3 lg:contents',
+        'flex-col gap-2 rounded-md border bg-muted/30 p-2.5',
       )}
     >
       {!props.wide && <PhoneFilterControls {...props} />}
-      {/* Which entries agents actually read (AM-2.3): project-scoped, so it lives here. */}
-      <MostReadKnowledgePanel projectId={props.projectId ?? ''} branch={listingBranch(props.filters)} />
-      {/* Which requirements no test covers (KC-2.13). From lg the pinned zone bounds it; on a
-          phone the block scrolls instead, and a second window inside it would trap the scroll. */}
-      <div className="shrink-0 lg:max-h-[40vh] lg:overflow-y-auto">
-        <RequirementCoveragePanel projectId={props.projectId ?? ''} branch={listingBranch(props.filters)} />
-      </div>
+      <TypeFilters filters={props.filters} byType={props.first?.by_type ?? EMPTY_COUNTS} />
+      <ViewToggles {...props} />
+      {props.mostRead}
       {/* Only while reviewing drafts: the panel's subject IS the drafts. */}
-      {props.filters.showDrafts && <SeedPanel projectId={props.projectId} />}
+      {props.filters.showDrafts && <SeedPanel projectId={props.projectId} canEdit={props.actions.canEdit} />}
     </div>
   )
 }
 
 function PhoneFilterControls(props: Placed) {
-  const base = props.first?.base_total ?? props.first?.total ?? 0
   return (
-    <>
-      <div className="flex flex-wrap items-center gap-2">
-        <BranchChoice {...props} />
-        <PageTools actions={props.actions} />
-      </div>
-      {base > 0 && (
-        <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-          <ListControls {...props} />
-        </div>
-      )}
-    </>
+    <div className="flex flex-wrap items-center gap-2">
+      <BranchChoice {...props} />
+      <SortMenu filters={props.filters} />
+      <PageTools actions={props.actions} />
+    </div>
   )
 }
 
@@ -347,7 +319,7 @@ export function SelectionBar({ count, selectAllLabel, onSelectAll, onClear, onCo
   onCopy: () => void
 }) {
   return (
-    <div className="flex items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm">
+    <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm">
       <span className="text-muted-foreground">{count} selected</span>
       <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={onSelectAll}>
         {selectAllLabel}

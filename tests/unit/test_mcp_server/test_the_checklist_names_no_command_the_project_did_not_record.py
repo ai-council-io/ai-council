@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from mcp_server.gateway_client import AsyncHTTPClient
@@ -75,7 +75,10 @@ class _Gateway:
         return response
 
 
-async def _head(settings: dict[str, Any] | None = None) -> tuple[str, _Gateway]:
+async def _head(
+    settings: dict[str, Any] | None = None,
+    edited_files: tuple[str, ...] = ("services/src/main/java/org/keycloak/keys/DefaultKeyManager.java",),
+) -> tuple[str, _Gateway]:
     """Render through the real path and return what the operator's screen gets."""
     from mcp_server import reflection_core as core
 
@@ -87,7 +90,7 @@ async def _head(settings: dict[str, Any] | None = None) -> tuple[str, _Gateway]:
     core.get_client = lambda: client  # type: ignore[assignment]
     try:
         text = await core.render_completion_check(
-            "p1", edited_files=["services/src/main/java/org/keycloak/keys/DefaultKeyManager.java"],
+            "p1", edited_files=list(edited_files),
         )
     finally:
         core.get_client = original  # type: ignore[assignment]
@@ -98,6 +101,18 @@ async def _head(settings: dict[str, Any] | None = None) -> tuple[str, _Gateway]:
 
 def _backticked(text: str) -> list[str]:
     return re.findall(r"`([^`\n]+)`", text)
+
+
+async def _record(directory: str, commands: list[str], evidence: str = "") -> dict[str, Any]:
+    from mcp_server.tools import deployment
+
+    client = AsyncMock()
+    with (
+        patch.object(deployment, "resolve_project", new=AsyncMock(return_value="p1")),
+        patch.object(deployment, "get_client", return_value=client),
+    ):
+        await deployment.record_check_commands(commands, evidence, directory=directory)
+    return client.update_project_settings.await_args.args[1]
 
 
 @pytest.mark.asyncio
@@ -156,8 +171,9 @@ class TestAProjectThatRecordedQualityCommands:
     async def test_an_explicit_record_wins_over_the_older_screen(self) -> None:
         """Both set: the free-form record is the more specific one, and the older screen's
         commands must not also appear — a reader cannot tell which of two lists is in force."""
+        scoped = await _record("services", RECORDED_CHECKS)
         head, _ = await _head({
-            "check_commands": RECORDED_CHECKS,
+            **scoped,
             "precommit": {"lint_command": "make lint", "test_command": "pytest -q"},
         })
 
@@ -178,10 +194,7 @@ class TestAProjectThatRecordedItsChecks:
     async def test_the_recorded_commands_are_what_the_head_names(self) -> None:
         """The control arm. Without it this gate would pass on a checklist that can never name
         a command, which is a different product and not the one asked for."""
-        head, gateway = await _head({
-            "check_commands": RECORDED_CHECKS,
-            "check_commands_evidence": "ran all three on this tree, 2026-10-16",
-        })
+        head, gateway = await _head(await _record("services", RECORDED_CHECKS))
 
         assert any("/projects/p1" in path for path in gateway.asked), (
             f"nobody asked the gateway for the project's own settings: {gateway.asked}"
@@ -191,7 +204,7 @@ class TestAProjectThatRecordedItsChecks:
 
     async def test_every_command_on_the_screen_came_from_the_project(self) -> None:
         recorded = "\n".join(RECORDED_CHECKS)
-        head, _ = await _head({"check_commands": RECORDED_CHECKS})
+        head, _ = await _head(await _record("services", RECORDED_CHECKS))
 
         for span in _backticked(head):
             assert span in recorded, f"`{span}` is on the screen and nobody recorded it"
@@ -200,9 +213,39 @@ class TestAProjectThatRecordedItsChecks:
         """A command read off a config file and one somebody ran look identical on the page, and
         the difference is what decides whether the next agent trusts it — the same provenance the
         deployment recipe carries."""
-        head, _ = await _head({
-            "check_commands": RECORDED_CHECKS,
-            "check_commands_evidence": "ran all three on this tree, 2026-10-16",
-        })
+        head, _ = await _head(await _record("services", RECORDED_CHECKS, "ran both on this tree"))
 
-        assert "ran all three on this tree, 2026-10-16" in head
+        assert "ran both on this tree" in head
+
+
+@pytest.mark.asyncio
+async def test_a_legacy_hook_recipe_is_not_presented_as_a_ui_check() -> None:
+    head, _ = await _head({
+        "check_commands": ["`cargo test --test kb_marker`"],
+        "check_commands_evidence": "Ran for the KB gate (7d1afb7f)",
+    }, ("ui/src/McpLivePage.tsx",))
+
+    assert _backticked(head) == []
+    assert "7d1afb7f" not in head
+    assert "No recorded checks apply" in head
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("paths", "commands"), [
+    (("ui/src/Page.tsx",), ["pnpm test"]),
+    (("council-hooks/src/check.rs",), ["cargo test"]),
+    (("ui/src/Page.tsx", "council-hooks/src/check.rs"), ["cargo test", "pnpm test"]),
+    (("ui-tools/src/runner.ts",), []),
+    ((), []),
+])
+async def test_independent_recordings_follow_the_changed_directories(
+    paths: tuple[str, ...], commands: list[str],
+) -> None:
+    ui = await _record("ui", ["`pnpm test`"], "UI run")
+    hooks = await _record("council-hooks", ["`cargo test`"], "Hooks run")
+    head, _ = await _head(ui | hooks, paths)
+
+    assert ui.keys().isdisjoint(hooks), "writes in different scopes must not replace each other"
+    assert sorted(_backticked(head)) == commands
+    assert ("UI run" in head) == ("pnpm test" in commands)
+    assert ("Hooks run" in head) == ("cargo test" in commands)

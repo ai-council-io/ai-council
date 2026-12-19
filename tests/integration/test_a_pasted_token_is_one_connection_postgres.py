@@ -9,16 +9,30 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
+from importlib import import_module
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+import grpclib
 import pytest
-from sqlalchemy import select
+from ai_council_proto.ai_council.state.v1 import (
+    GetForgeCredentialRequest,
+    GetUserOAuthTokenRequest,
+    UpsertForgeCredentialRequest,
+    UpsertUserOAuthTokenRequest,
+)
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from cryptography.fernet import Fernet
+from sqlalchemy import delete, select
+from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 from state_service.connection_storage import StoredToken
+from state_service.crypto import SystemConfigCipher
 from state_service.models import AuditLog, Base, ForgeCredential, User, UserOAuthToken
 from state_service.repository import StateRepository
+from state_service.servicer import StateServiceImpl
 
 if TYPE_CHECKING:
     from testcontainers.community.postgres import PostgresContainer
@@ -146,7 +160,7 @@ class TestAPastedTokenConnection:
         self, store: tuple[StateRepository, async_sessionmaker[Any], str],
         event_loop: asyncio.AbstractEventLoop,
     ) -> None:
-        """Control for the test above: only a token of ANOTHER method is removed."""
+        """Control for the test above: a secret rotation preserves the same application."""
         repo, factory, user_id = store
 
         async def run() -> tuple[Any, Any, list[Any]]:
@@ -158,13 +172,13 @@ class TestAPastedTokenConnection:
                 user_id=user_id, provider="gitlab", token=_token(name=None),
             )
             await repo.upsert_forge_credential(
-                user_id=user_id, provider="gitlab", client_id="cid2",
+                user_id=user_id, provider="gitlab", client_id="cid",
                 client_secret_enc=b"s2", base_url="https://git.example.test",
             )
             return await _rows(factory, user_id)
 
         cred, token, _ = event_loop.run_until_complete(run())
-        assert cred.client_id == "cid2"
+        assert cred.client_id == "cid"
         assert token is not None
 
     def test_a_refresh_without_a_name_keeps_the_name_the_row_has(
@@ -224,3 +238,95 @@ class TestAPastedTokenConnection:
 
         with pytest.raises(IntegrityError, match="ck_forge_credential_application_is_whole"):
             event_loop.run_until_complete(run())
+
+
+def _rpc(repo: StateRepository) -> StateServiceImpl:
+    return StateServiceImpl(repo, system_config_cipher=SystemConfigCipher([Fernet.generate_key().decode()]))
+
+
+async def _save(api: StateServiceImpl, user: str, url: str, client: str) -> str:
+    entry = (await api.upsert_forge_credential(UpsertForgeCredentialRequest(
+        user_id=user, provider="gitlab", base_url=url, client_id=client, client_secret="fixture",
+    ))).entry
+    assert entry.forge_revision
+    return entry.forge_revision
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("change", ["url", "client", "disconnect", "disconnect_pending", "same"])
+def test_a_delayed_exchange_cannot_restore_an_old_connection(
+    store: tuple[StateRepository, async_sessionmaker[Any], str], event_loop: asyncio.AbstractEventLoop, change: str,
+) -> None:
+    repo, _, user = store
+    api = _rpc(repo)
+    url = "https://git.example.test"
+
+    async def run() -> None:
+        revision = await _save(api, user, url, "app")
+        req = UpsertUserOAuthTokenRequest(
+            user_id=user, provider="gitlab", access_token_enc=b"first",
+            expected_forge_revision=revision, forge_binding="a" * 64,
+        )
+        if change != "disconnect_pending":
+            await api.upsert_user_o_auth_token(req)
+            assert (await api.get_user_o_auth_token(GetUserOAuthTokenRequest(
+                user_id=user, provider="gitlab", expected_forge_revision=revision,
+            ))).token.forge_binding == req.forge_binding
+        if change.startswith("disconnect"):
+            assert await repo.delete_user_oauth_token(user, "gitlab") == (change == "disconnect")
+        else:
+            await _save(api, user, url + ("/other" if change == "url" else "/"), "new" if change == "client" else "app")
+        current = await api.get_forge_credential(GetForgeCredentialRequest(user_id=user, provider="gitlab"))
+        assert current.entry.forge_revision != revision
+        assert await repo.get_user_oauth_token(user, "gitlab", revision) is None
+        for expected in (b"", b"first"):
+            req.expected_access_token_enc = expected
+            req.access_token_enc = b"late"
+            with pytest.raises(grpclib.GRPCError) as error:
+                await api.upsert_user_o_auth_token(req)
+            assert error.value.status == grpclib.Status.FAILED_PRECONDITION
+        row = await repo.get_user_oauth_token(user, "gitlab")
+        if change == "same":
+            assert row and row.access_token_enc == b"first"
+            req.expected_forge_revision = current.entry.forge_revision
+            await api.upsert_user_o_auth_token(req)
+            with pytest.raises(grpclib.GRPCError, match="connection changed"):
+                await api.upsert_user_o_auth_token(req)
+        else:
+            assert row is None
+
+    event_loop.run_until_complete(run())
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("history", ["same", "different", "missing"])
+def test_legacy_binding_requires_unchanged_application_history(
+    store: tuple[StateRepository, async_sessionmaker[Any], str], event_loop: asyncio.AbstractEventLoop, history: str,
+) -> None:
+    repo, factory, user = store
+
+    def migrate(connection: Connection) -> None:
+        migration = import_module("state_service.migrations.versions.088_forge_binding")
+        with Operations.context(MigrationContext.configure(connection)):
+            migration.downgrade()
+            migration.upgrade()
+
+    async def run() -> None:
+        api = _rpc(repo)
+        await _save(api, user, "https://forge.test", "app")
+        await repo.upsert_user_oauth_token(user_id=user, provider="gitlab", token=_token())
+        async with factory() as session:
+            if history == "missing":
+                await session.execute(delete(AuditLog).where(AuditLog.entity_id == f"{user}:gitlab"))
+            if history == "different":
+                # Preserve the old token as the pre-migration writer did.
+                app = (await session.execute(select(ForgeCredential))).scalar_one()
+                app.base_url = "https://other.test"
+            await session.commit()
+            await (await session.connection()).run_sync(migrate)
+            await session.commit()
+        token = await repo.get_user_oauth_token(user, "gitlab")
+        assert token is not None
+        assert token.forge_binding == ("legacy-audited" if history == "same" else None)
+
+    event_loop.run_until_complete(run())

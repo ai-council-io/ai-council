@@ -709,6 +709,7 @@ class FindUsagesRequest(betterproto.Message):
     project_id: str = betterproto.string_field(1)
     fqn: str = betterproto.string_field(2)
     limit: int = betterproto.int32_field(3)
+    exclude_tests: bool = betterproto.bool_field(4)
 
 
 @dataclass(eq=False, repr=False)
@@ -751,6 +752,10 @@ class ProblemKindsRequest(betterproto.Message):
     project_id: str = betterproto.string_field(1)
     branch: str = betterproto.string_field(2)
     repo_id: str = betterproto.string_field(3)
+    branch_unmeasured: bool = betterproto.bool_field(4)
+    """
+    An empty branch after measurement failed, rather than an explicit base read.
+    """
 
 
 @dataclass(eq=False, repr=False)
@@ -761,6 +766,7 @@ class RiskiestProblemsRequest(betterproto.Message):
     """The reader's line, as on ProblemKindsRequest. Empty = the base."""
 
     repo_id: str = betterproto.string_field(4)
+    branch_unmeasured: bool = betterproto.bool_field(5)
 
 
 @dataclass(eq=False, repr=False)
@@ -779,6 +785,7 @@ class ProblemsByKindRequest(betterproto.Message):
     repo_id: str = betterproto.string_field(4)
     offset: int = betterproto.int32_field(5)
     limit: int = betterproto.int32_field(6)
+    branch_unmeasured: bool = betterproto.bool_field(7)
 
 
 @dataclass(eq=False, repr=False)
@@ -802,6 +809,11 @@ class GetEntityContextRequest(betterproto.Message):
     project_id: str = betterproto.string_field(1)
     fqn: str = betterproto.string_field(2)
     caller_user_id: str = betterproto.string_field(3)
+    branch: str = betterproto.string_field(4)
+    """The reader's line scopes linked knowledge (ADR-061 §13, ADR-233)."""
+
+    repo_id: str = betterproto.string_field(5)
+    base: str = betterproto.string_field(6)
 
 
 @dataclass(eq=False, repr=False)
@@ -2165,6 +2177,11 @@ class BranchSpec(betterproto.Message):
      a negative); "" — not judged (the tip did not move, or the graph had none).
     """
 
+    parent_unknown: str = betterproto.string_field(14)
+    """
+    Why the parent could not be re-established from the history available in this pass.
+    """
+
 
 @dataclass(eq=False, repr=False)
 class MergeSpec(betterproto.Message):
@@ -3340,6 +3357,7 @@ class DueClaimReviewProject(betterproto.Message):
 @dataclass(eq=False, repr=False)
 class GetKnowledgeReviewQueueRequest(betterproto.Message):
     project_id: str = betterproto.string_field(1)
+    include_diagnostics: bool = betterproto.bool_field(2)
 
 
 @dataclass(eq=False, repr=False)
@@ -3391,6 +3409,9 @@ class KnowledgeReviewQueue(betterproto.Message):
     waiting_pairs: Optional[int] = betterproto.int32_field(10, optional=True)
     taken_today_code: Optional[int] = betterproto.int32_field(11, optional=True)
     taken_today_pairs: Optional[int] = betterproto.int32_field(12, optional=True)
+    diagnostics: Optional["__common_v1__.KnowledgeReviewQueueDiagnostics"] = (
+        betterproto.message_field(13, optional=True)
+    )
 
 
 @dataclass(eq=False, repr=False)
@@ -3481,7 +3502,7 @@ class RequestKnowledgeReviewCalibrationResponse(betterproto.Message):
 
 @dataclass(eq=False, repr=False)
 class GetKnowledgeReviewHealthRequest(betterproto.Message):
-    pass
+    include_diagnostics: bool = betterproto.bool_field(1)
 
 
 @dataclass(eq=False, repr=False)
@@ -3637,6 +3658,9 @@ class KnowledgeReviewProjectHealth(betterproto.Message):
     """
 
     oversized_at: str = betterproto.string_field(55)
+    diagnostics: Optional["__common_v1__.KnowledgeReviewQueueDiagnostics"] = (
+        betterproto.message_field(56, optional=True)
+    )
 
 
 @dataclass(eq=False, repr=False)
@@ -9711,6 +9735,7 @@ rebuild_dataclass(LeasedClaimReview)  # type: ignore
 rebuild_dataclass(LeaseClaimReviewsResponse)  # type: ignore
 rebuild_dataclass(ClaimReviewOutcome)  # type: ignore
 rebuild_dataclass(RecordClaimReviewOutcomesRequest)  # type: ignore
+rebuild_dataclass(KnowledgeReviewQueue)  # type: ignore
 rebuild_dataclass(ListDueClaimReviewsResponse)  # type: ignore
 rebuild_dataclass(KnowledgeReviewProjectHealth)  # type: ignore
 rebuild_dataclass(ListKnowledgeReviewCalibrationsResponse)  # type: ignore

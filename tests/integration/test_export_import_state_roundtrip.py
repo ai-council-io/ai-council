@@ -260,6 +260,58 @@ def _carried_state_from(props: dict[str, Any], label: str) -> dict[str, str]:
 
 @pytest.mark.integration
 class TestStateSurvivesTheRoundTrip:
+    @pytest.mark.parametrize("basis", [None, "", "cited", "session_window"])
+    def test_import_carries_only_the_source_provenance_basis(
+        self, graph_repo: Neo4jRepository, event_loop: asyncio.AbstractEventLoop, basis: str | None,
+    ) -> None:
+        async def scenario() -> None:
+            target_fqn = f"{TGT}::knowledge/note/provenance-copy"
+            files = json.dumps(["a.py"])
+            carried_state = {"provenance_files": files}
+            if basis is not None:
+                carried_state["provenance_basis"] = basis
+            await import_knowledge(
+                graph_repo, project_id=TGT, target_fqn=target_fqn,
+                source_fqn=f"{SRC}::knowledge/note/provenance-original",
+                entry_type="note", title="provenance", content="c", fmt="markdown",
+                tags=[], affected_patterns=[], author_ids=[], carried_state=carried_state,
+            )
+            target = await _node_props(graph_repo, "KnowledgeEntry", target_fqn)
+            assert target.get("provenance_basis") == (basis or None)
+            assert target["provenance_files"] == files
+
+        event_loop.run_until_complete(scenario())
+
+    def test_reimport_clears_a_stale_provenance_basis_once(
+        self, graph_repo: Neo4jRepository, event_loop: asyncio.AbstractEventLoop,
+    ) -> None:
+        target_fqn = f"{TGT}::knowledge/note/provenance-copy"
+        files = json.dumps(["a.py"])
+
+        async def copy(carried_state: dict[str, str]) -> dict[str, Any]:
+            return await import_knowledge(
+                graph_repo, project_id=TGT, target_fqn=target_fqn,
+                source_fqn=f"{SRC}::knowledge/note/provenance-original",
+                entry_type="note", title="provenance", content="c", fmt="markdown",
+                tags=[], affected_patterns=[], author_ids=[], carried_state=carried_state,
+            )
+
+        async def scenario() -> None:
+            await copy({"provenance_files": files, "provenance_basis": "cited"})
+            poisoned = await _node_props(graph_repo, "KnowledgeEntry", target_fqn)
+            assert poisoned["provenance_basis"] == "cited"
+
+            source_state = {"provenance_files": files}
+            repaired = await copy(source_state)
+            assert repaired["was_unchanged"] is False
+            target = await _node_props(graph_repo, "KnowledgeEntry", target_fqn)
+            assert "provenance_basis" not in target
+            assert target["provenance_files"] == files
+            assert target["created_at"] == poisoned["created_at"]
+            assert (await copy(source_state))["was_unchanged"] is True
+
+        event_loop.run_until_complete(scenario())
+
     def test_a_deleted_convention_arrives_deleted_not_merely_disabled(
         self, graph_repo: Neo4jRepository, event_loop: asyncio.AbstractEventLoop,
     ) -> None:

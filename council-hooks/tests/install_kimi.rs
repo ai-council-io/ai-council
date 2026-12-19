@@ -303,7 +303,7 @@ fn kimi_hands_over_first_of_the_hooks_that_refuse_a_call() {
         before_a_call,
         ["deliver-to-agent", "context", "kb-gate", "recall-trigger"]
     );
-    let knowledge = "^mcp__ai-council__(list_knowledge|get_knowledge|brief_me_on|list_conventions|ask_question)$";
+    let knowledge = "^mcp__ai-council__[A-Za-z0-9_]+$";
     for (hook, matcher) in [
         ("deliver-to-agent", "^(Bash|Read|Write|Edit)$"),
         ("kb-gate", "^(Bash|Read|Write|Edit)$"),

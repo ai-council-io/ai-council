@@ -127,6 +127,20 @@ def test_the_answer_is_the_render_of_what_the_gateway_serves_to_the_hook_s_calle
         "the gateway must be asked as the hook's caller")
 
 
+@pytest.mark.parametrize("disabled", [False, True])
+def test_the_prompt_reports_its_session_even_with_rules_off(
+    http: TestClient, gateway: _Gateway, disabled: bool,
+) -> None:
+    if disabled:
+        _limits(gateway, rules_per_prompt=0)
+    answered = _post(http, _body(session_id="first & only"))
+    assert answered.status_code == 200
+    (request,) = gateway.paths(SCOPE)
+    assert request.url.params["session_id"] == "first & only"
+    assert request.url.params.get("include_rules", "true") == ("false" if disabled else "true")
+    assert bool(answered.json()["text"]) is not disabled
+
+
 def test_the_window_the_hook_names_reaches_the_render(http: TestClient, gateway: _Gateway) -> None:
     """The rulebook's road: a window that holds every rule at its version gets nothing new."""
     held = {c["fqn"]: c["content_hash"] for c in _book()}
@@ -191,6 +205,7 @@ def test_without_a_token_nothing_is_asked(http: TestClient, gateway: _Gateway) -
     (_body(budget_chars=True), "budget_chars"),
     ({"project": PID}, "channel"),
     (_body(channel="file_knowledge"), "channel"),
+    (_body(session_id=["s"]), "session_id"),
     (_body(spent_chars=-1), "spent_chars"),
     (_body(limits_max_age_s="soon"), "limits_max_age_s"),
     (_body(cursor=5), "cursor"),

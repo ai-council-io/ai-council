@@ -167,6 +167,8 @@ fn an_agent_whose_channel_counts_bytes_asks_for_what_fits_whole() {
     world.sandbox.hook(&codex, &world.prompt("s-1", "go"));
     let asked = world.asked();
     assert_eq!(asked[0]["budget_chars"], 4950);
+    assert_eq!(asked[0]["session_id"], "s-1");
+    assert_eq!(asked[0]["project"], "p-1");
 }
 
 /// Factory Droid carries nothing beside a call (a file's knowledge goes by refusal), and its prompt's

@@ -186,7 +186,7 @@ EXEMPT: dict[str, str] = {
         "it compares the head's own hash: the head takes the edit only while it still holds the text just copied "
         "into a revision (BR-D3) — the writer's text was compared before, through SELECTED_TEXT"
     ),
-    "domain.knowledge.entries:_STILL_AS_READ": (
+    "domain.knowledge.promotion_head:_STILL_AS_READ": (
         "it compares the head's own hash: it is spliced only into the edit that replaces the head (no line to record "
         "the edit on, so the writer's text IS the head's), which takes it only while the head still holds the hash "
         "the caller proved it read (defect 5ff834aa) — it writes, it gives no reader a text"

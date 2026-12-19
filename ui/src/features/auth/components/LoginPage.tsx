@@ -73,7 +73,7 @@ export function LoginPage() {
             </div>
 
             {login.isError && (
-              <p className="text-sm text-destructive">
+              <p role="alert" className="text-sm text-destructive">
                 {(() => {
                   const err = login.error as { response?: { status?: number; data?: { detail?: unknown } }; code?: string }
                   const status = err?.response?.status

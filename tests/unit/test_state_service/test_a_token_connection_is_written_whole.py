@@ -71,7 +71,7 @@ def _request(**overrides: object) -> UpsertForgeTokenConnectionRequest:
     fields: dict[str, object] = {
         "user_id": _UID, "provider": "gitlab", "base_url": "https://git.example.test",
         "access_token_enc": b"sealed", "expires_at": Timestamp(seconds=1_800_000_000),
-        "scopes": ["REPO_READ"], "account_username": "jdoe",
+        "scopes": ["REPO_READ"], "account_username": "jdoe", "forge_binding": "a" * 64,
     }
     fields.update(overrides)
     return UpsertForgeTokenConnectionRequest(**fields)  # type: ignore[arg-type]
@@ -101,6 +101,7 @@ class TestUpsertForgeTokenConnection:
         assert (token.access_token_enc, token.refresh_token_enc, token.account_username) == (
             b"sealed", None, "jdoe",
         )
+        assert token.forge_binding == "a" * 64
         assert token.expires_at == datetime.fromtimestamp(1_800_000_000, tz=UTC)
         assert (resp.entry.auth_method, resp.entry.client_id, resp.entry.has_secret) == (
             "personal_token", "", False,
@@ -111,6 +112,8 @@ class TestUpsertForgeTokenConnection:
     @pytest.mark.parametrize(("field", "value", "named"), [
         ("base_url", "", "base_url"),
         ("access_token_enc", b"", "access_token_enc"),
+        ("forge_binding", "", "forge_binding"),
+        ("forge_binding", "legacy-audited", "forge_binding"),
         ("user_id", "", "user_id"),
     ])
     async def test_what_is_missing_is_named(

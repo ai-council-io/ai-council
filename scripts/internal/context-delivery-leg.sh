@@ -38,11 +38,12 @@
 # the cache is pinned by `tests/unit/test_mcp_server/test_the_server_applies_a_person_s_delivery_limits.py`),
 # and the UI (checked in a browser).
 #
-# The prompt hook and the Read hook ask mcp-server to render (HK-1.2), so the two prompt markers and
+# The prompt hook and the Read hook ask mcp-server to render (HK-1.2), so the prompt markers and
 # the three window markers need the stand's MCP endpoint (`smoke_mcp_url`); a gate aimed at a remote
 # install with no SMOKE_MCP_URL declares them NOT verified rather than letting the hooks ask the
 # mcp-server of this machine.
 #
+# Dropping session_id from the prompt turns prompt[first-project] red (98f330c0).
 # Seen red: a prompt hook whose request names another channel to the rules render turns
 # limits[prompt-bounded] red while the other markers stay green; a stand whose mcp-server does not add the person's window
 # to `context-for-path` does the same to limits[window-honoured]; the stand as it stood before KC-0.1
@@ -112,6 +113,18 @@ _cd_prompt() {
     <<<"{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"$session\",\"cwd\":\"$tree\",\"prompt\":\"smoke\"}" \
     2>/dev/null || true
   return 0
+}
+
+# No tree header and no file event. Even a caller with only one visible project must
+# have derived it from this session for the check to pass.
+_cd_first_project() {
+  local answer
+  answer=$(smoke_mcp_call "$CD_MCP_URL" "$1" "$2" get_project_overview '{}')
+  if [[ "$answer" == *"<project_derived "*'project_id="'"$3"'" from="session"'* ]]; then
+    _cd_pass "prompt[first-project] the first tool call found the prompt's project"
+  else
+    _cd_fail "prompt[first-project]" "expected project $3 from the session before a file read, got ${answer:0:180}"
+  fi
 }
 
 # The file of the smoke's fixture the window cell reads, and the text its entry carries. The file
@@ -427,6 +440,7 @@ PYEOF
     # carries more than the limit.
     if [ -n "$CD_MCP_URL" ]; then
       control=$(_cd_prompt "$tmp/ai-council-conventions" "$root" "$tree" "$token" "$project_name" "$tag-control")
+      _cd_first_project "$token" "$tag-control" "$project_id"
       control_n=$(_cd_chars <<<"$control")
     fi
 
@@ -452,7 +466,7 @@ PYEOF
 
     if [ -z "$CD_MCP_URL" ]; then
       warn "context-delivery leg cannot reach the stand's mcp-server" \
-        "the gate targets ${BASE:-?} and SMOKE_MCP_URL is not set; the prompt hook has the rules rendered there, so limits[control-unbounded] and limits[prompt-bounded] are NOT verified"
+        "the gate targets ${BASE:-?} and SMOKE_MCP_URL is not set; prompt[first-project], limits[control-unbounded] and limits[prompt-bounded] are NOT verified"
     else
       if [ "$control_n" -gt "$limit" ] && [[ "$control" == *"Project rules:"* ]]; then
         _cd_pass "limits[control-unbounded] without a limit the prompt hook delivers $control_n characters"

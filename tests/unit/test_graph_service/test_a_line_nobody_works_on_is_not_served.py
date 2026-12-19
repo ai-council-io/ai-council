@@ -367,8 +367,10 @@ class TestTheServiceHandsTheReviewTheRefreshWindow:
         from graph_service.domain import (
             claim_application,
             claim_review_calibration,
+            claim_review_diagnostics,
             claim_review_queue,
             claim_revision_conflicts,
+            ticket_links,
         )
         from graph_service.domain import repo_roots as repository_roots
         from graph_service.servicer import GraphServiceImpl
@@ -394,7 +396,9 @@ class TestTheServiceHandsTheReviewTheRefreshWindow:
         monkeypatch.setattr(claim_review_calibration, "settle_calibrations", nothing)
         monkeypatch.setattr(claim_application, "apply_answered_reviews", none)
         monkeypatch.setattr(claim_review_queue, "reopen_instrument_failures", zero)
-        # The step after the sweep that asks about conflicting texts (BR-4.6b-2a) reads the graph this test has none of.
+        monkeypatch.setattr(claim_review_diagnostics, "observe_review_queue", nothing)
+        # The steps before and after the sweep read the graph this test has none of.
+        monkeypatch.setattr(ticket_links, "stamp_ticket_history", nothing)
         monkeypatch.setattr(claim_revision_conflicts, "raise_revision_conflicts", nothing)
 
         await GraphServiceImpl(repository=object()).sweep_claim_reviews(  # type: ignore[arg-type]

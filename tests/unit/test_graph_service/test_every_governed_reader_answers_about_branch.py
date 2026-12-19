@@ -176,6 +176,10 @@ SCOPING = {
         "applier's verdicts are about — each read by FQN, the ones a request names, with the text chosen by "
         "visibility.read_scope for a reader standing on that request's line (line_text_scope, BR-4.4d)"
     ),
+    "claim_review_leasing": (
+        "selects eligible work across the project, then loads and leases candidates on the selected "
+        "line and emits its material through the queue's line-specific readers"
+    ),
     "claim_review_queue": (
         "per line, by construction: a run leases one line's requests (LINE_DUE_CYPHER on "
         "line_fqn) and reads their entries — and a pair task's other entry — by FQN, the ones "
@@ -188,6 +192,14 @@ SCOPING = {
 #: Modules with no branch dimension, each with the evidence rather than an
 #: assertion. A reason naming what was READ, never what was assumed.
 EXEMPT = {
+    "claim_review_diagnostic_queries": (
+        "stock and event queries aggregate requests and probes across one project's branches "
+        "for queue diagnostics; they return counts and costs, without entry text"
+    ),
+    "claim_review_fair_storage": (
+        "the UTC-day budget sums requests and probes across the project; allocation and lease receipts "
+        "are read by their own keys while the project lock is held"
+    ),
     "held": (
         "its one statement, RELEASE_HELD_CYPHER, removes the hold from the entry a write has just created, by that "
         "entry's own fqn, inside the same create_knowledge call (HK-D25); it reads nothing and returns nothing a "
@@ -396,6 +408,21 @@ EXEMPT = {
         "measure on part of the answers. Each probe then carries its own line (LINES_CYPHER: "
         "its latest request's line, or the live line it is anchored on), and the reviewer "
         "reads that line with a token that reads that branch"
+    ),
+    "claim_pair_admission": (
+        "a lease-time admission of pair requests for one line: it reads the project's requests of that "
+        "line and incarnation by FQN to reserve a pair already under review or close it as answered, "
+        "and returns only the admitted rows to the lease — never an entry a reader of knowledge is given"
+    ),
+    "knowledge.project_scope": (
+        "its statement, RESTRICT_TO_BRANCHES, narrows one entry found by its FQN from project knowledge "
+        "to branch scope, and the predicate it reads is the one that decides that standing (HK-D25); it "
+        "returns only whether the entry was project knowledge, never an entry a reader is given"
+    ),
+    "knowledge.promotion_head": (
+        "its statements serve a reviewed write on one provisional entry found by its FQN (AM-6.2): capture "
+        "the draft and replace the head under the hash the caller proved it read; it returns the written head's "
+        "receipt, never an entry a reader of knowledge is given"
     ),
 }
 

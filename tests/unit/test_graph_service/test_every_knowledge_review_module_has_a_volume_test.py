@@ -48,6 +48,9 @@ _VOLUME_TESTS: dict[str, tuple[str, ...]] = {
         "integration/test_the_review_queue_at_ten_times_the_largest_volume_neo4j.py",
         "integration/test_the_review_health_costs_the_same_whatever_its_history_neo4j.py",
     ),
+    "claim_review_leasing": ("integration/test_the_review_queue_at_ten_times_the_largest_volume_neo4j.py",),
+    "claim_review_fair_storage": ("integration/test_the_review_queue_at_ten_times_the_largest_volume_neo4j.py",),
+    "claim_review_diagnostic_queries": ("integration/test_the_claim_review_diagnostics_reconcile_the_queue_neo4j.py",),
     "claim_carry": (
         "integration/test_the_review_sweep_at_ten_times_the_largest_volume_neo4j.py",
         "integration/test_the_review_health_costs_the_same_whatever_its_history_neo4j.py",
@@ -60,6 +63,7 @@ _VOLUME_TESTS: dict[str, tuple[str, ...]] = {
     "claim_hold": (_HELD_ON_AUTHOR_LINES,),
     "claim_line_text": ("integration/test_the_review_queue_at_ten_times_the_largest_volume_neo4j.py",),
     "claim_pairs": ("integration/test_new_entries_at_ten_times_the_largest_base_neo4j.py",),
+    "claim_pair_admission": ("integration/test_a_pair_is_only_leased_once_at_its_texts_neo4j.py",),
     "claim_revision_conflicts": ("integration/test_revision_conflicts_at_ten_times_the_largest_base_neo4j.py",),
     "claim_delivery": ("integration/test_delivery_at_ten_times_the_largest_volume_neo4j.py",),
     "claim_journal": ("integration/test_the_journal_at_ten_times_the_largest_volume_neo4j.py",),

@@ -30,6 +30,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Protocol, TypeVar
+from uuid import UUID
 
 import grpclib
 import httpx
@@ -92,6 +93,7 @@ from ai_council_proto.ai_council.forge.v1 import (
     ForgeBranchProtection as ProtoForgeBranchProtection,
 )
 from ai_council_shared.forge_providers import FORGE_PROVIDERS
+from ai_council_shared.outbound_url import OutboundUrlRefusedError
 from ai_council_shared.repo_link import parse_repo_link
 
 from forge_service.adapter import (
@@ -109,6 +111,7 @@ from forge_service.adapter import (
     Repo,
 )
 from forge_service.app_installations import AppInstallations, mark_recorded
+from forge_service.connection_diagnostics import ForgeConnectionError, connection_rpc_error
 from forge_service.connection_roads import (
     ConnectionRoad,
     FlowSource,
@@ -117,6 +120,7 @@ from forge_service.connection_roads import (
 )
 from forge_service.connection_test import ConnectionTestResult
 from forge_service.errors import ForgePositionRefusedError, ForgeReauthRequiredError
+from forge_service.forge_preflight_rpcs import ForgePreflightRpcs
 from forge_service.provider_table import INSTALLATION, OPEN_TABLE, ForgeTable
 from forge_service.requested_scopes_rpcs import RequestedScopesRpcs
 from forge_service.token_connection_rpcs import TokenConnectionRpcs
@@ -148,9 +152,8 @@ class AdapterResolver(Protocol):
     The production implementation (``FactoryAdapterResolver``) routes by the family
     :mod:`forge_service.provider_table` puts ``provider`` in:
 
-    * a user-scoped forge (GitLab, Bitbucket) → the factory's
-      ``user_token_provider(provider, user_id)`` + that forge's adapter over a
-      per-user client cached by origin.
+    * a user-scoped forge (GitLab, Bitbucket) → an adapter cached by user,
+      connection revision and application binding.
     * an installation forge (GitHub) → looks up the user's :class:`ForgeInstallation`
       rows (state-service) to pick the installation that owns
       ``provider_repo_id`` (or the single one if the user has exactly
@@ -210,7 +213,7 @@ class OAuthFlowProviderLike(FlowSource, Protocol):
     ) -> ConnectionTestResult: ...
 
 
-class ForgeServicer(TokenConnectionRpcs, RequestedScopesRpcs, ForgeServiceBase):
+class ForgeServicer(ForgePreflightRpcs, TokenConnectionRpcs, RequestedScopesRpcs, ForgeServiceBase):
     """Implement the ForgeService RPCs.
 
     Responsibilities split into two surfaces:
@@ -622,28 +625,17 @@ class ForgeServicer(TokenConnectionRpcs, RequestedScopesRpcs, ForgeServiceBase):
         self,
         get_providers_status_request: GetProvidersStatusRequest,
     ) -> GetProvidersStatusResponse:
-        """Per-provider configuration status (T1.11.d).
+        """Return configuration status for the forges in this build (ADR-230).
 
-        Returns ``configured`` flags only — never echoes credentials
-        back, one per forge THIS build carries (``self._forges``), in the shared list's
-        order: the settings page offers a card per named forge, so a forge the list names
-        and the build lacks is not named at all (ADR-230).  Source of truth: each
-        forge's connection road — ``configured`` is exactly "its flow getter returned a
-        flow".  M3: a user-scoped forge is per-user, so ``configured`` reflects whether
-        THIS user (``req.user_id``) has registered an OAuth app there; GitHub stays
-        deployment-level.  The
-        Settings → Git Forges UI uses this before rendering Connect
-        buttons so users don't get a raw 412 page mid-redirect.
-
-        Cheap probe — no upstream HTTP beyond the cached creds lookup.
-        Available to any authenticated user (no admin gate) since the
-        response carries no secrets.
+        User-scoped forges use the caller's OAuth application or personal token.
+        GitHub App configuration is deployment-wide. Settings uses the status
+        to decide which connection options to show.
         """
-        req = get_providers_status_request
+        user_id = _require_user_uuid(get_providers_status_request.user_id)
         return GetProvidersStatusResponse(
             providers=[
                 ForgeProviderStatus(
-                    provider=provider, configured=await road.configured(req.user_id),
+                    provider=provider, configured=await road.configured(user_id),
                 )
                 for provider, road in self._roads.items()
                 if provider in self._forges.provider_keys
@@ -668,7 +660,10 @@ class ForgeServicer(TokenConnectionRpcs, RequestedScopesRpcs, ForgeServiceBase):
         req = test_provider_connection_request
         provider = req.provider
         self._check_provider(provider)
-        result = await self._flow_provider.test_connection(req.user_id, provider)
+        user_id = req.user_id
+        if provider in self._forges.user_scoped:
+            user_id = _require_user_uuid(user_id)
+        result = await self._flow_provider.test_connection(user_id, provider)
         return TestProviderConnectionResponse(
             ok=result.ok, error_message=result.error_message,
         )
@@ -732,11 +727,11 @@ class ForgeServicer(TokenConnectionRpcs, RequestedScopesRpcs, ForgeServiceBase):
         manage.
         """
         req = list_user_forges_request
-        self._require(req.user_id, "user_id")
+        user_id = _require_user_uuid(req.user_id)
         reader = self._require_connections_reader()
         connections: list[ForgeUserConnection] = []
         for road in self._roads.values():
-            connections.extend(await road.connections(reader, req.user_id))
+            connections.extend(await road.connections(reader, user_id))
         return ListUserForgesResponse(connections=connections)
 
     # ------------------------------------------------------------------
@@ -774,36 +769,18 @@ class ForgeServicer(TokenConnectionRpcs, RequestedScopesRpcs, ForgeServiceBase):
     ) -> _T:
         """Call an OAuth flow handler method with error translation.
 
-        Handler error surface (from T1.5.e.iv.a / T1.5.e.iv.b.2):
-
-        * ``ValueError`` — empty required input → ``INVALID_ARGUMENT``
-        * ``RuntimeError`` — replay / unknown state / provider mismatch
-          / upstream 4xx from ``/oauth/token`` / config errors →
-          ``FAILED_PRECONDITION`` (caller can fix by retrying the
-          callback or checking their state-service/provider config)
-        * ``httpx.HTTPError`` (transport) → ``UNAVAILABLE``
+        Only classified connection errors reach the client as machine codes.
         """
         try:
             return await func(*args, **kwargs)
         except grpclib.GRPCError:
             raise
+        except (ForgeConnectionError, OutboundUrlRefusedError, httpx.HTTPError) as exc:
+            raise connection_rpc_error(exc, operation=getattr(func, "__qualname__", "forge request")) from None
         except ValueError as exc:
-            raise grpclib.GRPCError(
-                grpclib.const.Status.INVALID_ARGUMENT, str(exc),
-            ) from exc
+            raise grpclib.GRPCError(grpclib.Status.INVALID_ARGUMENT, str(exc)) from None
         except RuntimeError as exc:
-            raise grpclib.GRPCError(
-                grpclib.const.Status.FAILED_PRECONDITION, str(exc),
-            ) from exc
-        except httpx.HTTPError as exc:
-            logger.exception(
-                "OAuth flow transport error: %s: %s",
-                type(exc).__name__, exc,
-            )
-            raise grpclib.GRPCError(
-                grpclib.const.Status.UNAVAILABLE,
-                f"forge transport error: {type(exc).__name__}: {exc}",
-            ) from exc
+            raise grpclib.GRPCError(grpclib.Status.FAILED_PRECONDITION, str(exc)) from None
 
     async def _resolve_checked(
         self,
@@ -815,13 +792,7 @@ class ForgeServicer(TokenConnectionRpcs, RequestedScopesRpcs, ForgeServiceBase):
         expected_host: str = "",
         installation_id: str = "",
     ) -> ForgeAdapter:
-        """Resolve an adapter; ``access`` has no default on purpose.
-
-        Every adapter RPC states whether it reads or writes (ADR-172) — the one
-        decision that lets a public repository outside every installation be read
-        while a write there is refused. A default here would let a new RPC inherit
-        an intent nobody chose.
-        """
+        """Require explicit access for public reads outside an installation (ADR-172)."""
         try:
             return await self._resolve(
                 user_id=user_id,
@@ -831,6 +802,8 @@ class ForgeServicer(TokenConnectionRpcs, RequestedScopesRpcs, ForgeServiceBase):
                 access=access,
                 installation_id=installation_id,
             )
+        except (ForgeConnectionError, OutboundUrlRefusedError, httpx.RequestError) as exc:
+            raise connection_rpc_error(exc, operation="select adapter") from None
         except RuntimeError as exc:
             raise grpclib.GRPCError(
                 grpclib.const.Status.FAILED_PRECONDITION,
@@ -848,6 +821,8 @@ class ForgeServicer(TokenConnectionRpcs, RequestedScopesRpcs, ForgeServiceBase):
             return await func(*args, **kwargs)
         except grpclib.GRPCError:
             raise
+        except (ForgeConnectionError, OutboundUrlRefusedError) as exc:
+            raise connection_rpc_error(exc, operation=getattr(func, "__qualname__", "forge request")) from None
         except ForgeReauthRequiredError as exc:
             # Dead/absent user token — only a fresh interactive Connect fixes
             # it. Carry the typed marker so the api-gateway maps it to a
@@ -884,28 +859,25 @@ class ForgeServicer(TokenConnectionRpcs, RequestedScopesRpcs, ForgeServiceBase):
                 grpclib.const.Status.FAILED_PRECONDITION, str(exc),
             ) from exc
         except httpx.HTTPStatusError as exc:
-            # 5xx → treat as transient upstream failure; 4xx → caller
-            # needs to fix input (wrong repo id, revoked install, etc.)
-            if exc.response.status_code >= 500:  # noqa: PLR2004
-                status = grpclib.const.Status.UNAVAILABLE
-            else:
-                status = grpclib.const.Status.FAILED_PRECONDITION
-            raise grpclib.GRPCError(
-                status,
-                f"forge HTTP {exc.response.status_code}",
-            ) from exc
+            raise _forge_http_status(exc.response.status_code) from None
         except httpx.HTTPError as exc:
-            # Transport-layer (DNS, connect, read timeout) — not the
-            # caller's fault.  Temporal will retry the call.
-            raise grpclib.GRPCError(
-                grpclib.const.Status.UNAVAILABLE,
-                f"forge transport error: {type(exc).__name__}: {exc}",
-            ) from exc
+            raise connection_rpc_error(exc, operation=getattr(func, "__qualname__", "forge request")) from None
 
 
 # --------------------------------------------------------------------------- #
 # Translation helpers — dataclass ↔ proto                                     #
 # --------------------------------------------------------------------------- #
+
+
+def _require_user_uuid(user_id: str) -> str:
+    if not user_id:
+        raise grpclib.GRPCError(grpclib.const.Status.INVALID_ARGUMENT, "user_id is required")
+    try:
+        return str(UUID(user_id))
+    except ValueError as exc:
+        raise grpclib.GRPCError(
+            grpclib.const.Status.INVALID_ARGUMENT, "user_id must be a UUID",
+        ) from exc
 
 
 def _datetime_to_timestamp(value: datetime) -> Timestamp:
@@ -941,6 +913,11 @@ def _repo_to_proto(repo: Repo) -> ForgeRepo:
         # `None` stays unset: "the forge did not say" must not cross as "read-only".
         writable=repo.writable,
     )
+
+
+def _forge_http_status(code: int) -> grpclib.GRPCError:
+    status = grpclib.Status.UNAVAILABLE if code >= 500 else grpclib.Status.FAILED_PRECONDITION
+    return grpclib.GRPCError(status, f"forge HTTP {code}")
 
 
 async def _get_named_repo(adapter: ForgeAdapter, repo_path: str, provider: str, hidden_by: str) -> Repo:

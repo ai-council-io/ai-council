@@ -162,7 +162,7 @@ async def _run_brief(driver: AsyncDriver, target: str) -> dict[str, Any]:
         patch("rag_service.enforcement.create_stub", side_effect=create_stub),
         patch("rag_service.enforcement.close_channel_safely", AsyncMock()),
     ):
-        return await handler.brief(_PID, target)
+        return await handler.brief(_PID, target, scope="explore")
 
 
 def _dep_fqns(result: dict[str, Any], relationship: str) -> set[str]:

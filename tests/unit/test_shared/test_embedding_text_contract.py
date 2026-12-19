@@ -93,7 +93,8 @@ class TestEveryWriterGoesThroughANamedProducer:
         This repository has shipped exactly that before: a gate asserting `is not None` about a
         function with a default, and a matcher that silently found 14 of 15 hooks.
         """
-        assert len(_vector_point_sites()) >= 3
+        writers = {path.name for path, _, _ in _vector_point_sites()}
+        assert {"storage.py", "knowledge_index.py"} <= writers
 
     def test_the_embedded_text_is_never_built_inline(self) -> None:
         """`text=` must be a call, not an f-string assembled at the point of use.

@@ -58,7 +58,7 @@ export function ProjectRepositoriesSection({
   return (
     <Card>
       <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle className="text-base flex items-center gap-2">
             <FolderGit2 className="h-4 w-4" />
             Repositories
@@ -165,14 +165,14 @@ function RepositoryRow({
   return (
     <div className="rounded-md border px-3 py-2.5" data-testid="repository-row">
       <div className="flex items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="font-mono text-sm font-medium">{repo.name}</span>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+          <span className="min-w-0 wrap-anywhere font-mono text-sm font-medium">{repo.name}</span>
           <Badge variant="secondary" className="text-[10px] uppercase">
             {repo.provider}
           </Badge>
           {(repo.current_branch || repo.default_branch) && (
-            <span className="flex items-center gap-1 text-xs text-muted-foreground">
-              <GitBranch className="h-3 w-3" />
+            <span className="flex min-w-0 items-center gap-1 wrap-anywhere text-xs text-muted-foreground">
+              <GitBranch className="h-3 w-3 shrink-0" />
               {repo.current_branch || repo.default_branch}
             </span>
           )}
@@ -311,8 +311,7 @@ function AddRepositoryDialog({
     setDescription('')
   }
 
-  const canSubmit =
-    tab === 'forge' ? forgeRepo !== null : localPath.trim() !== ''
+  const canSubmit = tab === 'forge' ? forgeRepo !== null : localPath.trim() !== ''
 
   const submit = () => {
     const base = { projectId, description: description.trim() }
@@ -342,7 +341,7 @@ function AddRepositoryDialog({
         onOpenChange(o)
       }}
     >
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-lg" restoreOpenerFocus>
         <DialogHeader>
           <DialogTitle>Add repository</DialogTitle>
           <DialogDescription>
@@ -401,7 +400,7 @@ function AddRepositoryDialog({
               }}
             />
             {localPath && (
-              <p className="text-xs text-muted-foreground">
+              <p className="wrap-anywhere text-xs text-muted-foreground">
                 Selected: <span className="font-mono">{localPath}</span>
               </p>
             )}
@@ -420,6 +419,7 @@ function AddRepositoryDialog({
             Cancel
           </Button>
           <Button
+            className="h-auto min-h-9 whitespace-normal wrap-anywhere"
             disabled={!canSubmit || addRepository.isPending}
             onClick={submit}
           >

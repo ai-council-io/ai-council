@@ -1,4 +1,4 @@
-"""Path finding between two entities — "what connects X to Y?".
+"""Directed path finding between two entities, with tests allowed as explicit endpoints.
 
 Uses Neo4j's native ``shortestPath`` (available on Community Edition, no GDS), so
 an analyst / agent can trace the dependency-or-call chain between two entities
@@ -30,6 +30,26 @@ _VALID_RELS: frozenset[str] = frozenset(_DEFAULT_RELS)
 _MAX_DEPTH_CEILING = 15
 
 
+def _shortest_path_cypher(rel_pattern: str, depth: int) -> str:
+    # Cypher requires literal relationship types and depth here. The caller whitelists
+    # the types and clamps the depth before interpolation.
+    return f"""
+    MATCH (a:Entity {{fqn: $src, project_id: $pid}}), (b:Entity {{fqn: $dst, project_id: $pid}})
+    MATCH p = shortestPath((a)-[:{rel_pattern}*..{depth}]->(b))
+    WHERE all(n IN nodes(p) WHERE n = a OR n = b
+        OR coalesce(toLower(toString(n.is_test)), 'false') <> 'true')
+    RETURN
+      [n IN nodes(p) | {{
+        fqn: n.fqn, name: coalesce(n.name, n.fqn), labels: labels(n)
+      }}] AS nodes,
+      [r IN relationships(p) | {{
+        type: type(r), source: startNode(r).fqn, target: endNode(r).fqn,
+        provenance: r.provenance, confidence: r.confidence
+      }}] AS edges,
+      length(p) AS length
+    """
+
+
 async def find_path(
     repo: GraphQuery,
     project_id: str,
@@ -38,7 +58,7 @@ async def find_path(
     rels: list[str] | None = None,
     max_depth: int = 8,
 ) -> dict[str, Any]:
-    """Return the shortest relationship path between two entities.
+    """Return the shortest directed path, excluding intermediate test nodes.
 
     Args:
         from_fqn / to_fqn: entity FQNs (partial FQNs are resolved).
@@ -58,23 +78,7 @@ async def find_path(
     rel_pattern = "|".join(selected)
     depth = max(1, min(int(max_depth or 8), _MAX_DEPTH_CEILING))
 
-    # max_depth cannot be a Cypher parameter in a variable-length pattern, so it
-    # is inlined — safe because it is an int clamped above, and rel_pattern is
-    # built only from the whitelist.
-    cypher = f"""
-    MATCH (a:Entity {{fqn: $src, project_id: $pid}}), (b:Entity {{fqn: $dst, project_id: $pid}})
-    MATCH p = shortestPath((a)-[:{rel_pattern}*..{depth}]-(b))
-    RETURN
-      [n IN nodes(p) | {{
-        fqn: n.fqn, name: coalesce(n.name, n.fqn), labels: labels(n)
-      }}] AS nodes,
-      [r IN relationships(p) | {{
-        type: type(r), source: startNode(r).fqn, target: endNode(r).fqn,
-        provenance: r.provenance, confidence: r.confidence
-      }}] AS edges,
-      length(p) AS length
-    """
-    rows = await repo.query(cypher, src=src, dst=dst, pid=project_id)
+    rows = await repo.query(_shortest_path_cypher(rel_pattern, depth), src=src, dst=dst, pid=project_id)
     coverage = await coverage_of(repo, project_id, [src, dst])
     if not rows:
         return {

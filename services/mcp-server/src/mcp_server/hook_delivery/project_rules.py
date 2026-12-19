@@ -66,6 +66,7 @@ class RulesRequest:
     window: dict[str, str] | None = None
     #: fqn → version a prompt of this window already brought, before the rulebook.
     held: dict[str, str] = field(default_factory=dict)
+    session_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -101,12 +102,16 @@ def request_from_wire(body: object) -> tuple[str, RulesRequest]:
     channel_name = body.get("channel")
     if channel_name not in RULE_CHANNELS:
         raise ValueError("channel must be one of " + ", ".join(RULE_CHANNELS))
+    session_id = body.get("session_id", "")
+    if not isinstance(session_id, str):
+        raise ValueError("session_id must be a string or absent")
     cursor = body.get("cursor")
     if cursor is not None and not isinstance(cursor, str):
         raise ValueError("cursor must be a string or absent")
     window = body.get("window")
     return project, RulesRequest(
         budget=budget, channel=str(channel_name), cursor=cursor,
+        session_id=session_id.strip() if channel_name == "rules_per_prompt" else "",
         window=None if window is None else _record(window, "window"),
         held=_record(body.get("held") or {}, "held"),
     )

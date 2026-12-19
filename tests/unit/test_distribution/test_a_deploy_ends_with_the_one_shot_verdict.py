@@ -952,3 +952,66 @@ def test_the_help_says_when_no_modes_were_chosen_yet(stack: dict) -> None:
     text = _help(stack).stdout
 
     assert "Now: not chosen yet" in text, text
+
+
+_DEPLOY_RELEASE = "release-2026-12-14-1200"
+_DEPLOY_OLD = "release-2026-11-13-2015-x86-64-v2"
+_DEPLOY_REGISTRY = "registry.example/ai-council"
+
+
+def _release_ref(tag: str) -> str:
+    return f"{_DEPLOY_REGISTRY}/api-gateway:{tag}"
+
+
+def _running_both_modes(root: Path) -> str:
+    return ";".join(
+        [str(root / "infrastructure" / "docker-compose.yml"), str(root / "modes" / "docker-compose.widget.yml")]
+    )
+
+
+def test_a_repeat_on_the_release_already_running_deploys_nothing(stack: dict) -> None:
+    running = _release_ref(_DEPLOY_RELEASE)
+    result = _deploy(
+        stack,
+        pull=True,
+        FAKE_INCOMING_IMAGES=running,
+        FAKE_RUNNING_IMAGES=running,
+        FAKE_CONFIG_FILES=_running_both_modes(stack["root"]),
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"already runs {_DEPLOY_RELEASE}" in result.stdout
+    log = stack["log"].read_text(encoding="utf-8").splitlines()
+    assert not any(line.endswith(" up -d --remove-orphans") for line in log), "a repeat redeployed the stack"
+    assert not any(line.rstrip().endswith(" pull") for line in log), "a repeat pulled images"
+
+
+def test_another_release_still_deploys(stack: dict) -> None:
+    result = _deploy(
+        stack,
+        pull=True,
+        FAKE_INCOMING_IMAGES=_release_ref(_DEPLOY_RELEASE),
+        FAKE_RUNNING_IMAGES=_release_ref(_DEPLOY_OLD),
+        FAKE_CONFIG_FILES=_running_both_modes(stack["root"]),
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    log = stack["log"].read_text(encoding="utf-8").splitlines()
+    assert any(line.endswith(" up -d --remove-orphans") for line in log)
+    assert any(line.rstrip().endswith(" pull") for line in log)
+
+
+def test_a_changed_mode_set_still_deploys_the_same_release(stack: dict) -> None:
+    running = _release_ref(_DEPLOY_RELEASE)
+    result = _deploy(
+        stack,
+        options=("--modes", "widget,gadget"),
+        FAKE_INCOMING_IMAGES=running,
+        FAKE_RUNNING_IMAGES=running,
+        FAKE_CONFIG_FILES=_running_both_modes(stack["root"]),
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert any(
+        line.endswith(" up -d --remove-orphans") for line in stack["log"].read_text(encoding="utf-8").splitlines()
+    )
